@@ -415,15 +415,26 @@ export class UI {
 				);
 			} else {
 				// Display album art placeholder
+				term.moveTo(
+					centerX - albumArt.width / 2,
+					centerY - albumArt.height / 2,
+				);
 				term.bgBlue().white(`┌${'─'.repeat(albumArt.width)}┐`);
 
 				for (let i = 1; i <= 10; i++) {
-					term.moveTo(centerX, centerY + i);
+					term.moveTo(
+						centerX - albumArt.width / 2,
+						centerY - albumArt.height / 2 + i,
+					);
 					term.bgBlue().white(`│${' '.repeat(albumArt.height)}│`);
 				}
 
-				term.moveTo(centerX, centerY + 11);
+				term.moveTo(
+					centerX - albumArt.width / 2,
+					centerY - albumArt.height / 2 + 11,
+				);
 				term.bgBlue().white(`└${'─'.repeat(albumArt.width)}┘`);
+				term.bgBlack();
 			}
 
 			// Draw playback info
