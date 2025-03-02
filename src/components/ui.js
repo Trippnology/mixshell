@@ -2,7 +2,9 @@ import path from 'node:path';
 
 import termkit from 'terminal-kit';
 const { terminal: term } = termkit;
+
 import { KEYS, SCREENS } from '../constants.js';
+import { imgToAscii } from '../utils/img2ascii.js';
 
 export class UI {
 	constructor(player, playlist, browser, config) {
@@ -376,52 +378,66 @@ export class UI {
 	}
 
 	drawMainScreen() {
-		const centerY = Math.floor(term.height / 2) - 8;
-		const centerX = Math.floor(term.width / 2) - 15;
+		const centerX = Math.floor(term.width / 2);
+		const centerY = Math.floor(term.height / 2);
 
-		// Clear the main area
-		for (let i = 0; i < centerY; i++) {
-			term.moveTo(1, i + 3);
-			term(' '.repeat(term.width));
-		}
+		const albumArt = {
+			width: 28,
+			height: 28,
+		};
 
 		if (this.currentSong) {
-			// Display album art placeholder
-			term.moveTo(centerX, centerY);
-			/*if (this.currentSong.images) {
-				term(this.currentSong.images[0].data);
-			}*/
-			term.bgBlue().white(`┌${'─'.repeat(28)}┐`);
+			if (this.currentSong.albumArtAscii) {
+				const ascii = this.currentSong.albumArtAscii.split('\n');
+				//albumArt.width = ascii[0].length;
+				albumArt.width = Math.floor(ascii[0].length / 10);
+				albumArt.height = ascii.length;
+				//term(`W: ${albumArt.width} H: ${albumArt.height} `);
 
-			for (let i = 1; i <= 10; i++) {
-				term.moveTo(centerX, centerY + i);
-				term.bgBlue().white(`│${' '.repeat(28)}│`);
+				term.moveTo(
+					centerX - albumArt.width / 2,
+					centerY - albumArt.height / 2 - 1,
+				);
+				term.brightBlack(
+					`┌${'─'.repeat(Math.floor(albumArt.width - 6))}┐`,
+				);
+				for (let i = 0; i < ascii.length; i++) {
+					term.moveTo(
+						centerX - albumArt.width / 2,
+						centerY - albumArt.height / 2 + i,
+					);
+					term.brightBlack(`│${ascii[i]}`).brightBlack('│');
+				}
+				term.moveTo(
+					centerX - albumArt.width / 2,
+					centerY + albumArt.height - 16,
+				);
+				term.brightBlack(
+					`└${'─'.repeat(Math.floor(albumArt.width - 6))}┘`,
+				);
+			} else {
+				// Display album art placeholder
+				term.bgBlue().white(`┌${'─'.repeat(albumArt.width)}┐`);
+
+				for (let i = 1; i <= 10; i++) {
+					term.moveTo(centerX, centerY + i);
+					term.bgBlue().white(`│${' '.repeat(albumArt.height)}│`);
+				}
+
+				term.moveTo(centerX, centerY + 11);
+				term.bgBlue().white(`└${'─'.repeat(albumArt.width)}┘`);
 			}
-
-			term.moveTo(centerX, centerY + 11);
-			term.bgBlue().white(`└${'─'.repeat(28)}┘`);
 
 			// Draw playback info
-			term.moveTo(centerX, centerY + 13);
-			term.bgBlack().bold().white(`Title: ${this.currentSong.title}`);
-
-			term.moveTo(centerX, centerY + 14);
-			term.white(`Artist: ${this.currentSong.artist}`);
-
-			term.moveTo(centerX, centerY + 15);
-			term.white(`Album: ${this.currentSong.album}`);
-
-			if (this.currentSong.genre) {
-				term.moveTo(centerX, centerY + 16);
-				term.white(`Genre: ${this.currentSong.genre}`);
-			}
-
-			if (this.currentSong.year) {
-				term.moveTo(centerX, centerY + 17);
-				term.white(`Year: ${this.currentSong.year}`);
-			}
+			term.white(
+				`\n  Artist: ${this.currentSong.artist} Title: ${this.currentSong.title}`,
+			);
+			term.white(`\n  Album:  ${this.currentSong.album}`);
+			term.white(
+				`\n  Genre:  ${this.currentSong.genre} | Year: ${this.currentSong.year}`,
+			);
 		} else {
-			term.moveTo(centerX, centerY + 5);
+			term.moveTo(centerX - 8, centerY);
 			term.white('No song playing.');
 		}
 	}
@@ -714,6 +730,29 @@ export class UI {
 	}
 
 	handleMetadataUpdate(metadata) {
+		if (metadata.images) {
+			imgToAscii(
+				Buffer.from(new Uint8Array(metadata.images[0].data)),
+				{
+					size: {
+						width: term.width / 2,
+						height: term.height - 10,
+					},
+					size_options: {
+						/*screen_size: {
+							width: term.width / 4,
+							height: term.height / 4,
+						},*/
+						preserve_aspect_ratio: false,
+					},
+				},
+				(err, converted) => {
+					if (!err) {
+						metadata.albumArtAscii = converted;
+					}
+				},
+			);
+		}
 		this.currentSong = metadata;
 		this.log(`Loaded metadata: ${JSON.stringify(metadata)}`);
 		this.draw();
