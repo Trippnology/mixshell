@@ -333,7 +333,6 @@ export class UI {
 	draw() {
 		term.clear();
 
-		// Draw header
 		this.drawHeader();
 
 		// Draw the current screen
@@ -355,8 +354,7 @@ export class UI {
 				break;
 		}
 
-		// Draw playback info at the bottom
-		this.drawPlaybackInfo();
+		this.drawFooter();
 	}
 
 	drawHeader() {
@@ -630,10 +628,6 @@ export class UI {
 	}
 
 	drawPlaybackInfo() {
-		// Draw progress bar
-		term.moveTo(1, term.height - 2);
-		term.white(`${'─'.repeat(term.width)}\n`);
-
 		let statusLine = '';
 
 		if (this.player.isPlaying) {
@@ -660,13 +654,17 @@ export class UI {
 		// Add volume
 		statusLine += ` | Vol: ${Math.round(this.player.volume * 100)}%`;
 
-		term.white(statusLine);
-
-		// Draw keyboard shortcuts
 		term.moveTo(1, term.height);
+		term.white(statusLine);
+	}
+
+	drawFooter() {
+		term.moveTo(1, term.height - 2);
+		term.white(`${'─'.repeat(term.width)}\n`);
 		term.white(
 			' Space: Play/Pause | s: Stop | n: Next | p: Previous | q: Quit',
 		);
+		this.drawPlaybackInfo();
 	}
 
 	formatTime(seconds) {
