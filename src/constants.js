@@ -21,8 +21,9 @@ export const SCREENS = {
 
 export const DEFAULT_CONFIG = {
 	mediaDirectory: process.env.HOME || process.env.USERPROFILE || '.',
-	volume: 0.5,
+	play_when_first_track_queued: true,
 	theme: 'default',
+	volume: 0.5,
 };
 
 export const CONFIG_FILE = './config.json';

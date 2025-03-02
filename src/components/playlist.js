@@ -54,6 +54,7 @@ export class Playlist extends EventEmitter {
 			// If this is the first track added, set current index
 			if (this.tracks.length === 1) {
 				this.currentIndex = 0;
+				this.emit('firstTrackQueued');
 			}
 
 			this.emit('updated');

@@ -38,6 +38,13 @@ export class Player extends EventEmitter {
 				this.play();
 			}
 		});
+
+		// Listen for the first track being added
+		this.playlist.on('firstTrackQueued', () => {
+			if (config.get('play_when_first_track_queued')) {
+				this.play();
+			}
+		});
 	}
 
 	async play() {

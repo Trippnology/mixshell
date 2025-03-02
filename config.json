@@ -1,5 +1,6 @@
 {
   "mediaDirectory": "M:/mp3/albums",
-  "volume": 0.5,
-  "theme": "default"
+  "play_when_first_track_queued": true,
+  "theme": "default",
+  "volume": 0.5
 }
