@@ -1,0 +1,32 @@
+{
+  "name": "@trippnology/mixshell",
+  "version": "0.1.0",
+  "description": "Console-based music player",
+  "main": "index.js",
+  "type": "module",
+  "scripts": {
+    "start": "node index.js",
+    "test": "mocha"
+  },
+  "keywords": [
+    "music",
+    "player",
+    "terminal",
+    "console",
+    "tui"
+  ],
+  "author": "Rikki Tripp - Trippnology",
+  "license": "MIT",
+  "dependencies": {
+    "@suldashi/lame": "1.2.5",
+    "commander": "11.0.0",
+    "fs-jetpack": "5.1.0",
+    "id3js": "^2.1.1",
+    "speaker": "0.5.5",
+    "terminal-kit": "3.0.0"
+  },
+  "devDependencies": {
+    "chai": "4.3.7",
+    "mocha": "10.2.0"
+  }
+}

@@ -1,0 +1,758 @@
+import path from 'node:path';
+
+import termkit from 'terminal-kit';
+const { terminal: term } = termkit;
+import { KEYS, SCREENS } from '../constants.js';
+
+export class UI {
+	constructor(player, playlist, browser, config) {
+		this.player = player;
+		this.playlist = playlist;
+		this.browser = browser;
+		this.config = config;
+
+		this.debug = {
+			messages: [],
+		};
+		this.log = (message) => {
+			this.debug.messages.push(message);
+		};
+
+		this.screen = SCREENS.MAIN;
+		this.lastScreen = SCREENS.MAIN;
+
+		// Bind event handlers
+		this.player.on('play', this.handlePlay.bind(this));
+		this.player.on('pause', this.handlePause.bind(this));
+		this.player.on('resume', this.handleResume.bind(this));
+		this.player.on('stop', this.handleStop.bind(this));
+		this.player.on('timeUpdate', this.handleTimeUpdate.bind(this));
+		this.player.on('metadataUpdate', this.handleMetadataUpdate.bind(this));
+		this.player.on('error', this.handleError.bind(this));
+		this.player.on('debug', this.log);
+
+		this.playlist.on('updated', this.handlePlaylistUpdate.bind(this));
+		this.playlist.on('trackChanged', this.handleTrackChanged.bind(this));
+
+		this.browser.on(
+			'directoryLoaded',
+			this.handleDirectoryLoaded.bind(this),
+		);
+		this.browser.on(
+			'selectionChanged',
+			this.handleSelectionChanged.bind(this),
+		);
+		this.browser.on('fileSelected', this.handleFileSelected.bind(this));
+		this.browser.on('error', this.handleError.bind(this));
+
+		// Screen state
+		this.currentSong = null;
+		this.currentTime = 0;
+		this.duration = 0;
+		this.fileList = [];
+		this.scrollOffset = 0;
+		this.menuItems = ['Main', 'Browser', 'Playlist', 'Settings', 'Debug'];
+		this.menuIndex = 0;
+	}
+
+	start() {
+		// Initialize the terminal
+		term.fullscreen(true);
+		term.hideCursor(true);
+
+		// Grab input
+		term.grabInput(true);
+
+		// Handle key presses
+		term.on('key', (key) => {
+			this.handleKeyPress(key);
+		});
+
+		// Draw the initial screen
+		this.draw();
+	}
+
+	cleanup() {
+		term.fullscreen(false);
+		term.hideCursor(false);
+		term.grabInput(false);
+		term.clear();
+	}
+
+	handleKeyPress(key) {
+		// Global keys for all screens
+		switch (key) {
+			case '1':
+				this.menuIndex = 0;
+				this.handleMenuSelect();
+				break;
+			case '2':
+				this.menuIndex = 1;
+				this.handleMenuSelect();
+				break;
+			case '3':
+				this.menuIndex = 2;
+				this.handleMenuSelect();
+				break;
+			case '4':
+				this.menuIndex = 3;
+				this.handleMenuSelect();
+				break;
+			case '5':
+				this.menuIndex = 4;
+				this.handleMenuSelect();
+				break;
+			case KEYS.QUIT:
+				this.cleanup();
+				this.player.stop();
+				this.config.save();
+				process.exit(0);
+				break;
+
+			case KEYS.PLAY_PAUSE:
+				this.player.togglePlayPause();
+				break;
+
+			case KEYS.STOP:
+				this.player.stop();
+				break;
+
+			case KEYS.NEXT:
+				this.player.next();
+				break;
+
+			case KEYS.PREVIOUS:
+				this.player.previous();
+				break;
+
+			case KEYS.VOLUME_UP:
+				if (this.screen === SCREENS.MAIN) {
+					const newVolume = Math.min(1, this.player.volume + 0.05);
+					this.player.setVolume(newVolume);
+				} else {
+					this.handleScreenSpecificNavigation(key);
+				}
+				break;
+
+			case KEYS.VOLUME_DOWN:
+				if (this.screen === SCREENS.MAIN) {
+					const newVolume = Math.max(0, this.player.volume - 0.05);
+					this.player.setVolume(newVolume);
+				} else {
+					this.handleScreenSpecificNavigation(key);
+				}
+				break;
+		}
+
+		// Screen-specific keys
+		this.handleScreenSpecificKeys(key);
+
+		// Redraw after key press
+		this.draw();
+	}
+
+	handleScreenSpecificKeys(key) {
+		switch (this.screen) {
+			case SCREENS.MAIN:
+				if (key === KEYS.NAVIGATE_LEFT) {
+					this.menuIndex = Math.max(0, this.menuIndex - 1);
+				} else if (key === KEYS.NAVIGATE_RIGHT) {
+					this.menuIndex = Math.min(
+						this.menuItems.length - 1,
+						this.menuIndex + 1,
+					);
+				} else if (key === KEYS.SELECT) {
+					this.handleMenuSelect();
+				}
+				break;
+
+			case SCREENS.BROWSER:
+				if (key === KEYS.NAVIGATE_LEFT) {
+					this.browser.goBack();
+				} else if (key === KEYS.SELECT) {
+					const result = this.browser.openSelected();
+					if (result && result.type === 'file') {
+						this.playlist.add(result.path);
+					}
+				} else if (key === 'a') {
+					// Add all MP3 files in directory
+					const mp3Files = this.browser.findMP3Files();
+					this.playlist.addMultiple(
+						mp3Files.map((file) => file.path),
+					);
+					this.showMessage(
+						'Added ' + mp3Files.length + ' files to playlist',
+					);
+				}
+				break;
+
+			case SCREENS.PLAYLIST:
+				if (key === KEYS.SELECT) {
+					const selectedIndex = this.browser.selectedIndex;
+					if (
+						selectedIndex >= 0 &&
+						selectedIndex < this.playlist.length
+					) {
+						this.playlist.select(selectedIndex);
+						this.player.play();
+					}
+				} else if (key === 'd') {
+					// Delete selected track
+					const selectedIndex = this.browser.selectedIndex;
+					if (
+						selectedIndex >= 0 &&
+						selectedIndex < this.playlist.length
+					) {
+						this.playlist.remove(selectedIndex);
+					}
+				} else if (key === 'c') {
+					// Clear playlist
+					this.playlist.clear();
+				} else if (key === 's') {
+					// Save playlist
+					// In a real app, we'd prompt for a filename here
+					this.playlist.save('./playlist.json');
+					this.showMessage('Playlist saved to playlist.json');
+				} else if (key === 'r') {
+					// Toggle repeat
+					this.playlist.toggleRepeat();
+				} else if (key === 'h') {
+					// Toggle shuffle
+					this.playlist.toggleShuffle();
+				}
+				break;
+
+			case SCREENS.SETTINGS:
+				if (key === KEYS.SELECT) {
+					// Handle settings selection (in a real app, we'd have
+					// multiple settings to toggle/change)
+					const settingIndex = this.browser.selectedIndex;
+					if (settingIndex === 0) {
+						// Set default directory
+						this.config.set(
+							'mediaDirectory',
+							this.browser.currentDirectory,
+						);
+						this.config.save();
+						this.showMessage(
+							'Default directory set to current directory',
+						);
+					}
+				}
+				break;
+		}
+	}
+
+	handleScreenSpecificNavigation(key) {
+		if (
+			this.screen === SCREENS.BROWSER ||
+			this.screen === SCREENS.PLAYLIST ||
+			this.screen === SCREENS.SETTINGS
+		) {
+			if (key === KEYS.VOLUME_UP || key === KEYS.NAVIGATE_UP) {
+				this.browser.selectPrevious();
+			} else if (key === KEYS.VOLUME_DOWN || key === KEYS.NAVIGATE_DOWN) {
+				this.browser.selectNext();
+			}
+		}
+	}
+
+	handleMenuSelect() {
+		const selection = this.menuItems[this.menuIndex];
+		switch (selection) {
+			case 'Main':
+				this.screen = SCREENS.MAIN;
+				break;
+			case 'Browser':
+				this.screen = SCREENS.BROWSER;
+				break;
+			case 'Playlist':
+				this.screen = SCREENS.PLAYLIST;
+				this.setupPlaylistBrowsing();
+				break;
+			case 'Settings':
+				this.screen = SCREENS.SETTINGS;
+				this.setupSettingsBrowsing();
+				break;
+			case 'Debug':
+				this.screen = SCREENS.DEBUG;
+				break;
+			case 'Quit':
+				this.cleanup();
+				this.player.stop();
+				this.config.save();
+				process.exit(0);
+				break;
+		}
+		this.log(`Switched to screen: ${selection}`);
+	}
+
+	setupPlaylistBrowsing() {
+		// Create a virtual file list from the playlist
+		this.browser.entries = this.playlist.tracks.map((track, index) => ({
+			name: track.name,
+			path: track.path,
+			isDirectory: false,
+			isMP3: true,
+			isPlaylistItem: true,
+			playlistIndex: index,
+		}));
+
+		// Set selected index to current track if playing
+		this.browser.selectedIndex =
+			this.playlist.currentIndex !== -1 ? this.playlist.currentIndex : 0;
+	}
+
+	setupSettingsBrowsing() {
+		// Create a virtual list of settings
+		this.browser.entries = [
+			{
+				name: 'Set default directory',
+				path: 'default_dir',
+				isDirectory: false,
+				isSetting: true,
+			},
+			{
+				name: `Theme: ${this.config.get('theme')}`,
+				path: 'theme',
+				isDirectory: false,
+				isSetting: true,
+			},
+			{
+				name: `Volume: ${Math.round(this.player.volume * 100)}%`,
+				path: 'volume',
+				isDirectory: false,
+				isSetting: true,
+			},
+		];
+		this.browser.selectedIndex = 0;
+	}
+
+	draw() {
+		term.clear();
+
+		// Draw header
+		this.drawHeader();
+
+		// Draw the current screen
+		switch (this.screen) {
+			case SCREENS.MAIN:
+				this.drawMainScreen();
+				break;
+			case SCREENS.BROWSER:
+				this.drawBrowserScreen();
+				break;
+			case SCREENS.PLAYLIST:
+				this.drawPlaylistScreen();
+				break;
+			case SCREENS.SETTINGS:
+				this.drawSettingsScreen();
+				break;
+			case SCREENS.DEBUG:
+				this.drawDebugScreen();
+				break;
+		}
+
+		// Draw playback info at the bottom
+		this.drawPlaybackInfo();
+	}
+
+	drawHeader() {
+		term.bgBlue().white('  MixShell Music Player  ');
+		term.bgBlack().white(' | ');
+
+		// Draw menu
+		this.menuItems.forEach((item, index) => {
+			if (index === this.menuIndex) {
+				term.bgWhite().black(` ${item} `);
+			} else {
+				term.bgBlack().white(` ${item} `);
+			}
+			term.bgBlack().white(' | ');
+		});
+
+		term('\n');
+		term.bgBlack().white(`${'─'.repeat(term.width)}\n`);
+	}
+
+	drawMainScreen() {
+		const centerY = Math.floor(term.height / 2) - 8;
+		const centerX = Math.floor(term.width / 2) - 15;
+
+		// Clear the main area
+		for (let i = 0; i < centerY; i++) {
+			term.moveTo(1, i + 3);
+			term(' '.repeat(term.width));
+		}
+
+		if (this.currentSong) {
+			// Display album art placeholder
+			term.moveTo(centerX, centerY);
+			/*if (this.currentSong.images) {
+				term(this.currentSong.images[0].data);
+			}*/
+			term.bgBlue().white(`┌${'─'.repeat(28)}┐`);
+
+			for (let i = 1; i <= 10; i++) {
+				term.moveTo(centerX, centerY + i);
+				term.bgBlue().white(`│${' '.repeat(28)}│`);
+			}
+
+			term.moveTo(centerX, centerY + 11);
+			term.bgBlue().white(`└${'─'.repeat(28)}┘`);
+
+			// Draw playback info
+			term.moveTo(centerX, centerY + 13);
+			term.bgBlack().bold().white(`Title: ${this.currentSong.title}`);
+
+			term.moveTo(centerX, centerY + 14);
+			term.white(`Artist: ${this.currentSong.artist}`);
+
+			term.moveTo(centerX, centerY + 15);
+			term.white(`Album: ${this.currentSong.album}`);
+
+			if (this.currentSong.genre) {
+				term.moveTo(centerX, centerY + 16);
+				term.white(`Genre: ${this.currentSong.genre}`);
+			}
+
+			if (this.currentSong.year) {
+				term.moveTo(centerX, centerY + 17);
+				term.white(`Year: ${this.currentSong.year}`);
+			}
+		} else {
+			term.moveTo(centerX, centerY + 5);
+			term.white('No song playing.');
+		}
+	}
+
+	drawBrowserScreen() {
+		term.moveTo(1, 3);
+		term.bold().white(` Dir: ${this.browser.currentDirectory} \n`);
+		term.white(`${'─'.repeat(term.width)}\n`);
+
+		// Calculate visible items based on terminal height
+		const maxVisible = term.height - 8; // Account for header, footer, etc.
+
+		// Adjust scroll offset if needed
+		if (this.browser.selectedIndex >= this.scrollOffset + maxVisible) {
+			this.scrollOffset = this.browser.selectedIndex - maxVisible + 1;
+		} else if (this.browser.selectedIndex < this.scrollOffset) {
+			this.scrollOffset = this.browser.selectedIndex;
+		}
+
+		// Display file list with scrolling
+		const endIndex = Math.min(
+			this.browser.entries.length,
+			this.scrollOffset + maxVisible,
+		);
+
+		for (let i = this.scrollOffset; i < endIndex; i++) {
+			const entry = this.browser.entries[i];
+			const isSelected = i === this.browser.selectedIndex;
+
+			if (isSelected) {
+				term.bgYellow().black(' ');
+			} else {
+				term.bgBlack().white(' ');
+			}
+
+			if (entry.isDirectory) {
+				if (isSelected) {
+					term.bgYellow().black(`✉ ${entry.name}/`);
+				} else {
+					term.bgBlack().blue(`✉ ${entry.name}/`);
+				}
+			} else if (entry.isMP3) {
+				if (isSelected) {
+					term.bgYellow().black(`♪ ${entry.name}`);
+				} else {
+					term.bgBlack().green(`♪ ${entry.name}`);
+				}
+			} else {
+				if (isSelected) {
+					term.bgYellow().black(`❏ ${entry.name}`);
+				} else {
+					term.bgBlack().white(`❏ ${entry.name}`);
+				}
+			}
+
+			// Clear rest of line
+			term.bgBlack()
+				.white(' '.repeat(term.width - entry.name.length - 5))
+				.white('\n');
+		}
+
+		// Instructions
+		term.moveTo(1, term.height - 5);
+		term.bgBlack().white(`${'─'.repeat(term.width)}\n`);
+		term.white(
+			' Enter: Select/Open | ←: Back | a: Add all MP3s to playlist\n',
+		);
+	}
+
+	drawPlaylistScreen() {
+		term.moveTo(1, 3);
+		term.bold().white(` Playlist (${this.playlist.tracks.length} tracks) `);
+
+		if (this.playlist.shuffle) {
+			term.white(' [Shuffle: ON]');
+		} else {
+			term.white(' [Shuffle: OFF]');
+		}
+
+		if (this.playlist.repeat) {
+			term.white(' [Repeat: ON]');
+		} else {
+			term.white(' [Repeat: OFF]');
+		}
+
+		term('\n');
+		term.white(`${'─'.repeat(term.width)}\n`);
+
+		// Calculate visible items based on terminal height
+		const maxVisible = term.height - 8;
+
+		// Adjust scroll offset if needed
+		if (this.browser.selectedIndex >= this.scrollOffset + maxVisible) {
+			this.scrollOffset = this.browser.selectedIndex - maxVisible + 1;
+		} else if (this.browser.selectedIndex < this.scrollOffset) {
+			this.scrollOffset = this.browser.selectedIndex;
+		}
+
+		// Display playlist tracks with scrolling
+		const endIndex = Math.min(
+			this.browser.entries.length,
+			this.scrollOffset + maxVisible,
+		);
+
+		for (let i = this.scrollOffset; i < endIndex; i++) {
+			const entry = this.browser.entries[i];
+			const isSelected = i === this.browser.selectedIndex;
+			const isCurrentTrack = i === this.playlist.currentIndex;
+
+			if (isSelected) {
+				term.bgYellow().black(' ');
+			} else {
+				term.bgBlack().white(' ');
+			}
+
+			if (isCurrentTrack) {
+				if (isSelected) {
+					term.bgYellow().black(`► ${entry.name}`);
+				} else {
+					term.bgBlack().cyan(`► ${entry.name}`);
+				}
+			} else {
+				if (isSelected) {
+					term.bgYellow().black(`  ${entry.name}`);
+				} else {
+					term.bgBlack().white(`  ${entry.name}`);
+				}
+			}
+
+			// Clear rest of line
+			term.bgBlack().white(
+				`${' '.repeat(term.width - entry.name.length - 5)}\n`,
+			);
+		}
+
+		// Instructions
+		term.moveTo(1, term.height - 5);
+		term.bgBlack().white(`${'─'.repeat(term.width)}\n`);
+		term.white(
+			' Enter: Play | d: Delete | c: Clear | s: Save | r: Toggle Repeat | h: Toggle Shuffle\n',
+		);
+	}
+
+	drawSettingsScreen() {
+		term.moveTo(1, 3);
+		term.bold().white(' Settings ').white('\n');
+		term.white('─'.repeat(term.width)).white('\n');
+
+		// Display settings
+		for (let i = 0; i < this.browser.entries.length; i++) {
+			const entry = this.browser.entries[i];
+			const isSelected = i === this.browser.selectedIndex;
+
+			if (isSelected) {
+				term.bgYellow().black(` ${entry.name} `);
+			} else {
+				term.bgBlack().white(` ${entry.name} `);
+			}
+
+			// Clear rest of line
+			term.bgBlack().white(
+				`${' '.repeat(term.width - entry.name.length - 3)}\n`,
+			);
+		}
+	}
+
+	drawDebugScreen() {
+		term.moveTo(1, 3);
+		term.bold().white(' Debug Screen ').white('\n');
+		term.white('─'.repeat(term.width)).white('\n');
+
+		term.moveTo(2, 5);
+		term.white('System Information:\n');
+
+		term.moveTo(2, 6);
+		term.white(`Node.js Version: ${process.version}\n`);
+
+		term.moveTo(2, 7);
+		term.white(`Platform: ${process.platform}\n`);
+
+		term.moveTo(2, 8);
+		term.white(
+			`Memory Usage: ${Math.round(process.memoryUsage().heapUsed / 1024 / 1024)} MB\n`,
+		);
+
+		this.debug.messages.forEach((message, index) => {
+			//term.moveTo(2, 10 + index);
+			term.white(`${message}\n`);
+		});
+	}
+
+	drawPlaybackInfo() {
+		// Draw progress bar
+		term.moveTo(1, term.height - 2);
+		term.white(`${'─'.repeat(term.width)}\n`);
+
+		let statusLine = '';
+
+		if (this.player.isPlaying) {
+			const status = this.player.isPaused ? ' ⏸️ ' : ' ▶️ ';
+			statusLine += status;
+		} else {
+			statusLine += ' ☐ ';
+		}
+
+		// Add track info if available
+		if (this.currentSong) {
+			statusLine += `${this.currentSong.artist} - ${this.currentSong.title}`;
+		} else {
+			statusLine += 'No track selected';
+		}
+
+		// Add time info
+		if (this.player.isPlaying) {
+			const currentTimeStr = this.formatTime(this.currentTime);
+			const durationStr = this.formatTime(this.duration);
+			statusLine += ` | ${currentTimeStr}/${durationStr}`;
+		}
+
+		// Add volume
+		statusLine += ` | Vol: ${Math.round(this.player.volume * 100)}%`;
+
+		term.white(statusLine);
+
+		// Draw keyboard shortcuts
+		term.moveTo(1, term.height);
+		term.white(
+			' Space: Play/Pause | s: Stop | n: Next | p: Previous | q: Quit',
+		);
+	}
+
+	formatTime(seconds) {
+		const mins = Math.floor(seconds / 60);
+		const secs = Math.floor(seconds % 60);
+		return `${mins}:${secs.toString().padStart(2, '0')}`;
+	}
+
+	showMessage(message) {
+		// Save the current screen to return to
+		this.lastScreen = this.screen;
+
+		// Clear the center area
+		const centerY = Math.floor(term.height / 2);
+		const centerX = Math.floor(term.width / 2) - message.length / 2;
+
+		term.moveTo(centerX - 2, centerY - 2);
+		term.bgWhite().black(`┌${'─'.repeat(message.length + 2)}┐`);
+
+		term.moveTo(centerX - 2, centerY - 1);
+		term.bgWhite().black(`│ ${' '.repeat(message.length)} │`);
+
+		term.moveTo(centerX - 2, centerY);
+		term.bgWhite().black(`│ ${message} │`);
+
+		term.moveTo(centerX - 2, centerY + 1);
+		term.bgWhite().black(`│ ${' '.repeat(message.length)} │`);
+
+		term.moveTo(centerX - 2, centerY + 2);
+		term.bgWhite().black(`└${'─'.repeat(message.length + 2)}┘`);
+
+		// Return to normal after a short delay
+		setTimeout(() => {
+			this.screen = this.lastScreen;
+			this.draw();
+		}, 1500);
+	}
+
+	// Event handlers
+	handlePlay(track) {
+		this.log(`Now playing: ${track.name}`);
+		this.draw();
+	}
+
+	handlePause() {
+		this.draw();
+	}
+
+	handleResume() {
+		this.draw();
+	}
+
+	handleStop() {
+		this.draw();
+	}
+
+	handleTimeUpdate(currentTime, duration) {
+		this.currentTime = currentTime;
+		this.duration = duration;
+		this.draw();
+	}
+
+	handleMetadataUpdate(metadata) {
+		this.currentSong = metadata;
+		this.log(`Loaded metadata: ${JSON.stringify(metadata)}`);
+		this.draw();
+	}
+
+	handlePlaylistUpdate() {
+		if (this.screen === SCREENS.PLAYLIST) {
+			this.setupPlaylistBrowsing();
+		}
+		this.draw();
+	}
+
+	handleTrackChanged(track) {
+		if (this.screen === SCREENS.PLAYLIST) {
+			this.browser.selectedIndex = this.playlist.currentIndex;
+		}
+		this.draw();
+	}
+
+	handleDirectoryLoaded(directory, entries) {
+		this.log(`Loaded directory: ${directory}`);
+		this.draw();
+	}
+
+	handleSelectionChanged(entry) {
+		this.draw();
+	}
+
+	handleFileSelected(file) {
+		this.log(`Selected file: ${file.name}`);
+		this.draw();
+	}
+
+	handleError(error) {
+		//this.log(`Error: ${error}`);
+		//this.showMessage(`Error: ${error}`);
+		this.cleanup();
+		console.log('\n\n');
+		console.error(error);
+		process.exit(1);
+	}
+}
