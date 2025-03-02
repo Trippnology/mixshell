@@ -500,7 +500,7 @@ export class UI {
 		}
 
 		// Instructions
-		term.moveTo(1, term.height - 5);
+		term.moveTo(1, term.height - 4);
 		term.bgBlack().white(`${'─'.repeat(term.width)}\n`);
 		term.white(
 			' Enter: Select/Open | ←: Back | a: Add all MP3s to playlist\n',
@@ -574,7 +574,7 @@ export class UI {
 		}
 
 		// Instructions
-		term.moveTo(1, term.height - 5);
+		term.moveTo(1, term.height - 4);
 		term.bgBlack().white(`${'─'.repeat(term.width)}\n`);
 		term.white(
 			' Enter: Play | d: Delete | c: Clear | s: Save | r: Toggle Repeat | h: Toggle Shuffle\n',
