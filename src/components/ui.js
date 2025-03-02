@@ -726,7 +726,7 @@ export class UI {
 	handleTimeUpdate(currentTime, duration) {
 		this.currentTime = currentTime;
 		this.duration = duration;
-		this.draw();
+		this.drawPlaybackInfo();
 	}
 
 	handleMetadataUpdate(metadata) {
