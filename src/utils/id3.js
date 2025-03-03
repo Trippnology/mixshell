@@ -1,5 +1,6 @@
 import fs from 'node:fs';
 
+// This module may be a better option: https://www.npmjs.com/package/music-metadata
 import * as id3 from 'id3js';
 
 export async function readMetadata(filePath) {
