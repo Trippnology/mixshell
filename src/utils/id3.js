@@ -11,12 +11,12 @@ export async function readMetadata(filePath) {
 		const tags = await id3.fromPath(filePath);
 
 		return {
-			title: tags.title || 'Unknown Title',
-			artist: tags.artist || 'Unknown Artist',
-			album: tags.album || 'Unknown Album',
+			title: tags.title.replaceAll('\u0000', '') || 'Unknown Title',
+			artist: tags.artist.replaceAll('\u0000', '') || 'Unknown Artist',
+			album: tags.album.replaceAll('\u0000', '') || 'Unknown Album',
 			year: tags.year || '',
 			trackNumber: tags.trackNumber || '',
-			genre: tags.genre || '',
+			genre: tags.genre.replaceAll('\u0000', '') || '',
 			images: tags.images || null,
 		};
 	} catch (error) {

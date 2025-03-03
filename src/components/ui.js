@@ -411,7 +411,7 @@ export class UI {
 					centerY + albumArt.height - 16,
 				);
 				term.brightBlack(
-					`└${'─'.repeat(Math.floor(albumArt.width - 6))}┘`,
+					`└${'─'.repeat(Math.floor(albumArt.width - 6))}┘\n`,
 				);
 			} else {
 				// Display album art placeholder
@@ -433,17 +433,24 @@ export class UI {
 					centerX - albumArt.width / 2,
 					centerY - albumArt.height / 2 + 11,
 				);
-				term.bgBlue().white(`└${'─'.repeat(albumArt.width)}┘`);
+				term.bgBlue().white(`└${'─'.repeat(albumArt.width)}┘\n`);
 				term.bgBlack();
 			}
 
-			// Draw playback info
-			term.white(
-				`\n  Artist: ${this.currentSong.artist} Title: ${this.currentSong.title}`,
-			);
-			term.white(`\n  Album:  ${this.currentSong.album}`);
-			term.white(
-				`\n  Genre:  ${this.currentSong.genre} | Year: ${this.currentSong.year}`,
+			// Draw info about current track
+			term.table(
+				[
+					[
+						` Artist: ${this.currentSong.artist}`,
+						`Title: ${this.currentSong.title}`,
+					],
+					[` Album:  ${this.currentSong.album}`, ''],
+					[
+						` Genre:  ${this.currentSong.genre}`,
+						`Year:  ${this.currentSong.year}`,
+					],
+				],
+				{ contentHasMarkup: false, fit: true, hasBorder: false },
 			);
 		} else {
 			term.moveTo(centerX - 8, centerY);
