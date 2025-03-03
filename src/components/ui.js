@@ -444,7 +444,10 @@ export class UI {
 						` Artist: ${this.currentSong.artist}`,
 						`Title: ${this.currentSong.title}`,
 					],
-					[` Album:  ${this.currentSong.album}`, ''],
+					[
+						` Album:  ${this.currentSong.album}`,
+						`Track: ${this.currentSong.trackNumber}`,
+					],
 					[
 						` Genre:  ${this.currentSong.genre}`,
 						`Year:  ${this.currentSong.year}`,
