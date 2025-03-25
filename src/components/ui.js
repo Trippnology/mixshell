@@ -290,43 +290,12 @@ export class UI {
 	}
 
 	setupPlaylistBrowsing() {
-		// Create a virtual file list from the playlist
-		this.browser.entries = this.playlist.tracks.map((track, index) => ({
-			name: track.name,
-			path: track.path,
-			isDirectory: false,
-			isMP3: true,
-			isPlaylistItem: true,
-			playlistIndex: index,
-		}));
-
 		// Set selected index to current track if playing
 		this.browser.selectedIndex =
 			this.playlist.currentIndex !== -1 ? this.playlist.currentIndex : 0;
 	}
 
 	setupSettingsBrowsing() {
-		// Create a virtual list of settings
-		this.browser.entries = [
-			{
-				name: 'Set default directory',
-				path: 'default_dir',
-				isDirectory: false,
-				isSetting: true,
-			},
-			{
-				name: `Theme: ${this.config.get('theme')}`,
-				path: 'theme',
-				isDirectory: false,
-				isSetting: true,
-			},
-			{
-				name: `Volume: ${Math.round(this.player.volume * 100)}%`,
-				path: 'volume',
-				isDirectory: false,
-				isSetting: true,
-			},
-		];
 		this.browser.selectedIndex = 0;
 	}
 
@@ -467,7 +436,7 @@ export class UI {
 		term.white(`${'─'.repeat(term.width)}\n`);
 
 		// Calculate visible items based on terminal height
-		const maxVisible = term.height - 8; // Account for header, footer, etc.
+		const maxVisible = term.height - 10; // Account for header, footer, etc.
 
 		// Adjust scroll offset if needed
 		if (this.browser.selectedIndex >= this.scrollOffset + maxVisible) {
@@ -546,7 +515,7 @@ export class UI {
 		term.white(`${'─'.repeat(term.width)}\n`);
 
 		// Calculate visible items based on terminal height
-		const maxVisible = term.height - 8;
+		const maxVisible = term.height - 10;
 
 		// Adjust scroll offset if needed
 		if (this.browser.selectedIndex >= this.scrollOffset + maxVisible) {
@@ -557,12 +526,13 @@ export class UI {
 
 		// Display playlist tracks with scrolling
 		const endIndex = Math.min(
-			this.browser.entries.length,
+			//this.browser.entries.length,
+			this.playlist.menu.length,
 			this.scrollOffset + maxVisible,
 		);
 
 		for (let i = this.scrollOffset; i < endIndex; i++) {
-			const entry = this.browser.entries[i];
+			const entry = this.playlist.menu[i];
 			const isSelected = i === this.browser.selectedIndex;
 			const isCurrentTrack = i === this.playlist.currentIndex;
 
@@ -606,8 +576,8 @@ export class UI {
 		term.white('─'.repeat(term.width)).white('\n');
 
 		// Display settings
-		for (let i = 0; i < this.browser.entries.length; i++) {
-			const entry = this.browser.entries[i];
+		for (let i = 0; i < this.config.menu.length; i++) {
+			const entry = this.config.menu[i];
 			const isSelected = i === this.browser.selectedIndex;
 
 			if (isSelected) {

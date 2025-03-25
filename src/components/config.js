@@ -36,4 +36,21 @@ export class Config {
 		this.data[key] = value;
 		return value;
 	}
+
+	get menu() {
+		return [
+			{
+				name: 'Set default directory',
+				path: 'default_dir',
+				isDirectory: false,
+				isSetting: true,
+			},
+			{
+				name: `Theme: ${this.get('theme')}`,
+				path: 'theme',
+				isDirectory: false,
+				isSetting: true,
+			},
+		];
+	}
 }

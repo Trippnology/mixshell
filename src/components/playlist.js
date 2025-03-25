@@ -24,6 +24,17 @@ export class Playlist extends EventEmitter {
 		return this.tracks.length;
 	}
 
+	get menu() {
+		return this.tracks.map((track, index) => ({
+			name: track.name,
+			path: track.path,
+			isDirectory: false,
+			isMP3: true,
+			isPlaylistItem: true,
+			playlistIndex: index,
+		}));
+	}
+
 	load(filePath) {
 		try {
 			if (jetpack.exists(filePath)) {

@@ -101,7 +101,7 @@ export class Player extends EventEmitter {
 					this.stream.bytesRead
 				) {
 					// Estimate duration from bitrate
-					const bitRate = format.bitRate || 128000; // Default to 128kbps if not available
+					const bitRate = format.raw_encoding * 1000 || 128000; // Default to 128kbps if not available
 					const fileSize = fs.statSync(track.path).size;
 					this.duration = (fileSize * 8) / bitRate;
 				}
