@@ -11,12 +11,28 @@ export async function readMetadata(filePath) {
 		// Read ID3 tags
 		const tags = await id3.fromPath(filePath);
 
+		// Extract track number from various possible properties
+		// id3js may store it in different places depending on the tag version
+		let trackNumber = '';
+		if (tags.trackNumber) {
+			trackNumber = tags.trackNumber;
+		} else if (tags.v2?.TRCK) {
+			trackNumber = tags.v2.TRCK?.text || tags.v2.TRCK || '';
+		} else if (tags.v1?.track) {
+			trackNumber = tags.v1.track;
+		} else if (tags.track) {
+			trackNumber = tags.track;
+		}
+
+		// Clean up track number: remove null bytes and extra whitespace
+		trackNumber = trackNumber.toString().replaceAll('\u0000', '').replace(/\s+/g, ' ').trim();
+
 		return {
 			title: tags.title.replaceAll('\u0000', '') || 'Unknown Title',
 			artist: tags.artist.replaceAll('\u0000', '') || 'Unknown Artist',
 			album: tags.album.replaceAll('\u0000', '') || 'Unknown Album',
 			year: tags.year || '',
-			trackNumber: tags.trackNumber || '',
+			trackNumber: trackNumber || '',
 			genre: tags.genre.replaceAll('\u0000', '') || '',
 			images: tags.images || null,
 		};
