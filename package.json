@@ -4,6 +4,9 @@
   "description": "Console-based music player",
   "main": "index.js",
   "type": "module",
+  "bin": {
+    "mixshell": "./index.js"
+  },
   "scripts": {
     "start": "node start.js",
     "start:direct": "node index.js",
