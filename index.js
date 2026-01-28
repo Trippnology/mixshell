@@ -42,6 +42,19 @@ const browser = new Browser(mediaDirectory);
 // Initialize UI with all components
 const ui = new UI(player, playlist, browser, config);
 
+// Handle IPC messages from parent process (if running via launcher)
+if (process.send) {
+	ui.log('IPC channel active - stderr messages will be filtered');
+
+	process.on('message', (msg) => {
+		if (msg.type === 'stderr-filtered') {
+			ui.log(msg.message);
+		}
+	});
+} else {
+	ui.log('No IPC channel - running in direct mode (stderr filtering disabled)');
+}
+
 // Start the UI
 ui.start();
 

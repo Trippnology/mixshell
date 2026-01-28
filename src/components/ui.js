@@ -15,9 +15,16 @@ export class UI {
 
 		this.debug = {
 			messages: [],
+			maxMessages: 100,
 		};
 		this.log = (message) => {
-			this.debug.messages.push(message);
+			this.debug.messages.push({
+				timestamp: new Date(),
+				message,
+			});
+			if (this.debug.messages.length > this.debug.maxMessages) {
+				this.debug.messages.shift();
+			}
 		};
 
 		this.screen = SCREENS.MAIN;
@@ -612,10 +619,58 @@ export class UI {
 			`Memory Usage: ${Math.round(process.memoryUsage().heapUsed / 1024 / 1024)} MB\n`,
 		);
 
-		this.debug.messages.forEach((message, index) => {
-			//term.moveTo(2, 10 + index);
-			term.white(`${message}\n`);
-		});
+		term.moveTo(2, 10);
+		term.white(`Debug Messages: ${this.debug.messages.length}\n`);
+
+		// Calculate how many messages we can display
+		const maxLines = term.height - 14;
+		const maxWidth = term.width - 4; // Leave margin
+		let currentLine = 0;
+
+		// Show most recent messages first (in reverse order)
+		for (let i = this.debug.messages.length - 1; i >= 0; i--) {
+			if (currentLine >= maxLines) break;
+
+			const entry = this.debug.messages[i];
+			const timeStr = entry.timestamp.toLocaleTimeString();
+			const prefix = `[${timeStr}] `;
+			const maxMessageLength = maxWidth - prefix.length;
+
+			// Split long messages into multiple lines
+			const message = entry.message;
+			const remainingLines = maxLines - currentLine;
+
+			if (message.length <= maxMessageLength) {
+				// Message fits on one line
+				term.moveTo(1, 12 + currentLine);
+				term.eraseLine();
+				term.moveTo(2, 12 + currentLine);
+				term.white(`${prefix}${message}`);
+				currentLine++;
+			} else {
+				// Wrap message across multiple lines
+				const lines = [];
+				for (let pos = 0; pos < message.length && lines.length < remainingLines; pos += maxMessageLength) {
+					lines.push(message.slice(pos, pos + maxMessageLength));
+				}
+
+				// First line includes timestamp
+				term.moveTo(1, 12 + currentLine);
+				term.eraseLine();
+				term.moveTo(2, 12 + currentLine);
+				term.white(`${prefix}${lines[0]}`);
+				currentLine++;
+
+				// Subsequent lines are indented
+				for (let j = 1; j < lines.length && currentLine < maxLines; j++) {
+					term.moveTo(1, 12 + currentLine);
+					term.eraseLine();
+					term.moveTo(2, 12 + currentLine);
+					term.white(`${' '.repeat(prefix.length)}${lines[j]}`);
+					currentLine++;
+				}
+			}
+		}
 	}
 
 	drawPlaybackInfo() {

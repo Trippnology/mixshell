@@ -5,7 +5,8 @@
   "main": "index.js",
   "type": "module",
   "scripts": {
-    "start": "node index.js",
+    "start": "node start.js",
+    "start:direct": "node index.js",
     "test": "mocha"
   },
   "keywords": [
