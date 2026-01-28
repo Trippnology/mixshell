@@ -151,6 +151,18 @@ export class UI {
 					this.handleScreenSpecificNavigation(key);
 				}
 				break;
+
+			case KEYS.PAGE_UP:
+			case KEYS.PAGE_DOWN:
+				if (
+					this.screen === SCREENS.BROWSER ||
+					this.screen === SCREENS.PLAYLIST ||
+					this.screen === SCREENS.SETTINGS
+				) {
+					const pageSize = term.height - 10; // Match maxVisible calculation
+					this.handleScreenSpecificNavigation(key, pageSize);
+				}
+				break;
 		}
 
 		// Screen-specific keys
@@ -252,7 +264,7 @@ export class UI {
 		}
 	}
 
-	handleScreenSpecificNavigation(key) {
+	handleScreenSpecificNavigation(key, pageSize) {
 		if (
 			this.screen === SCREENS.BROWSER ||
 			this.screen === SCREENS.PLAYLIST ||
@@ -262,6 +274,10 @@ export class UI {
 				this.browser.selectPrevious();
 			} else if (key === KEYS.VOLUME_DOWN || key === KEYS.NAVIGATE_DOWN) {
 				this.browser.selectNext();
+			} else if (key === KEYS.PAGE_UP) {
+				this.browser.selectPageUp(pageSize);
+			} else if (key === KEYS.PAGE_DOWN) {
+				this.browser.selectPageDown(pageSize);
 			}
 		}
 	}
@@ -499,7 +515,7 @@ export class UI {
 		term.moveTo(1, term.height - 4);
 		term.bgBlack().white(`${'─'.repeat(term.width)}\n`);
 		term.white(
-			' Enter: Select/Open | ←: Back | a: Add all MP3s to playlist\n',
+			' Enter: Select/Open | ←: Back | a: Add all MP3s | PgUp/PgDn: Page\n',
 		);
 	}
 
@@ -574,7 +590,7 @@ export class UI {
 		term.moveTo(1, term.height - 4);
 		term.bgBlack().white(`${'─'.repeat(term.width)}\n`);
 		term.white(
-			' Enter: Play | d: Delete | c: Clear | s: Save | r: Toggle Repeat | h: Toggle Shuffle\n',
+			' Enter: Play | d: Delete | c: Clear | s: Save | r: Repeat | h: Shuffle | PgUp/PgDn: Page\n',
 		);
 	}
 

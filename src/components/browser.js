@@ -139,6 +139,19 @@ export class Browser extends EventEmitter {
 		);
 	}
 
+	selectPageDown(pageSize) {
+		const newIndex = Math.min(
+			this.selectedIndex + pageSize,
+			this.entries.length - 1,
+		);
+		return this.selectEntry(newIndex);
+	}
+
+	selectPageUp(pageSize) {
+		const newIndex = Math.max(this.selectedIndex - pageSize, 0);
+		return this.selectEntry(newIndex);
+	}
+
 	getSelected() {
 		return this.entries[this.selectedIndex] || null;
 	}
