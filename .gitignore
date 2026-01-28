@@ -48,6 +48,7 @@ Thumbs.db
 sftp-config.json
 MixShell spec.md
 playlist.json
+.claude/
 
 # Environment variables
 .env
