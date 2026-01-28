@@ -9,12 +9,13 @@ export class Browser extends EventEmitter {
 		this.entries = [];
 		this.selectedIndex = 0;
 		this.history = [];
+		this.previousDirectoryName = null;
 
 		// Load the initial directory
 		this.loadDirectory(this.currentDirectory);
 	}
 
-	loadDirectory(dirPath) {
+	loadDirectory(dirPath, skipHistory = false) {
 		try {
 			// Check if the directory exists
 			if (
@@ -25,9 +26,20 @@ export class Browser extends EventEmitter {
 				return false;
 			}
 
+			// Save current directory before changing
+			const oldDirectory = this.currentDirectory;
+			const goingUp = this.isParentDirectory(oldDirectory, dirPath);
+
 			// Save the current directory to history before changing
-			if (this.currentDirectory !== dirPath) {
-				this.history.push(this.currentDirectory);
+			// Skip history when going back (to prevent loops)
+			if (oldDirectory !== dirPath && !skipHistory) {
+				this.history.push(oldDirectory);
+			}
+
+			// Save the directory NAME we're leaving (for cursor restoration)
+			// Always save when going up (even when skipping history)
+			if (oldDirectory && (skipHistory || !goingUp)) {
+				this.previousDirectoryName = path.basename(oldDirectory);
 			}
 
 			this.currentDirectory = dirPath;
@@ -67,7 +79,16 @@ export class Browser extends EventEmitter {
 				});
 			}
 
-			this.selectedIndex = 0;
+			// Restore cursor to previous directory if going back up to a parent
+			if (this.previousDirectoryName && goingUp) {
+				const previousIndex = this.entries.findIndex(
+					(entry) => entry.name === this.previousDirectoryName,
+				);
+				this.selectedIndex = previousIndex >= 0 ? previousIndex : 0;
+				this.previousDirectoryName = null; // Clear after use
+			} else {
+				this.selectedIndex = 0;
+			}
 			this.emit('directoryLoaded', dirPath, this.entries);
 			return true;
 		} catch (error) {
@@ -80,10 +101,19 @@ export class Browser extends EventEmitter {
 	goBack() {
 		if (this.history.length > 0) {
 			const previousDir = this.history.pop();
-			this.loadDirectory(previousDir);
+			this.loadDirectory(previousDir, true); // true = skipHistory
 			return true;
 		}
 		return false;
+	}
+
+	isParentDirectory(child, parent) {
+		if (!parent) return false;
+		const resolvedChild = path.resolve(child);
+		const resolvedParent = path.resolve(parent);
+		const relative = path.relative(resolvedParent, resolvedChild);
+		// Parent if relative path doesn't start with '..'
+		return !relative.startsWith('..');
 	}
 
 	selectEntry(index) {
