@@ -382,9 +382,10 @@ export class UI {
 					);
 					term.brightBlack(`│${ascii[i]}`).brightBlack('│');
 				}
+				// Bottom border should be right after the last line of ASCII art
 				term.moveTo(
 					centerX - albumArt.width / 2,
-					centerY + albumArt.height - 16,
+					centerY - albumArt.height / 2 + ascii.length,
 				);
 				term.brightBlack(
 					`└${'─'.repeat(Math.floor(albumArt.width - 6))}┘\n`,
