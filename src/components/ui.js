@@ -779,6 +779,7 @@ export class UI {
 			imgToAscii(
 				Buffer.from(metadata.images[0].data), // Already Uint8Array, no conversion needed
 				{
+					pixels: " .,:;-_'\"=+/\\|i1tfLCG08@░▒▓█#^$", // Enhanced with additional ASCII and Unicode block characters
 					size: {
 						width: term.width / 2,
 						height: term.height - 10,
