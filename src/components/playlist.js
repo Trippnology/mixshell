@@ -121,6 +121,42 @@ export class Playlist extends EventEmitter {
 		}
 	}
 
+	moveUp(index) {
+		if (index > 0 && index < this.tracks.length) {
+			// Swap with previous track
+			const temp = this.tracks[index];
+			this.tracks[index] = this.tracks[index - 1];
+			this.tracks[index - 1] = temp;
+
+			// Adjust currentIndex if needed
+			if (this.currentIndex === index) {
+				this.currentIndex = index - 1;
+			} else if (this.currentIndex === index - 1) {
+				this.currentIndex = index;
+			}
+
+			this.emit('updated');
+		}
+	}
+
+	moveDown(index) {
+		if (index >= 0 && index < this.tracks.length - 1) {
+			// Swap with next track
+			const temp = this.tracks[index];
+			this.tracks[index] = this.tracks[index + 1];
+			this.tracks[index + 1] = temp;
+
+			// Adjust currentIndex if needed
+			if (this.currentIndex === index) {
+				this.currentIndex = index + 1;
+			} else if (this.currentIndex === index + 1) {
+				this.currentIndex = index;
+			}
+
+			this.emit('updated');
+		}
+	}
+
 	clear() {
 		this.tracks = [];
 		this.currentIndex = -1;

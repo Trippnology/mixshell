@@ -13,6 +13,7 @@ export const KEYS = {
 	NAVIGATE_LEFT: 'LEFT',
 	NAVIGATE_RIGHT: 'RIGHT',
 	SELECT: 'ENTER',
+	DELETE: 'DELETE',
 };
 
 export const SCREENS = {

@@ -217,7 +217,7 @@ export class UI {
 						this.playlist.select(selectedIndex);
 						this.player.play();
 					}
-				} else if (key === 'd') {
+				} else if (key === KEYS.DELETE) {
 					// Delete selected track
 					const selectedIndex = this.browser.selectedIndex;
 					if (
@@ -225,6 +225,25 @@ export class UI {
 						selectedIndex < this.playlist.length
 					) {
 						this.playlist.remove(selectedIndex);
+					}
+				} else if (key === 'u') {
+					// Move selected track up
+					const selectedIndex = this.browser.selectedIndex;
+					if (selectedIndex > 0) {
+						this.playlist.moveUp(selectedIndex);
+						// Adjust selection to follow the track
+						this.browser.selectedIndex = selectedIndex - 1;
+					}
+				} else if (key === 'd') {
+					// Move selected track down
+					const selectedIndex = this.browser.selectedIndex;
+					if (
+						selectedIndex >= 0 &&
+						selectedIndex < this.playlist.length - 1
+					) {
+						this.playlist.moveDown(selectedIndex);
+						// Adjust selection to follow the track
+						this.browser.selectedIndex = selectedIndex + 1;
 					}
 				} else if (key === 'c') {
 					// Clear playlist
