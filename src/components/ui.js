@@ -775,9 +775,9 @@ export class UI {
 	}
 
 	handleMetadataUpdate(metadata) {
-		if (metadata.images.length) {
+		if (metadata.images && metadata.images.length > 0) {
 			imgToAscii(
-				Buffer.from(new Uint8Array(metadata.images[0].data)),
+				Buffer.from(metadata.images[0].data), // Already Uint8Array, no conversion needed
 				{
 					size: {
 						width: term.width / 2,

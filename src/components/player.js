@@ -63,6 +63,9 @@ export class Player extends EventEmitter {
 			this.metadata = await readMetadata(track.path);
 			this.emit('metadataUpdate', this.metadata);
 
+			// Use duration from metadata if available, otherwise we'll calculate it later
+			this.duration = this.metadata.duration || 0;
+
 			// Create stream and decoder
 			this.stream = fs.createReadStream(track.path);
 			this.decoder = new lame.Decoder();
@@ -94,17 +97,13 @@ export class Player extends EventEmitter {
 				this.speaker = new Speaker(format);
 				this.decoder.pipe(this.speaker);
 
-				this.duration = 0;
-				if (
-					format.sampleRate &&
-					format.channels &&
-					this.stream.bytesRead
-				) {
-					// Estimate duration from bitrate
-					const bitRate = format.raw_encoding * 1000 || 128000; // Default to 128kbps if not available
+				// Only estimate duration if metadata didn't provide it
+				if (this.duration === 0) {
+					// Metadata didn't provide duration, estimate with 128kbps default
 					const fileSize = fs.statSync(track.path).size;
-					this.duration = (fileSize * 8) / bitRate;
+					this.duration = (fileSize * 8) / 128000;
 				}
+
 				this.emit('durationUpdate', this.duration);
 
 				this.speaker.on('close', () => {

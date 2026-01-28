@@ -22,7 +22,7 @@
     "@suldashi/lame": "1.2.5",
     "commander": "14.0.2",
     "fs-jetpack": "5.1.0",
-    "id3js": "^2.1.1",
+    "music-metadata": "^11.10.6",
     "image-to-ascii": "3.3.0",
     "speaker": "0.5.5",
     "terminal-kit": "3.1.2"
