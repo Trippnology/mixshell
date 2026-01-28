@@ -490,7 +490,7 @@ export class UI {
 
 			// Clear rest of line
 			term.bgBlack()
-				.white(' '.repeat(term.width - entry.name.length - 5))
+				.white(' '.repeat(Math.max(0, term.width - entry.name.length - 5)))
 				.white('\n');
 		}
 
@@ -565,7 +565,7 @@ export class UI {
 
 			// Clear rest of line
 			term.bgBlack().white(
-				`${' '.repeat(term.width - entry.name.length - 5)}\n`,
+				`${' '.repeat(Math.max(0, term.width - entry.name.length - 5))}\n`,
 			);
 		}
 
@@ -595,7 +595,7 @@ export class UI {
 
 			// Clear rest of line
 			term.bgBlack().white(
-				`${' '.repeat(term.width - entry.name.length - 3)}\n`,
+				`${' '.repeat(Math.max(0, term.width - entry.name.length - 3))}\n`,
 			);
 		}
 	}
