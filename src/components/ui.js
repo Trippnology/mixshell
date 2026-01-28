@@ -793,6 +793,8 @@ export class UI {
 				(err, converted) => {
 					if (!err) {
 						metadata.albumArtAscii = converted;
+						// Redraw after album art is converted
+						this.draw();
 					}
 				},
 			);
