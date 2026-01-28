@@ -1,3 +1,5 @@
+import path from 'path';
+
 export const KEYS = {
 	PLAY_PAUSE: 'SPACE',
 	NEXT: 'n',
@@ -28,4 +30,7 @@ export const DEFAULT_CONFIG = {
 	volume: 0.5,
 };
 
-export const CONFIG_FILE = './config.json';
+export const CONFIG_FILE = path.join(
+	process.env.HOME || process.env.USERPROFILE || '.',
+	'.mixshell-config.json'
+);
