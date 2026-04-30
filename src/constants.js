@@ -29,6 +29,12 @@ export const DEFAULT_CONFIG = {
 	play_when_first_track_queued: true,
 	theme: 'default',
 	volume: 0.5,
+	visualizerMode: 'albumart', // bars, waveform, circle, minimal, albumart
+
+	// Phase 2.1: Performance settings for visualizer
+	visualizerQuality: 'medium', // 'low', 'medium', 'high' - controls FFT size and bar count
+	visualizerFPS: 7, // Frame rate: 5, 7, 10, 15, or 30 FPS
+	visualizerSmoothing: 0.15, // Smoothing factor: 0.1 (less smooth) to 0.9 (more smooth)
 };
 
 export const CONFIG_FILE = path.join(

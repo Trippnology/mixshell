@@ -5,6 +5,8 @@ const { terminal: term } = termkit;
 
 import { KEYS, SCREENS } from '../constants.js';
 import { imgToAscii } from '../utils/img2ascii.js';
+import { AudioAnalyzer } from '../utils/audioAnalyzer.js';
+import { Visualizer } from './visualizer.js';
 
 export class UI {
 	constructor(player, playlist, browser, config) {
@@ -29,6 +31,14 @@ export class UI {
 
 		this.screen = SCREENS.MAIN;
 		this.lastScreen = SCREENS.MAIN;
+
+		// Visualizer setup
+		this.analyzer = new AudioAnalyzer(this.config); // Phase 1.1 & 2.2: Pass config for quality settings
+		this.player.setAnalyzer(this.analyzer);
+		this.visualizer = new Visualizer();
+		const savedMode = this.config.get('visualizerMode') || 'albumart';
+		this.visualizer.setMode(savedMode);
+		this.visualizerUpdateInterval = null;
 
 		// Bind event handlers
 		this.player.on('play', this.handlePlay.bind(this));
@@ -82,10 +92,51 @@ export class UI {
 	}
 
 	cleanup() {
+		this.stopVisualizer();
 		term.fullscreen(false);
 		term.hideCursor(false);
 		term.grabInput(false);
 		term.clear();
+	}
+
+	startVisualizer() {
+		// Clear any existing interval
+		this.stopVisualizer();
+
+		// Only start if not in album art mode
+		const mode = this.config.get('visualizerMode') || 'albumart';
+		if (mode === 'albumart') return;
+
+		// Create named handler for analyzer event
+		this.visualizerUpdateHandler = (data) => {
+			this.visualizer.update(data);
+		};
+
+		// Start analyzer event listener
+		this.analyzer.on('analysis', this.visualizerUpdateHandler);
+
+		// Phase 2.3: Use configured FPS setting
+		const fps = this.config.get('visualizerFPS') || 7;
+		const interval = Math.round(1000 / fps);
+
+		// Start redraw interval for smooth animation
+		this.visualizerUpdateInterval = setInterval(() => {
+			if (this.screen === SCREENS.MAIN && this.player.isPlaying && !this.player.isPaused) {
+				this.drawMainScreen(); // Only redraw main screen instead of entire UI
+			}
+		}, interval);
+	}
+
+	stopVisualizer() {
+		if (this.visualizerUpdateInterval) {
+			clearInterval(this.visualizerUpdateInterval);
+			this.visualizerUpdateInterval = null;
+		}
+		// Remove the specific listener to prevent memory leaks
+		if (this.visualizerUpdateHandler) {
+			this.analyzer.off('analysis', this.visualizerUpdateHandler);
+			this.visualizerUpdateHandler = null;
+		}
 	}
 
 	handleKeyPress(key) {
@@ -184,6 +235,23 @@ export class UI {
 					);
 				} else if (key === KEYS.SELECT) {
 					this.handleMenuSelect();
+				} else if (key === 'v') {
+					// Cycle through visualizer modes
+					const modes = ['bars', 'waveform', 'circle', 'minimal', 'albumart'];
+					const currentMode =
+						this.config.get('visualizerMode') || 'albumart';
+					const nextIndex = (modes.indexOf(currentMode) + 1) % modes.length;
+					const newMode = modes[nextIndex];
+					this.config.set('visualizerMode', newMode);
+					this.visualizer.setMode(newMode);
+					this.log(`Visualizer mode: ${newMode}`);
+
+					// Restart visualizer if player is playing
+					if (this.player.isPlaying && !this.player.isPaused) {
+						this.startVisualizer();
+					} else {
+						this.stopVisualizer();
+					}
 				}
 				break;
 
@@ -264,8 +332,7 @@ export class UI {
 
 			case SCREENS.SETTINGS:
 				if (key === KEYS.SELECT) {
-					// Handle settings selection (in a real app, we'd have
-					// multiple settings to toggle/change)
+					// Handle settings selection
 					const settingIndex = this.browser.selectedIndex;
 					if (settingIndex === 0) {
 						// Set default directory
@@ -277,6 +344,53 @@ export class UI {
 						this.showMessage(
 							'Default directory set to current directory',
 						);
+					} else if (settingIndex === 1) {
+						// Cycle theme (placeholder for future implementation)
+						const themes = ['default'];
+						const currentTheme = this.config.get('theme') || 'default';
+						const nextIndex = (themes.indexOf(currentTheme) + 1) % themes.length;
+						const newTheme = themes[nextIndex];
+						this.config.set('theme', newTheme);
+						this.config.save();
+						this.showMessage(`Theme: ${newTheme}`);
+					}
+					// Phase 2.3: Visualizer quality setting
+					else if (settingIndex === 2) {
+						const qualities = ['low', 'medium', 'high'];
+						const current = this.config.get('visualizerQuality') || 'medium';
+						const nextIndex = (qualities.indexOf(current) + 1) % qualities.length;
+						const newQuality = qualities[nextIndex];
+						this.config.set('visualizerQuality', newQuality);
+						this.config.save();
+						// Update analyzer quality settings
+						this.analyzer.updateQualitySettings();
+						this.showMessage(`Visualizer Quality: ${newQuality}`);
+					}
+					// Phase 2.3: Visualizer FPS setting
+					else if (settingIndex === 3) {
+						const fpsOptions = [5, 7, 10, 15, 30];
+						const current = this.config.get('visualizerFPS') || 7;
+						const nextIndex = (fpsOptions.indexOf(current) + 1) % fpsOptions.length;
+						const newFPS = fpsOptions[nextIndex];
+						this.config.set('visualizerFPS', newFPS);
+						this.config.save();
+						// Restart visualizer with new FPS
+						if (this.player.isPlaying && !this.player.isPaused) {
+							this.startVisualizer();
+						}
+						this.showMessage(`Visualizer FPS: ${newFPS}`);
+					}
+					// Phase 2.3: Visualizer smoothing setting
+					else if (settingIndex === 4) {
+						const smoothingOptions = [0.1, 0.3, 0.5, 0.7, 0.9];
+						const current = this.config.get('visualizerSmoothing') || 0.3;
+						const nextIndex = (smoothingOptions.indexOf(current) + 1) % smoothingOptions.length;
+						const newSmoothing = smoothingOptions[nextIndex];
+						this.config.set('visualizerSmoothing', newSmoothing);
+						this.config.save();
+						// Update analyzer smoothing
+						this.analyzer.updateQualitySettings();
+						this.showMessage(`Visualizer Smoothing: ${newSmoothing}`);
 					}
 				}
 				break;
@@ -395,13 +509,39 @@ export class UI {
 			height: 28,
 		};
 
+		const visualizerMode = this.config.get('visualizerMode') || 'albumart';
+
 		if (this.currentSong) {
-			if (this.currentSong.albumArtAscii) {
+			// Check if we should show visualizer instead of album art
+			if (visualizerMode !== 'albumart' && this.player.isPlaying && !this.player.isPaused) {
+				// Calculate visualizer dimensions
+				const vizWidth = Math.min(60, term.width - 4);
+				const vizHeight = Math.min(20, term.height - 10);
+				const vizX = Math.floor((term.width - vizWidth) / 2);
+				const vizY = Math.floor((term.height - vizHeight) / 2);
+
+				// Draw visualizer border
+				term.moveTo(vizX, vizY - 1);
+				term.brightBlack(`┌${'─'.repeat(vizWidth)}┐`);
+
+				for (let i = 0; i < vizHeight; i++) {
+					term.moveTo(vizX, vizY + i);
+					term.brightBlack('│');
+				}
+
+				term.moveTo(vizX, vizY + vizHeight);
+				term.brightBlack(`└${'─'.repeat(vizWidth)}┘`);
+
+				// Draw the visualizer
+				this.visualizer.draw(vizX + 1, vizY, vizWidth - 2, vizHeight);
+
+				// Move cursor past the visualizer for track info
+				term.moveTo(1, vizY + vizHeight + 2);
+			} else if (this.currentSong.albumArtAscii) {
+				// Show original album art
 				const ascii = this.currentSong.albumArtAscii.split('\n');
-				//albumArt.width = ascii[0].length;
 				albumArt.width = Math.floor(ascii[0].length / 10);
 				albumArt.height = ascii.length;
-				//term(`W: ${albumArt.width} H: ${albumArt.height} `);
 
 				term.moveTo(
 					centerX - albumArt.width / 2,
@@ -743,9 +883,18 @@ export class UI {
 	drawFooter() {
 		term.moveTo(1, term.height - 2);
 		term.white(`${'─'.repeat(term.width)}\n`);
-		term.white(
-			' Space: Play/Pause | s: Stop | n: Next | p: Previous | q: Quit',
-		);
+
+		// Show different help text based on screen
+		if (this.screen === SCREENS.MAIN) {
+			const vizMode = this.config.get('visualizerMode') || 'albumart';
+			term.white(
+				` Space: Play/Pause | s: Stop | n: Next | p: Previous | v: Visualizer (${vizMode}) | q: Quit`,
+			);
+		} else {
+			term.white(
+				' Space: Play/Pause | s: Stop | n: Next | p: Previous | q: Quit',
+			);
+		}
 		this.drawPlaybackInfo();
 	}
 
@@ -788,18 +937,23 @@ export class UI {
 	// Event handlers
 	handlePlay(track) {
 		this.log(`Now playing: ${track.name}`);
+		this.startVisualizer();
 		this.draw();
 	}
 
 	handlePause() {
+		this.stopVisualizer();
 		this.draw();
 	}
 
 	handleResume() {
+		this.startVisualizer();
 		this.draw();
 	}
 
 	handleStop() {
+		this.stopVisualizer();
+		this.analyzer.reset();
 		this.draw();
 	}
 

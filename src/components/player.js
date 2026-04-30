@@ -8,6 +8,21 @@ import Speaker from 'speaker';
 
 import { readMetadata } from '../utils/id3.js';
 
+// Audio data extractor transform stream
+class AudioDataExtractor extends Transform {
+	constructor() {
+		super({ readableObjectMode: true });
+	}
+
+	_transform(chunk, encoding, callback) {
+		// Pass through the audio data
+		this.push(chunk);
+		// Emit the raw PCM data for analysis
+		this.emit('audioData', chunk);
+		callback();
+	}
+}
+
 export class Player extends EventEmitter {
 	constructor(playlist, config) {
 		super();
@@ -15,6 +30,7 @@ export class Player extends EventEmitter {
 		this.decoder = null;
 		this.speaker = null;
 		this.stream = null;
+		this.audioExtractor = null;
 		this.isPlaying = false;
 		this.isPaused = false;
 		this.volume = config.get('volume');
@@ -22,6 +38,7 @@ export class Player extends EventEmitter {
 		this.startTime = 0;
 		this.duration = 0;
 		this.elapsedTime = 0;
+		this.analyzer = null;
 
 		// Update elapsed time every second
 		this.timer = setInterval(() => {
@@ -45,6 +62,10 @@ export class Player extends EventEmitter {
 				this.play();
 			}
 		});
+	}
+
+	setAnalyzer(analyzer) {
+		this.analyzer = analyzer;
 	}
 
 	async play() {
@@ -89,13 +110,23 @@ export class Player extends EventEmitter {
 				this.play();
 			});
 
-			// Connect the streams
+			// Create audio extractor to tap PCM data BEFORE any piping
+			this.audioExtractor = new AudioDataExtractor();
+			this.audioExtractor.on('audioData', (data) => {
+				if (this.analyzer) {
+					this.analyzer.process(data);
+				}
+			});
+
+			// Connect stream to decoder (decoder needs data to emit format)
 			this.stream.pipe(this.decoder);
 
 			this.decoder.on('format', (format) => {
 				this.emit('debug', `Audio format: ${JSON.stringify(format)}`);
 				this.speaker = new Speaker(format);
-				this.decoder.pipe(this.speaker);
+
+				// Connect: decoder -> extractor -> speaker
+				this.decoder.pipe(this.audioExtractor).pipe(this.speaker);
 
 				// Only estimate duration if metadata didn't provide it
 				if (this.duration === 0) {
@@ -134,7 +165,8 @@ export class Player extends EventEmitter {
 
 		// We achieve "pause" by temporarily detaching the decoder from the speaker
 		if (this.decoder) {
-			this.decoder.unpipe(this.speaker);
+			this.decoder.unpipe(this.audioExtractor);
+			this.audioExtractor.unpipe(this.speaker);
 			this.isPaused = true;
 			this.emit('pause');
 		}
@@ -145,7 +177,7 @@ export class Player extends EventEmitter {
 			return;
 
 		// Reconnect the decoder to the speaker
-		this.decoder.pipe(this.speaker);
+		this.decoder.pipe(this.audioExtractor).pipe(this.speaker);
 		this.isPaused = false;
 
 		// Adjust startTime to account for paused duration

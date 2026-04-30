@@ -24,9 +24,10 @@
   "dependencies": {
     "@suldashi/lame": "1.2.5",
     "commander": "14.0.2",
+    "fft.js": "4.0.4",
     "fs-jetpack": "5.1.0",
-    "music-metadata": "^11.10.6",
     "image-to-ascii": "3.3.0",
+    "music-metadata": "11.12.3",
     "speaker": "0.5.5",
     "terminal-kit": "3.1.2"
   },

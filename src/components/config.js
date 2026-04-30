@@ -51,6 +51,27 @@ export class Config {
 				isDirectory: false,
 				isSetting: true,
 			},
+			// Phase 2.3: Visualizer quality setting
+			{
+				name: `Visualizer Quality: ${this.get('visualizerQuality')}`,
+				path: 'visualizer_quality',
+				isDirectory: false,
+				isSetting: true,
+			},
+			// Phase 2.3: Visualizer FPS setting
+			{
+				name: `Visualizer FPS: ${this.get('visualizerFPS')}`,
+				path: 'visualizer_fps',
+				isDirectory: false,
+				isSetting: true,
+			},
+			// Phase 2.3: Visualizer smoothing setting
+			{
+				name: `Visualizer Smoothing: ${this.get('visualizerSmoothing')}`,
+				path: 'visualizer_smoothing',
+				isDirectory: false,
+				isSetting: true,
+			},
 		];
 	}
 }
