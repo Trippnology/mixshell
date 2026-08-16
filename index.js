@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import './src/alsa-setup.js';
 import { Command } from 'commander';
 import { Browser } from './src/components/browser.js';
 import { Config } from './src/components/config.js';

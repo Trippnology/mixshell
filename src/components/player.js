@@ -123,7 +123,14 @@ export class Player extends EventEmitter {
 
 			this.decoder.on('format', (format) => {
 				this.emit('debug', `Audio format: ${JSON.stringify(format)}`);
-				this.speaker = new Speaker(format);
+				// Optional explicit ALSA device; otherwise the "default" device is
+				// routed to PulseAudio via src/alsa-setup.js + src/alsa-pulse.conf
+				this.speaker = new Speaker({
+					...format,
+					...(process.env.MIXSHELL_AUDIO_DEVICE && {
+						device: process.env.MIXSHELL_AUDIO_DEVICE,
+					}),
+				});
 
 				// Connect: decoder -> extractor -> speaker
 				this.decoder.pipe(this.audioExtractor).pipe(this.speaker);

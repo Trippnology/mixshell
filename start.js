@@ -57,6 +57,11 @@ child.on('error', (err) => {
 	process.exit(1);
 });
 
-child.on('exit', (code) => {
+child.on('exit', (code, signal) => {
+	if (signal) {
+		// Child crashed (e.g. SIGABRT/SIGSEGV) - don't mask as success
+		console.error(`Application terminated abnormally (signal: ${signal})`);
+		process.exit(1);
+	}
 	process.exit(code ?? 0);
 });
