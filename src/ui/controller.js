@@ -95,7 +95,7 @@ export function init(term, app) {
 	const analyzer = new AudioAnalyzer(config);
 	player.setAnalyzer(analyzer);
 	const visualizer = new Visualizer();
-	visualizer.setMode(config.get('visualizerMode') || 'albumart');
+	visualizer.setMode(vizMode());
 
 	function log(message) {
 		state.debugMessages.push({ timestamp: new Date(), message });
@@ -121,6 +121,11 @@ export function init(term, app) {
 			state.activeTab === SCREENS.PLAYLIST ||
 			state.activeTab === SCREENS.SETTINGS
 		);
+	}
+
+	function vizMode() {
+		const mode = config.get('visualizerMode');
+		return VIZ_MODES.includes(mode) ? mode : 'albumart';
 	}
 
 	function listItems() {
@@ -190,8 +195,7 @@ export function init(term, app) {
 	}
 
 	function updateHeaderInfo() {
-		const mode = config.get('visualizerMode') || 'albumart';
-		els.headerInfo.textContent = `viz: ${mode}`;
+		els.headerInfo.textContent = `viz: ${vizMode()}`;
 	}
 
 	function shortcutText(group) {
@@ -264,7 +268,7 @@ export function init(term, app) {
 	}
 
 	function renderMain() {
-		const mode = config.get('visualizerMode') || 'albumart';
+		const mode = vizMode();
 		const playing = player.isPlaying && !player.isPaused;
 
 		els.trackMeta.classList.toggle('hidden', !state.currentSong);
@@ -351,6 +355,16 @@ export function init(term, app) {
 			browser.selectedIndex = playlist.currentIndex !== -1 ? playlist.currentIndex : 0;
 		} else if (name === SCREENS.SETTINGS) {
 			browser.selectedIndex = 0;
+		} else if (name === SCREENS.BROWSER) {
+			browser.selectedIndex = Math.max(
+				0,
+				Math.min(browser.selectedIndex, browser.entries.length - 1),
+			);
+		}
+		if (name === SCREENS.MAIN) {
+			if (player.isPlaying && !player.isPaused) startVisualizer();
+		} else {
+			stopVisualizer();
 		}
 		renderShortcuts();
 		log(`Switched to tab: ${name}`);
@@ -364,8 +378,7 @@ export function init(term, app) {
 	// --- Visualizer ---------------------------------------------------------------
 	function startVisualizer() {
 		stopVisualizer();
-		const mode = config.get('visualizerMode') || 'albumart';
-		if (mode === 'albumart') return;
+		if (vizMode() === 'albumart') return;
 
 		state.vizHandler = (data) => visualizer.update(data);
 		analyzer.on('analysis', state.vizHandler);
@@ -377,8 +390,7 @@ export function init(term, app) {
 				player.isPlaying &&
 				!player.isPaused
 			) {
-				const mode = config.get('visualizerMode') || 'albumart';
-				if (mode !== 'albumart') {
+				if (vizMode() !== 'albumart') {
 					els.art.textContent = renderVizRows();
 				}
 			}
@@ -397,8 +409,7 @@ export function init(term, app) {
 	}
 
 	function cycleVisualizerMode() {
-		const currentMode = config.get('visualizerMode') || 'albumart';
-		const nextMode = VIZ_MODES[(VIZ_MODES.indexOf(currentMode) + 1) % VIZ_MODES.length];
+		const nextMode = VIZ_MODES[(VIZ_MODES.indexOf(vizMode()) + 1) % VIZ_MODES.length];
 		config.set('visualizerMode', nextMode);
 		visualizer.setMode(nextMode);
 		log(`Visualizer mode: ${nextMode}`);
@@ -413,6 +424,7 @@ export function init(term, app) {
 
 	// --- Toast ---------------------------------------------------------------
 	function showMessage(message) {
+		if (!els.toast || !els.toastMsg) return;
 		els.toastMsg.textContent = message;
 		els.toast.classList.add('show');
 		if (state.toastTimer) clearTimeout(state.toastTimer);
@@ -524,13 +536,12 @@ export function init(term, app) {
 	document.addEventListener('keydown', (e) => {
 		const key = e.key;
 
-		// A focused tab button handles Space/Enter itself (click activation)
 		if (
 			e.target &&
 			e.target.tagName === 'BUTTON' &&
 			(key === KEYS.PLAY_PAUSE || key === KEYS.SELECT)
 		) {
-			return;
+			e.preventDefault();
 		}
 
 		if (key >= '1' && key <= '5') {
@@ -691,7 +702,8 @@ export function init(term, app) {
 			);
 		}
 		state.currentSong = metadata;
-		log(`Loaded metadata: ${JSON.stringify(metadata)}`);
+		const { images, ...meta } = metadata;
+		log(`Loaded metadata: ${JSON.stringify(meta)}`);
 		render();
 	}
 

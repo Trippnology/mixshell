@@ -152,7 +152,7 @@ body {
 }
 
 /* Toast overlay */
-/*.toast {
+.toast {
 	position: fixed;
 	top: 2px;
 	left: 0;
@@ -170,4 +170,4 @@ body {
 	background-color: var(--bg);
 	color: white;
 	padding: 0 2ch;
-}*/
+}

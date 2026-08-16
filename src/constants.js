@@ -29,7 +29,7 @@ export const DEFAULT_CONFIG = {
 	play_when_first_track_queued: true,
 	theme: 'default',
 	volume: 0.5,
-	visualizerMode: 'albumart', // bars, waveform, circle, minimal, albumart
+	visualizerMode: 'albumart', // bars, waveform, minimal, albumart
 
 	// Phase 2.1: Performance settings for visualizer
 	visualizerQuality: 'medium', // 'low', 'medium', 'high' - controls FFT size and bar count
