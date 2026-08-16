@@ -1,18 +1,23 @@
 :root {
-	--accent: #7aa2f7;
+	--accent: #f87a52;
 	--playing: #9ece6a;
 	--muted: gray;
-	--bg: #24283b;
+	--bg: #332532;
+}
+
+* {
+	box-sizing: border-box;
 }
 
 /* Layout: fixed header + fixed footer, body padding reserves their space.
- * #content's min-height keeps the document at least one viewport tall so the
+ * body's min-height keeps the document at least one viewport tall so the
  * engine takes over the screen from row 0 (prompt pushed to scrollback) and
  * the fixed bars stay pinned; shorter content would leave the frame anchored
  * below the prompt and the fixed footer would paint past the screen bottom.
- * #content's padding-top clears the 1px header (tab buttons paint two rows). */
+ * body's padding-top clears the 1px header. */
 body {
-	padding: 0 0 3px;
+	min-height: 100vh;
+	padding: 1px 0 3px;
 }
 
 #header {
@@ -22,14 +27,16 @@ body {
 	left: 0;
 	height: 1px;
 	display: flex;
-	align-items: center;
-	gap: 1ch;
+	flex-direction: row;
+	justify-content: space-between;
 	padding: 0 1ch;
 	background-color: var(--bg);
 	color: white;
 }
 
 #brand {
+	margin-right: 2ch;
+	font-weight: bold;
 	color: var(--accent);
 }
 
@@ -38,15 +45,15 @@ body {
 	color: var(--muted);
 }
 
-/* Tabs (buttons, like the demo) */
 .tabbar {
-	display: flex;
+	/*display: flex;
+	justify-content: between;*/
 }
 
-.tabbar button {
-	margin: 0;
+.tab {
+	margin: 0 1ch 0 0;
 	border: none;
-	padding: 0 1ch;
+	padding: 0;
 	background-color: var(--bg);
 	color: var(--muted);
 }
@@ -56,11 +63,11 @@ body {
 }
 
 #content {
-	min-height: 100vh;
-	box-sizing: border-box;
-	padding: 2px 1ch 0;
-	overflow-x: hidden;
-	overflow-y: scroll;
+	/*margin: 1px 0 3px;*/
+	padding: 0 1ch;
+	overflow: hidden;
+	border: 1px solid var(--accent);
+	border-radius: 3px;
 }
 
 #footer {
@@ -87,6 +94,11 @@ body {
 /* Panels: only the active one is visible (display toggle, no rebuild) */
 .panel {
 	display: none;
+	/*border: 1px solid var(--accent);
+	border-radius: 3px;*/
+	padding: 0 1ch;
+	overflow-x: hidden;
+	overflow-y: scroll;
 }
 
 .panel.active {
@@ -95,7 +107,7 @@ body {
 
 .panel-title {
 	color: var(--accent);
-	margin: 1px 0;
+	margin: 0 0 1px;
 }
 
 /* Lists */
