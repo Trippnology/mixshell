@@ -55,7 +55,7 @@ All core components use EventEmitter for loose coupling and event-driven communi
 
 - **Browser** (`src/components/browser.js`): Directory navigation for browsing and adding MP3s. Tracks navigation history.
 
-- **UI** (`src/ui/`): TermDOM-based interface (`@b9g/termdom`). `app.js` bootstraps (loads `index.html` + `style.css`, attaches terminal), `controller.js` holds all behavior (events, keys, panel rendering), `visualizer.js` renders bars/waveform/minimal modes to text rows. Fixed header with tabs, panel content area, fixed footer with global + tab-local shortcuts and playback status. Tabs switch via keys 1-5 or mouse click.
+- **UI** (`src/ui/`): TermDOM-based interface (`@b9g/termdom`). `app.js` bootstraps (loads `index.html` + `style.css`, attaches terminal), `controller.js` holds all behavior (events, keys, panel rendering), `visualizer.js` renders bars/waveform/minimal modes to text rows. Header with tabs, panel content area, footer with global + tab-local shortcuts and playback status — all in normal flow (see TermDOM notes). Tabs switch via keys 1-5 or mouse click.
 
 - **Config** (`src/components/config.js`): Uses `fs-jetpack` for file operations. Persists user settings to `config.json`.
 
@@ -69,8 +69,11 @@ Defined in `src/constants.js`:
 
 - Key names are DOM-style: `' '`, `'Enter'`, `'ArrowUp'`, `'PageUp'`, `'Delete'`
 - Never `await term.attach()` before registering keydown listeners
-- Tabs are `<button>` elements inside the fixed header (demo pattern); panels toggle via `.panel`/`.panel.active` display only — never rebuild fixed chrome or swap panel nodes on tab switch
-- Keep footer rows and panel content bounded: `overflow: hidden` on `#content` and `#footer div`; long lines overflow into clipping, not layout
+- `#content { min-height: 100vh }` is load-bearing: the document must always be at least one viewport tall so the engine pushes the shell prompt into scrollback and owns the screen from row 0. With a shorter document the frame stays anchored below the prompt and the fixed footer paints past the screen bottom, scrolling the terminal and desyncing the renderer (tab-switch corruption).
+- Fixed chrome (`position: fixed` header/footer) is fine once that holds; the engine repaints it every frame at viewport rows.
+- Lists render in full — no windowing. Selection is revealed with `scrollIntoView()` plus a `win.scrollBy(0, 3)` nudge (scrollIntoView targets the full viewport bottom, which sits behind the 3-row fixed footer).
+- Tabs are `<button>` elements inside the header (demo pattern); panels toggle via `.panel`/`.panel.active` display only — never rebuild chrome or swap panel nodes on tab switch
+- Keep footer rows and panel content bounded: `overflow: hidden` on `#footer div`; long lines overflow into clipping, not layout
 
 ### Utilities
 

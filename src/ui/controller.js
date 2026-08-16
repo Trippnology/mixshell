@@ -86,7 +86,6 @@ export function init(term, app) {
 		currentTime: 0,
 		duration: 0,
 		debugMessages: [],
-		offsets: new Map(),
 		toastTimer: null,
 		vizInterval: null,
 		vizHandler: null,
@@ -154,12 +153,6 @@ export function init(term, app) {
 		return listItems().length;
 	}
 
-	// Rows of viewport available to a panel's list, after fixed bars (1 header
-	// + 3 footer), the panel title, and panel-specific overhead.
-	function maxVisible(overhead = 1) {
-		return Math.max(1, win.innerHeight - 5 - overhead);
-	}
-
 	function navigate(delta) {
 		const length = listLength();
 		if (length === 0) return;
@@ -225,25 +218,20 @@ export function init(term, app) {
 		els.status.textContent = line;
 	}
 
-	function renderList(name, container, items, budget) {
-		const length = items.length;
-		let offset = state.offsets.get(name) ?? 0;
-		offset = Math.max(0, Math.min(offset, Math.max(0, length - 1)));
-		const max = budget;
+	// Full list render; the document scrolls (camera) and the selected row
+	// is scrolled into view — no windowing needed (demo pattern).
+	// scrollIntoView reveals against the full viewport, so one extra nudge
+	// lifts the selection clear of the fixed footer's rows.
+	function renderList(container, items) {
 		const selected = browser.selectedIndex;
-		if (selected >= offset + max) {
-			offset = selected - max + 1;
-		} else if (selected < offset) {
-			offset = selected;
-		}
-		state.offsets.set(name, offset);
-
 		container.replaceChildren();
-		const end = Math.min(length, offset + max);
-		for (let i = offset; i < end; i++) {
-			const item = items[i];
+		let selectedRow = null;
+		for (const [i, item] of items.entries()) {
 			const row = el('div', 'list-item');
-			if (i === selected) row.classList.add('selected');
+			if (i === selected) {
+				row.classList.add('selected');
+				selectedRow = row;
+			}
 			if (item.current) row.classList.add('current');
 			if (item.mp3) row.classList.add('mp3');
 			row.appendChild(el('span', 'icon', item.icon || ''));
@@ -254,6 +242,10 @@ export function init(term, app) {
 				render();
 			});
 			container.appendChild(row);
+		}
+		if (selectedRow) {
+			selectedRow.scrollIntoView();
+			win.scrollBy(0, 3);
 		}
 	}
 
@@ -311,7 +303,7 @@ export function init(term, app) {
 
 	function renderBrowser() {
 		els.browserPath.textContent = `Dir: ${browser.currentDirectory}`;
-		renderList(SCREENS.BROWSER, els.browserList, listItems(), maxVisible());
+		renderList(els.browserList, listItems());
 	}
 
 	function renderPlaylist() {
@@ -319,11 +311,11 @@ export function init(term, app) {
 			`Playlist (${playlist.tracks.length} tracks) ` +
 			`Shuffle: ${playlist.shuffle ? 'ON' : 'OFF'} ` +
 			`Repeat: ${playlist.repeat ? 'ON' : 'OFF'}`;
-		renderList(SCREENS.PLAYLIST, els.playlistList, listItems(), maxVisible());
+		renderList(els.playlistList, listItems());
 	}
 
 	function renderSettings() {
-		renderList(SCREENS.SETTINGS, els.settingsList, listItems(), maxVisible());
+		renderList(els.settingsList, listItems());
 	}
 
 	function renderDebug() {
@@ -341,7 +333,7 @@ export function init(term, app) {
 			}));
 		const selected = browser.selectedIndex;
 		browser.selectedIndex = 0;
-		renderList(SCREENS.DEBUG, els.debugList, items, maxVisible(6));
+		renderList(els.debugList, items);
 		browser.selectedIndex = selected;
 	}
 
@@ -572,7 +564,7 @@ export function init(term, app) {
 		}
 
 		if (isListTab() && (key === KEYS.PAGE_UP || key === KEYS.PAGE_DOWN)) {
-			navigate(key === KEYS.PAGE_UP ? -maxVisible() : maxVisible());
+			navigate(key === KEYS.PAGE_UP ? -10 : 10);
 			render();
 			return;
 		}
