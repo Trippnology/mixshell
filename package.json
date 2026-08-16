@@ -1,43 +1,43 @@
 {
-  "name": "@trippnology/mixshell",
-  "version": "0.1.0",
-  "description": "Console-based music player",
-  "main": "index.js",
-  "type": "module",
-  "bin": {
-    "mixshell": "./index.js"
-  },
-  "scripts": {
-    "start": "node start.js",
-    "start:direct": "node index.js",
-    "test": "mocha"
-  },
-  "keywords": [
-    "music",
-    "player",
-    "terminal",
-    "console",
-    "tui"
-  ],
-  "author": "Rikki Tripp - Trippnology",
-  "license": "MIT",
-  "dependencies": {
-    "@suldashi/lame": "1.2.5",
-    "commander": "14.0.2",
-    "fft.js": "4.0.4",
-    "fs-jetpack": "5.1.0",
-    "image-to-ascii": "3.3.0",
-    "music-metadata": "11.12.3",
-    "speaker": "0.5.5",
-    "terminal-kit": "3.1.2"
-  },
-  "devDependencies": {
-    "chai": "4.3.7",
-    "mocha": "10.2.0"
-  },
-  "allowScripts": {
-    "@suldashi/lame@1.2.5": true,
-    "lwip2@1.0.16": true,
-    "speaker@0.5.5": true
-  }
+	"name": "@trippnology/mixshell",
+	"version": "0.1.0",
+	"description": "Console-based music player",
+	"main": "index.js",
+	"type": "module",
+	"bin": {
+		"mixshell": "./index.js"
+	},
+	"scripts": {
+		"start": "node start.js",
+		"start:direct": "node index.js",
+		"test": "mocha"
+	},
+	"keywords": [
+		"music",
+		"player",
+		"terminal",
+		"console",
+		"tui"
+	],
+	"author": "Rikki Tripp - Trippnology",
+	"license": "MIT",
+	"dependencies": {
+		"@suldashi/lame": "1.2.5",
+		"commander": "15.0.0",
+		"fft.js": "4.0.4",
+		"fs-jetpack": "5.1.0",
+		"image-to-ascii": "3.3.0",
+		"music-metadata": "11.14.0",
+		"speaker": "0.5.5",
+		"terminal-kit": "3.1.4"
+	},
+	"devDependencies": {
+		"chai": "6.2.2",
+		"mocha": "11.8.0"
+	},
+	"allowScripts": {
+		"@suldashi/lame@1.2.5": true,
+		"lwip2@1.0.16": true,
+		"speaker@0.5.5": true
+	}
 }
