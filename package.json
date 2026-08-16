@@ -34,5 +34,10 @@
   "devDependencies": {
     "chai": "4.3.7",
     "mocha": "10.2.0"
+  },
+  "allowScripts": {
+    "@suldashi/lame@1.2.5": true,
+    "lwip2@1.0.16": true,
+    "speaker@0.5.5": true
   }
 }
