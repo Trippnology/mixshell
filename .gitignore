@@ -58,3 +58,7 @@ playlist.json
 audio-analyzer-debug.txt
 format-detection-debug.txt
 samples-debug.txt
+
+# Issues — local working files; only EXAMPLE.md is tracked
+issues/*
+!issues/EXAMPLE.md

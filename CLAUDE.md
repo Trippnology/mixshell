@@ -97,3 +97,20 @@ Key external libraries:
 - The project uses a main branch pattern with development on `develop` branch
 - Audio playback requires speaker support - may not work in all terminal environments
 - Album art display is optional and requires image data embedded in MP3 files
+
+## Issues
+
+Local numbered backlog of feature requests, bugs, and improvement ideas.
+One Markdown file per issue.
+
+Filenames are `{NNN}-{slug}.md`: the next free integer zero-padded to 3 digits,
+plus a short kebab-case title — e.g. `001-broken-widgets.md`, `002-add-some-feature.md`.
+
+- `issues/{NNN}-{slug}.md` — active issue.
+- `issues/completed/{NNN}-{slug}.md` — done. Moved here on completion (preserve filename).
+- `issues/deferred/{NNN}-{slug}.md` — parked. Moved here with a `Status: deferred` note explaining what unblocks it.
+- `issues/EXAMPLE.md` — format template. Copy to `issues/{NNN}-{slug}.md` to start a new issue.
+
+The whole `issues/` tree is gitignored except `EXAMPLE.md` — issues are local
+working state, not shared history. Don't delete completed/deferred files; they
+record what was considered and how it was resolved.
