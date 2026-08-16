@@ -6,7 +6,7 @@ import { Browser } from './src/components/browser.js';
 import { Config } from './src/components/config.js';
 import { Player } from './src/components/player.js';
 import { Playlist } from './src/components/playlist.js';
-import { UI } from './src/components/ui.js';
+import { startUI } from './src/ui/app.js';
 
 // Initialize the program
 const program = new Command();
@@ -41,7 +41,7 @@ if (options.playlist) {
 const browser = new Browser(mediaDirectory);
 
 // Initialize UI with all components
-const ui = new UI(player, playlist, browser, config);
+const ui = await startUI({ player, playlist, browser, config });
 
 // Handle IPC messages from parent process (if running via launcher)
 if (process.send) {
@@ -55,9 +55,6 @@ if (process.send) {
 } else {
 	ui.log('No IPC channel - running in direct mode (stderr filtering disabled)');
 }
-
-// Start the UI
-ui.start();
 
 // Handle process exit
 process.on('SIGINT', () => {

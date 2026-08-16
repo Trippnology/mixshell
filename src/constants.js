@@ -1,19 +1,19 @@
 import path from 'path';
 
 export const KEYS = {
-	PLAY_PAUSE: 'SPACE',
+	PLAY_PAUSE: ' ',
 	NEXT: 'n',
 	PREVIOUS: 'p',
 	STOP: 's',
 	QUIT: 'q',
-	VOLUME_UP: 'UP',
-	VOLUME_DOWN: 'DOWN',
-	PAGE_UP: 'PAGE_UP',
-	PAGE_DOWN: 'PAGE_DOWN',
-	NAVIGATE_LEFT: 'LEFT',
-	NAVIGATE_RIGHT: 'RIGHT',
-	SELECT: 'ENTER',
-	DELETE: 'DELETE',
+	VOLUME_UP: 'ArrowUp',
+	VOLUME_DOWN: 'ArrowDown',
+	PAGE_UP: 'PageUp',
+	PAGE_DOWN: 'PageDown',
+	NAVIGATE_LEFT: 'ArrowLeft',
+	NAVIGATE_RIGHT: 'ArrowRight',
+	SELECT: 'Enter',
+	DELETE: 'Delete',
 };
 
 export const SCREENS = {

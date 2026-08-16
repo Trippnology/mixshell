@@ -1,0 +1,173 @@
+:root {
+	--accent: #7aa2f7;
+	--playing: #9ece6a;
+	--muted: gray;
+	--bg: #24283b;
+}
+
+/* Layout: fixed header + fixed footer, body padding reserves their space */
+body {
+	padding: 1px 0 3px;
+}
+
+#header {
+	position: fixed;
+	top: 0;
+	right: 0;
+	left: 0;
+	height: 1px;
+	display: flex;
+	align-items: center;
+	gap: 1ch;
+	padding: 0 1ch;
+	background-color: var(--bg);
+	color: white;
+}
+
+#brand {
+	color: var(--accent);
+}
+
+#headerInfo {
+	margin-left: auto;
+	color: var(--muted);
+}
+
+/* Tabs (buttons, like the demo) */
+.tabbar {
+	display: flex;
+}
+
+.tabbar button {
+	margin: 0;
+	border: none;
+	padding: 0 1ch;
+	background-color: var(--bg);
+	color: var(--muted);
+}
+
+.tab.active {
+	color: var(--accent);
+}
+
+#content {
+	padding: 0 1ch;
+	overflow-x: hidden;
+	overflow-y: scroll;
+}
+
+#footer {
+	position: fixed;
+	bottom: 0;
+	left: 0;
+	right: 0;
+	height: 3px;
+	display: flex;
+	flex-direction: column;
+	padding: 0 1ch;
+	background-color: var(--bg);
+	color: var(--muted);
+}
+
+#footer div {
+	overflow: hidden;
+}
+
+#status {
+	color: white;
+}
+
+/* Panels: only the active one is visible (display toggle, no rebuild) */
+.panel {
+	display: none;
+}
+
+.panel.active {
+	display: block;
+}
+
+.panel-title {
+	color: var(--accent);
+	margin: 1px 0;
+}
+
+/* Lists */
+.list-item {
+	padding: 0 1ch;
+	color: white;
+}
+
+.list-item.selected {
+	background-color: var(--accent);
+	color: black;
+}
+
+.list-item.current {
+	color: var(--playing);
+}
+
+.list-item.selected.current {
+	color: black;
+}
+
+.list-item.mp3 {
+	color: var(--playing);
+}
+
+.list-item.selected.mp3 {
+	color: black;
+}
+
+/* Main panel */
+.art {
+	color: var(--muted);
+}
+
+.meta {
+	margin: 1px 0;
+}
+
+.meta-row {
+	display: flex;
+	gap: 1ch;
+}
+
+.meta-label {
+	width: 8ch;
+	color: var(--muted);
+}
+
+.meta-value {
+	color: white;
+}
+
+.placeholder {
+	color: var(--muted);
+	margin: 1px 0;
+}
+
+/* Utilities */
+.hidden {
+	display: none;
+}
+
+/* Toast overlay */
+/*.toast {
+	position: fixed;
+	top: 2px;
+	left: 0;
+	right: 0;
+	display: none;
+	justify-content: center;
+}
+
+.toast.show {
+	display: flex;
+}
+
+.toast-msg {
+	border: 1px solid var(--accent);
+	background-color: var(--bg);
+	color: white;
+	padding: 0 2ch;
+}*/

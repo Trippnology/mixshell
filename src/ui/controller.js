@@ -1,0 +1,722 @@
+import { appendFileSync } from 'node:fs';
+
+import { KEYS, SCREENS } from '../constants.js';
+import { imgToAscii } from '../utils/img2ascii.js';
+import { AudioAnalyzer } from '../utils/audioAnalyzer.js';
+import { Visualizer } from './visualizer.js';
+
+const DBG = (msg) => {
+	if (process.env.MIXSHELL_DEBUG_FILE) {
+		appendFileSync(process.env.MIXSHELL_DEBUG_FILE, `${Date.now()} ${msg}\n`);
+	}
+};
+
+const TABS = [SCREENS.MAIN, SCREENS.BROWSER, SCREENS.PLAYLIST, SCREENS.SETTINGS, SCREENS.DEBUG];
+const VIZ_MODES = ['bars', 'waveform', 'minimal', 'albumart'];
+const ALBUM_ART_SIZE = { width: 36, height: 12 };
+const ASCII_PIXELS = " .,:;-_'\"=+/\\|i1tfLCG08@░▒▓█#^$";
+
+const GLOBAL_SHORTCUTS = [
+	['Space', 'Play/Pause'],
+	['s', 'Stop'],
+	['n/p', 'Next/Prev'],
+	['1-5', 'Tabs'],
+	['q', 'Quit'],
+];
+
+const TAB_SHORTCUTS = {
+	[SCREENS.MAIN]: [
+		['v', 'Visualizer'],
+		['↑/↓', 'Volume'],
+		['←/→', 'Tabs'],
+	],
+	[SCREENS.BROWSER]: [
+		['↑/↓', 'Select'],
+		['Enter', 'Open'],
+		['←', 'Back'],
+		['a', 'Add all'],
+	],
+	[SCREENS.PLAYLIST]: [
+		['↑/↓', 'Select'],
+		['Enter', 'Play'],
+		['Del', 'Remove'],
+		['u/d', 'Move'],
+		['c', 'Clear'],
+		['w', 'Save'],
+		['r/h', 'Rep/Shuf'],
+	],
+	[SCREENS.SETTINGS]: [
+		['↑/↓', 'Select'],
+		['Enter', 'Change'],
+	],
+	[SCREENS.DEBUG]: [],
+};
+
+export function init(term, app) {
+	const { document } = term;
+	const win = term.window;
+	const { player, playlist, browser, config } = app;
+
+	const $ = (sel) => document.querySelector(sel);
+	const els = {
+		tabs: [...document.querySelectorAll('.tab')],
+		panels: [...document.querySelectorAll('.panel')],
+		headerInfo: $('#headerInfo'),
+		art: $('#art'),
+		trackMeta: $('#trackMeta'),
+		noTrack: $('#noTrack'),
+		browserPath: $('#browserPath'),
+		browserList: $('#browserList'),
+		playlistInfo: $('#playlistInfo'),
+		playlistList: $('#playlistList'),
+		settingsList: $('#settingsList'),
+		systemInfo: $('#systemInfo'),
+		debugList: $('#debugList'),
+		shortcutsGlobal: $('#shortcutsGlobal'),
+		shortcutsLocal: $('#shortcutsLocal'),
+		status: $('#status'),
+		toast: $('#toast'),
+		toastMsg: $('#toastMsg'),
+	};
+
+	// --- State ---------------------------------------------------------------
+	const state = {
+		activeTab: SCREENS.MAIN,
+		currentSong: null,
+		currentTime: 0,
+		duration: 0,
+		debugMessages: [],
+		offsets: new Map(),
+		toastTimer: null,
+		vizInterval: null,
+		vizHandler: null,
+	};
+
+	const analyzer = new AudioAnalyzer(config);
+	player.setAnalyzer(analyzer);
+	const visualizer = new Visualizer();
+	visualizer.setMode(config.get('visualizerMode') || 'albumart');
+
+	function log(message) {
+		state.debugMessages.push({ timestamp: new Date(), message });
+		if (state.debugMessages.length > 100) {
+			state.debugMessages.shift();
+		}
+		if (state.activeTab === SCREENS.DEBUG) {
+			render();
+		}
+	}
+
+	// --- Helpers ---------------------------------------------------------------
+	function el(tag, cls, text) {
+		const node = document.createElement(tag);
+		if (cls) node.className = cls;
+		if (text != null) node.textContent = text;
+		return node;
+	}
+
+	function isListTab() {
+		return (
+			state.activeTab === SCREENS.BROWSER ||
+			state.activeTab === SCREENS.PLAYLIST ||
+			state.activeTab === SCREENS.SETTINGS
+		);
+	}
+
+	function listItems() {
+		switch (state.activeTab) {
+			case SCREENS.BROWSER:
+				return browser.entries.map((entry) => ({
+					icon: entry.isDirectory ? '▸' : entry.isMP3 ? '♪' : '·',
+					text: entry.isDirectory ? `${entry.name}/` : entry.name,
+					mp3: entry.isMP3,
+				}));
+			case SCREENS.PLAYLIST:
+				return playlist.menu.map((entry, index) => ({
+					icon: index === playlist.currentIndex ? '►' : '',
+					text: entry.name,
+					current: index === playlist.currentIndex,
+					mp3: true,
+				}));
+			case SCREENS.SETTINGS:
+				return config.menu.map((entry) => ({ icon: '·', text: entry.name }));
+			default:
+				return [];
+		}
+	}
+
+	function listLength() {
+		return listItems().length;
+	}
+
+	// Rows of viewport available to a panel's list, after fixed bars (1 header
+	// + 3 footer), the panel title, and panel-specific overhead.
+	function maxVisible(overhead = 1) {
+		return Math.max(1, win.innerHeight - 5 - overhead);
+	}
+
+	function navigate(delta) {
+		const length = listLength();
+		if (length === 0) return;
+		browser.selectedIndex = Math.max(
+			0,
+			Math.min(length - 1, browser.selectedIndex + delta),
+		);
+	}
+
+	// --- Rendering ---------------------------------------------------------------
+	// Panels are static markup toggled via display (demo pattern); renderers
+	// only update their contents. Shortcut rows and header info are plain text
+	// and change only on tab switch / visualizer mode change.
+	function render() {
+		renderStatus();
+		switch (state.activeTab) {
+			case SCREENS.MAIN:
+				renderMain();
+				break;
+			case SCREENS.BROWSER:
+				renderBrowser();
+				break;
+			case SCREENS.PLAYLIST:
+				renderPlaylist();
+				break;
+			case SCREENS.SETTINGS:
+				renderSettings();
+				break;
+			case SCREENS.DEBUG:
+				renderDebug();
+				break;
+		}
+	}
+
+	function updateHeaderInfo() {
+		const mode = config.get('visualizerMode') || 'albumart';
+		els.headerInfo.textContent = `viz: ${mode}`;
+	}
+
+	function shortcutText(group) {
+		return group.map(([key, label]) => `${key} ${label}`).join(' · ');
+	}
+
+	function renderShortcuts() {
+		els.shortcutsGlobal.textContent = shortcutText(GLOBAL_SHORTCUTS);
+		const local = TAB_SHORTCUTS[state.activeTab];
+		els.shortcutsLocal.textContent = local ? shortcutText(local) : '';
+	}
+
+	function renderStatus() {
+		let line;
+		if (player.isPlaying) {
+			const icon = player.isPaused ? '‖' : '▶';
+			if (state.currentSong) {
+				line = `${icon} ${state.currentSong.artist} - ${state.currentSong.title}`;
+			} else {
+				line = `${icon} Unknown track`;
+			}
+			line += ` | ${formatTime(state.currentTime)}/${formatTime(state.duration)}`;
+		} else {
+			line = `■ No track selected`;
+		}
+		line += ` | Vol: ${Math.round(player.volume * 100)}%`;
+		els.status.textContent = line;
+	}
+
+	function renderList(name, container, items, budget) {
+		const length = items.length;
+		let offset = state.offsets.get(name) ?? 0;
+		offset = Math.max(0, Math.min(offset, Math.max(0, length - 1)));
+		const max = budget;
+		const selected = browser.selectedIndex;
+		if (selected >= offset + max) {
+			offset = selected - max + 1;
+		} else if (selected < offset) {
+			offset = selected;
+		}
+		state.offsets.set(name, offset);
+
+		container.replaceChildren();
+		const end = Math.min(length, offset + max);
+		for (let i = offset; i < end; i++) {
+			const item = items[i];
+			const row = el('div', 'list-item');
+			if (i === selected) row.classList.add('selected');
+			if (item.current) row.classList.add('current');
+			if (item.mp3) row.classList.add('mp3');
+			row.appendChild(el('span', 'icon', item.icon || ''));
+			row.appendChild(el('span', 'text', item.text));
+			row.addEventListener('click', () => {
+				if (browser.selectedIndex === i) return;
+				browser.selectedIndex = i;
+				render();
+			});
+			container.appendChild(row);
+		}
+	}
+
+	function renderMeta(container, pairs) {
+		container.replaceChildren();
+		for (const [label, value] of pairs) {
+			const row = el('div', 'meta-row');
+			row.appendChild(el('span', 'meta-label', label));
+			row.appendChild(el('span', 'meta-value', value ?? ''));
+			container.appendChild(row);
+		}
+	}
+
+	function renderMain() {
+		const mode = config.get('visualizerMode') || 'albumart';
+		const playing = player.isPlaying && !player.isPaused;
+
+		els.trackMeta.classList.toggle('hidden', !state.currentSong);
+		els.noTrack.classList.toggle('hidden', Boolean(state.currentSong));
+
+		if (state.currentSong) {
+			renderMeta(els.trackMeta, [
+				['Artist', state.currentSong.artist],
+				['Title', state.currentSong.title],
+				['Album', state.currentSong.album],
+				['Track', state.currentSong.trackNumber],
+				['Genre', state.currentSong.genre],
+				['Year', state.currentSong.year],
+			]);
+		}
+
+		if (mode !== 'albumart' && playing) {
+			els.art.textContent = renderVizRows();
+			els.art.classList.remove('hidden');
+		} else if (state.currentSong?.albumArtAscii) {
+			els.art.textContent = state.currentSong.albumArtAscii;
+			els.art.classList.remove('hidden');
+		} else {
+			els.art.textContent = '';
+			els.art.classList.add('hidden');
+		}
+	}
+
+	function vizDimensions() {
+		return {
+			width: Math.max(1, Math.min(56, win.innerWidth - 6)),
+			height: Math.max(1, Math.min(14, win.innerHeight - 12)),
+		};
+	}
+
+	function renderVizRows() {
+		const { width, height } = vizDimensions();
+		return visualizer.render(width, height).join('\n');
+	}
+
+	function renderBrowser() {
+		els.browserPath.textContent = `Dir: ${browser.currentDirectory}`;
+		renderList(SCREENS.BROWSER, els.browserList, listItems(), maxVisible());
+	}
+
+	function renderPlaylist() {
+		els.playlistInfo.textContent =
+			`Playlist (${playlist.tracks.length} tracks) ` +
+			`Shuffle: ${playlist.shuffle ? 'ON' : 'OFF'} ` +
+			`Repeat: ${playlist.repeat ? 'ON' : 'OFF'}`;
+		renderList(SCREENS.PLAYLIST, els.playlistList, listItems(), maxVisible());
+	}
+
+	function renderSettings() {
+		renderList(SCREENS.SETTINGS, els.settingsList, listItems(), maxVisible());
+	}
+
+	function renderDebug() {
+		renderMeta(els.systemInfo, [
+			['Node', process.version],
+			['Platform', process.platform],
+			['Memory', `${Math.round(process.memoryUsage().heapUsed / 1024 / 1024)} MB`],
+			['Messages', String(state.debugMessages.length)],
+		]);
+		const items = [...state.debugMessages]
+			.reverse()
+			.map((entry) => ({
+				icon: '',
+				text: `[${entry.timestamp.toLocaleTimeString()}] ${entry.message}`,
+			}));
+		const selected = browser.selectedIndex;
+		browser.selectedIndex = 0;
+		renderList(SCREENS.DEBUG, els.debugList, items, maxVisible(6));
+		browser.selectedIndex = selected;
+	}
+
+	// --- Tabs ---------------------------------------------------------------
+	function switchTab(name) {
+		if (state.activeTab === name) return;
+		state.activeTab = name;
+		els.tabs.forEach((tab) => tab.classList.toggle('active', tab.dataset.tab === name));
+		els.panels.forEach((panel) => panel.classList.toggle('active', panel.id === `panel-${name}`));
+		if (name === SCREENS.PLAYLIST) {
+			browser.selectedIndex = playlist.currentIndex !== -1 ? playlist.currentIndex : 0;
+		} else if (name === SCREENS.SETTINGS) {
+			browser.selectedIndex = 0;
+		}
+		renderShortcuts();
+		log(`Switched to tab: ${name}`);
+		render();
+	}
+
+	els.tabs.forEach((tab) => {
+		tab.addEventListener('click', () => switchTab(tab.dataset.tab));
+	});
+
+	// --- Visualizer ---------------------------------------------------------------
+	function startVisualizer() {
+		stopVisualizer();
+		const mode = config.get('visualizerMode') || 'albumart';
+		if (mode === 'albumart') return;
+
+		state.vizHandler = (data) => visualizer.update(data);
+		analyzer.on('analysis', state.vizHandler);
+
+		const fps = config.get('visualizerFPS') || 7;
+		state.vizInterval = setInterval(() => {
+			if (
+				state.activeTab === SCREENS.MAIN &&
+				player.isPlaying &&
+				!player.isPaused
+			) {
+				const mode = config.get('visualizerMode') || 'albumart';
+				if (mode !== 'albumart') {
+					els.art.textContent = renderVizRows();
+				}
+			}
+		}, Math.round(1000 / fps));
+	}
+
+	function stopVisualizer() {
+		if (state.vizInterval) {
+			clearInterval(state.vizInterval);
+			state.vizInterval = null;
+		}
+		if (state.vizHandler) {
+			analyzer.off('analysis', state.vizHandler);
+			state.vizHandler = null;
+		}
+	}
+
+	function cycleVisualizerMode() {
+		const currentMode = config.get('visualizerMode') || 'albumart';
+		const nextMode = VIZ_MODES[(VIZ_MODES.indexOf(currentMode) + 1) % VIZ_MODES.length];
+		config.set('visualizerMode', nextMode);
+		visualizer.setMode(nextMode);
+		log(`Visualizer mode: ${nextMode}`);
+		if (player.isPlaying && !player.isPaused) {
+			startVisualizer();
+		} else {
+			stopVisualizer();
+		}
+		updateHeaderInfo();
+		render();
+	}
+
+	// --- Toast ---------------------------------------------------------------
+	function showMessage(message) {
+		els.toastMsg.textContent = message;
+		els.toast.classList.add('show');
+		if (state.toastTimer) clearTimeout(state.toastTimer);
+		state.toastTimer = setTimeout(() => {
+			els.toast.classList.remove('show');
+			state.toastTimer = null;
+		}, 1500);
+	}
+
+	// --- Actions ---------------------------------------------------------------
+	function quit() {
+		stopVisualizer();
+		player.stop();
+		config.save();
+		win.close();
+	}
+
+	function openBrowserEntry() {
+		const result = browser.openSelected();
+		if (result && result.type === 'file') {
+			playlist.add(result.path);
+		}
+	}
+
+	function addAllMP3s() {
+		const mp3Files = browser.findMP3Files();
+		playlist.addMultiple(mp3Files.map((file) => file.path));
+		showMessage(`Added ${mp3Files.length} files to playlist`);
+	}
+
+	function playSelectedTrack() {
+		const index = browser.selectedIndex;
+		if (index >= 0 && index < playlist.length) {
+			playlist.select(index);
+			player.play();
+		}
+	}
+
+	function deleteSelectedTrack() {
+		const index = browser.selectedIndex;
+		if (index >= 0 && index < playlist.length) {
+			playlist.remove(index);
+		}
+	}
+
+	function moveTrack(delta) {
+		const index = browser.selectedIndex;
+		if (delta < 0 && index > 0) {
+			playlist.moveUp(index);
+			browser.selectedIndex = index - 1;
+		} else if (delta > 0 && index >= 0 && index < playlist.length - 1) {
+			playlist.moveDown(index);
+			browser.selectedIndex = index + 1;
+		}
+	}
+
+	function applySetting(index) {
+		switch (index) {
+			case 0:
+				config.set('mediaDirectory', browser.currentDirectory);
+				config.save();
+				showMessage('Default directory set to current directory');
+				break;
+			case 1: {
+				const themes = ['default'];
+				const currentTheme = config.get('theme') || 'default';
+				const newTheme = themes[(themes.indexOf(currentTheme) + 1) % themes.length];
+				config.set('theme', newTheme);
+				config.save();
+				showMessage(`Theme: ${newTheme}`);
+				break;
+			}
+			case 2: {
+				const qualities = ['low', 'medium', 'high'];
+				const current = config.get('visualizerQuality') || 'medium';
+				const newQuality = qualities[(qualities.indexOf(current) + 1) % qualities.length];
+				config.set('visualizerQuality', newQuality);
+				config.save();
+				analyzer.updateQualitySettings();
+				showMessage(`Visualizer Quality: ${newQuality}`);
+				break;
+			}
+			case 3: {
+				const fpsOptions = [5, 7, 10, 15, 30];
+				const current = config.get('visualizerFPS') || 7;
+				const newFPS = fpsOptions[(fpsOptions.indexOf(current) + 1) % fpsOptions.length];
+				config.set('visualizerFPS', newFPS);
+				config.save();
+				if (player.isPlaying && !player.isPaused) {
+					startVisualizer();
+				}
+				showMessage(`Visualizer FPS: ${newFPS}`);
+				break;
+			}
+			case 4: {
+				const smoothingOptions = [0.1, 0.3, 0.5, 0.7, 0.9];
+				const current = config.get('visualizerSmoothing') || 0.3;
+				const newSmoothing = smoothingOptions[(smoothingOptions.indexOf(current) + 1) % smoothingOptions.length];
+				config.set('visualizerSmoothing', newSmoothing);
+				config.save();
+				analyzer.updateQualitySettings();
+				showMessage(`Visualizer Smoothing: ${newSmoothing}`);
+				break;
+			}
+		}
+	}
+
+	// --- Keyboard ---------------------------------------------------------------
+	document.addEventListener('keydown', (e) => {
+		const key = e.key;
+
+		// A focused tab button handles Space/Enter itself (click activation)
+		if (
+			e.target &&
+			e.target.tagName === 'BUTTON' &&
+			(key === KEYS.PLAY_PAUSE || key === KEYS.SELECT)
+		) {
+			return;
+		}
+
+		if (key >= '1' && key <= '5') {
+			switchTab(TABS[Number(key) - 1]);
+			return;
+		}
+
+		switch (key) {
+			case KEYS.QUIT:
+				quit();
+				return;
+			case KEYS.PLAY_PAUSE:
+				player.togglePlayPause();
+				render();
+				return;
+			case KEYS.STOP:
+				player.stop();
+				render();
+				return;
+			case KEYS.NEXT:
+				player.next();
+				render();
+				return;
+			case KEYS.PREVIOUS:
+				player.previous();
+				render();
+				return;
+		}
+
+		if (isListTab() && (key === KEYS.PAGE_UP || key === KEYS.PAGE_DOWN)) {
+			navigate(key === KEYS.PAGE_UP ? -maxVisible() : maxVisible());
+			render();
+			return;
+		}
+
+		if (key === KEYS.VOLUME_UP || key === KEYS.VOLUME_DOWN) {
+			const delta = key === KEYS.VOLUME_UP ? 0.05 : -0.05;
+			if (state.activeTab === SCREENS.MAIN) {
+				player.setVolume(Math.min(1, Math.max(0, player.volume + delta)));
+			} else if (isListTab()) {
+				navigate(delta > 0 ? -1 : 1);
+			}
+			render();
+			return;
+		}
+
+		switch (state.activeTab) {
+			case SCREENS.MAIN:
+				if (key === KEYS.NAVIGATE_LEFT || key === KEYS.NAVIGATE_RIGHT) {
+					const current = TABS.indexOf(state.activeTab);
+					const next = key === KEYS.NAVIGATE_LEFT
+						? Math.max(0, current - 1)
+						: Math.min(TABS.length - 1, current + 1);
+					switchTab(TABS[next]);
+					return;
+				}
+				if (key === 'v') cycleVisualizerMode();
+				break;
+
+			case SCREENS.BROWSER:
+				if (key === KEYS.NAVIGATE_LEFT) browser.goBack();
+				else if (key === KEYS.SELECT) openBrowserEntry();
+				else if (key === 'a') addAllMP3s();
+				break;
+
+			case SCREENS.PLAYLIST:
+				if (key === KEYS.SELECT) playSelectedTrack();
+				else if (key === KEYS.DELETE) deleteSelectedTrack();
+				else if (key === 'u') moveTrack(-1);
+				else if (key === 'd') moveTrack(1);
+				else if (key === 'c') playlist.clear();
+				else if (key === 'w') {
+					playlist.save('./playlist.json');
+					showMessage('Playlist saved to playlist.json');
+				} else if (key === 'r') playlist.toggleRepeat();
+				else if (key === 'h') playlist.toggleShuffle();
+				break;
+
+			case SCREENS.SETTINGS:
+				if (key === KEYS.SELECT) applySetting(browser.selectedIndex);
+				break;
+		}
+
+		render();
+	});
+
+	// --- Component events ---------------------------------------------------------------
+	player.on('play', (track) => {
+		DBG(`play event: ${track.name}`);
+		log(`Now playing: ${track.name}`);
+		startVisualizer();
+		render();
+	});
+	player.on('pause', () => {
+		stopVisualizer();
+		render();
+	});
+	player.on('resume', () => {
+		startVisualizer();
+		render();
+	});
+	player.on('stop', () => {
+		stopVisualizer();
+		analyzer.reset();
+		render();
+	});
+	player.on('timeUpdate', (currentTime, duration) => {
+		state.currentTime = currentTime;
+		state.duration = duration;
+		renderStatus();
+	});
+	player.on('metadataUpdate', handleMetadataUpdate);
+	player.on('error', handleError);
+	player.on('debug', log);
+
+	playlist.on('updated', () => {
+		if (state.activeTab === SCREENS.PLAYLIST) {
+			browser.selectedIndex = playlist.currentIndex !== -1 ? playlist.currentIndex : 0;
+		}
+		render();
+	});
+	playlist.on('trackChanged', () => {
+		if (state.activeTab === SCREENS.PLAYLIST) {
+			browser.selectedIndex = playlist.currentIndex;
+		}
+		render();
+	});
+
+	browser.on('directoryLoaded', (directory) => {
+		log(`Loaded directory: ${directory}`);
+		render();
+	});
+	browser.on('fileSelected', (file) => {
+		log(`Selected file: ${file.name}`);
+	});
+
+	// --- Metadata ---------------------------------------------------------------
+	function handleMetadataUpdate(metadata) {
+		DBG(`metadataUpdate: ${metadata.title}`);
+		if (metadata.images && metadata.images.length > 0) {
+			imgToAscii(
+				Buffer.from(metadata.images[0].data),
+				{
+					pixels: ASCII_PIXELS,
+					size: { ...ALBUM_ART_SIZE },
+					size_options: {
+						preserve_aspect_ratio: true,
+					},
+				},
+				(err, converted) => {
+					if (!err) {
+						metadata.albumArtAscii = converted;
+						if (state.activeTab === SCREENS.MAIN) {
+							render();
+						}
+					}
+				},
+			);
+		}
+		state.currentSong = metadata;
+		log(`Loaded metadata: ${JSON.stringify(metadata)}`);
+		render();
+	}
+
+	function handleError(error) {
+		DBG(`error event: ${error && error.message}`);
+		stopVisualizer();
+		term.dispose().then(() => {
+			console.error(error);
+			process.exit(1);
+		});
+	}
+
+	// --- Resize ---------------------------------------------------------------
+	new win.ResizeObserver(() => render()).observe(document.body);
+
+	// --- Initial paint ---------------------------------------------------------------
+	updateHeaderInfo();
+	renderShortcuts();
+	render();
+
+	return { log, showMessage, cleanup: quit };
+}
+
+function formatTime(seconds) {
+	const mins = Math.floor(seconds / 60);
+	const secs = Math.floor(seconds % 60);
+	return `${mins}:${secs.toString().padStart(2, '0')}`;
+}

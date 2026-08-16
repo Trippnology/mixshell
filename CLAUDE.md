@@ -55,7 +55,7 @@ All core components use EventEmitter for loose coupling and event-driven communi
 
 - **Browser** (`src/components/browser.js`): Directory navigation for browsing and adding MP3s. Tracks navigation history.
 
-- **UI** (`src/components/ui.js`): Largest component (~20K lines). Manages terminal-kit interface, keyboard input, screen transitions, and ASCII album art rendering.
+- **UI** (`src/ui/`): TermDOM-based interface (`@b9g/termdom`). `app.js` bootstraps (loads `index.html` + `style.css`, attaches terminal), `controller.js` holds all behavior (events, keys, panel rendering), `visualizer.js` renders bars/waveform/minimal modes to text rows. Fixed header with tabs, panel content area, fixed footer with global + tab-local shortcuts and playback status. Tabs switch via keys 1-5 or mouse click.
 
 - **Config** (`src/components/config.js`): Uses `fs-jetpack` for file operations. Persists user settings to `config.json`.
 
@@ -63,7 +63,14 @@ All core components use EventEmitter for loose coupling and event-driven communi
 
 Defined in `src/constants.js`:
 - **Screens**: main, browser, playlist, settings, debug
-- **Keys**: SPACE (play/pause), n (next), p (previous), s (stop), q (quit), UP/DOWN (volume), LEFT/RIGHT (navigate), ENTER (select)
+- **Keys**: SPACE (play/pause), n (next), p (previous), s (stop), q (quit), UP/DOWN (volume or list nav), LEFT/RIGHT (navigate), ENTER (select), w (playlist save)
+
+### TermDOM notes
+
+- Key names are DOM-style: `' '`, `'Enter'`, `'ArrowUp'`, `'PageUp'`, `'Delete'`
+- Never `await term.attach()` before registering keydown listeners
+- Tabs are `<button>` elements inside the fixed header (demo pattern); panels toggle via `.panel`/`.panel.active` display only — never rebuild fixed chrome or swap panel nodes on tab switch
+- Keep footer rows and panel content bounded: `overflow: hidden` on `#content` and `#footer div`; long lines overflow into clipping, not layout
 
 ### Utilities
 
@@ -77,7 +84,7 @@ This project uses ES modules (`"type": "module"` in package.json). Use `import`/
 ## Dependencies
 
 Key external libraries:
-- **terminal-kit** - Terminal UI and input handling
+- **@b9g/termdom** - Terminal UI (DOM API + CSS rendered to terminal)
 - **@suldashi/lame** - MP3 decoding
 - **speaker** - Audio output (platform-specific, may require native compilation)
 - **fs-jetpack** - Enhanced filesystem operations

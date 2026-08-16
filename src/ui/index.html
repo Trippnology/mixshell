@@ -1,0 +1,50 @@
+<header id="header">
+	<div id="brand">MixShell</div>
+	<div class="tabbar" id="tabs">
+		<button class="tab active" data-tab="main">1 Main</button>
+		<button class="tab" data-tab="browser">2 Browser</button>
+		<button class="tab" data-tab="playlist">3 Playlist</button>
+		<button class="tab" data-tab="settings">4 Settings</button>
+		<button class="tab" data-tab="debug">5 Debug</button>
+	</div>
+	<div id="headerInfo" class="muted"></div>
+</header>
+
+<main id="content">
+	<section class="panel active" id="panel-main">
+		<pre class="art hidden" id="art"></pre>
+		<div class="meta hidden" id="trackMeta"></div>
+		<div class="placeholder" id="noTrack">No song playing.</div>
+	</section>
+
+	<section class="panel" id="panel-browser">
+		<div class="panel-title" id="browserPath"></div>
+		<div class="list" id="browserList"></div>
+	</section>
+
+	<section class="panel" id="panel-playlist">
+		<div class="panel-title" id="playlistInfo"></div>
+		<div class="list" id="playlistList"></div>
+	</section>
+
+	<section class="panel" id="panel-settings">
+		<div class="panel-title">Settings</div>
+		<div class="list" id="settingsList"></div>
+	</section>
+
+	<section class="panel" id="panel-debug">
+		<div class="panel-title">Debug</div>
+		<div class="meta" id="systemInfo"></div>
+		<div class="list" id="debugList"></div>
+	</section>
+</main>
+
+<!-- <div class="toast" id="toast">
+	<div class="toast-msg" id="toastMsg"></div>
+</div> -->
+
+<footer id="footer">
+	<div id="shortcutsLocal"></div>
+	<div id="shortcutsGlobal"></div>
+	<div id="status"></div>
+</footer>
