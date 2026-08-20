@@ -150,6 +150,11 @@ export function init(term, app) {
 				}));
 			case SCREENS.SETTINGS:
 				return config.menu.map((entry) => ({ icon: "·", text: entry.name }));
+			case SCREENS.DEBUG:
+				return [...state.debugMessages].reverse().map((entry) => ({
+					icon: "",
+					text: `[${entry.timestamp.toLocaleTimeString()}] ${entry.message}`,
+				}));
 			default:
 				return [];
 		}
@@ -172,6 +177,139 @@ export function init(term, app) {
 	// Panels are static markup toggled via display (demo pattern); renderers
 	// only update their contents. Shortcut rows and header info are plain text
 	// and change only on tab switch / visualizer mode change.
+
+	// --- Windowed lists ---------------------------------------------------------
+	// Only a slice of rows lives in the DOM; two spacers (px height == rows)
+	// keep the document the full list height so the engine's camera clamping
+	// and wheel scrolling behave as with a fully rendered list. Selection
+	// renders re-derive the window and move the camera; the wheel listener
+	// re-derives the window from the camera and never writes it (no loop).
+	const OVERSCAN = 5;
+	const EDGE = 2; // rows kept between the selection and the window edge
+	const listWindows = new Map(); // list container -> { first, docTop }
+
+	function viewportRows() {
+		return Math.max(8, win.innerHeight - 6); // minus header, footer, margins
+	}
+
+	function regionHeight() {
+		return Math.min(win.innerHeight, document.body.scrollHeight);
+	}
+
+	function listStateFor(container) {
+		let st = listWindows.get(container);
+		if (!st) {
+			st = { first: 0, docTop: 2 };
+			listWindows.set(container, st);
+		}
+		return st;
+	}
+
+	function activeListContainer() {
+		switch (state.activeTab) {
+			case SCREENS.BROWSER:
+				return els.browserList;
+			case SCREENS.PLAYLIST:
+				return els.playlistList;
+			case SCREENS.SETTINGS:
+				return els.settingsList;
+			case SCREENS.DEBUG:
+				return els.debugList;
+			default:
+				return null;
+		}
+	}
+
+	// Rebuild the visible window into `container`. No camera writes.
+	function paintWindow(container, items, first) {
+		const len = items.length;
+		const capacity = viewportRows();
+		const st = listStateFor(container);
+		const stop = Math.min(len, first + capacity + OVERSCAN);
+
+		const topSpacer = el("div", "list-spacer");
+		topSpacer.style.height = `${first}px`;
+		container.replaceChildren(topSpacer);
+		let firstRow = null;
+		for (let i = first; i < stop; i++) {
+			const item = items[i];
+			const row = el("div", "list-item");
+			if (i === browser.selectedIndex) row.classList.add("selected");
+			if (item.current) row.classList.add("current");
+			if (item.mp3) row.classList.add("mp3");
+			row.appendChild(el("span", "icon", item.icon || ""));
+			row.appendChild(el("span", "text", item.text));
+			row.addEventListener("click", () => {
+				if (browser.selectedIndex === i) return;
+				browser.selectedIndex = i;
+				render();
+			});
+			container.appendChild(row);
+			if (!firstRow) firstRow = row;
+		}
+		const bottomSpacer = el("div", "list-spacer");
+		bottomSpacer.style.height = `${Math.max(0, len - stop)}px`;
+		container.appendChild(bottomSpacer);
+
+		st.first = first;
+		st.items = items; // wheel reslicing reuses this (no per-tick re-map)
+		// Layout flushes on demand in TermDOM, so this reads fresh geometry.
+		// Fallback to the container itself for empty lists.
+		const anchor = firstRow || topSpacer.nextSibling || container;
+		st.docTop = anchor.getBoundingClientRect().top + win.scrollY;
+	}
+
+	// Selection-driven render: keep the selection at least EDGE rows inside
+	// the window, then reveal it with the camera (scrollIntoView equivalent,
+	// minus the 3-row fixed footer).
+	function renderList(container, items) {
+		const selected = browser.selectedIndex;
+		const capacity = viewportRows();
+		const len = items.length;
+		const st = listStateFor(container);
+		const maxFirst = Math.max(0, len - capacity);
+		let first = Math.min(st.first, maxFirst);
+		if (len > capacity) {
+			if (selected < first + EDGE) {
+				first = Math.max(0, selected - EDGE);
+			} else if (selected > first + capacity - 1 - EDGE) {
+				first = Math.min(maxFirst, selected - capacity + 1 + EDGE);
+			}
+		}
+		paintWindow(container, items, first);
+
+		const selTop = st.docTop + (selected - first);
+		if (selTop >= st.docTop) {
+			const visible = regionHeight() - 3; // fixed footer rows
+			let cam = win.scrollY;
+			if (selTop < cam) cam = selTop;
+			else if (selTop + 1 > cam + visible) cam = selTop + 1 - visible;
+			const maxCam = Math.max(0, document.body.scrollHeight - regionHeight());
+			cam = Math.min(cam, maxCam);
+			if (cam !== win.scrollY) win.scrollTo(0, cam);
+		}
+	}
+
+	// Wheel-driven render: engine dispatches the WheelEvent before applying
+	// the camera scroll, so a microtask here sees the final scrollY.
+	// Uses the items cached by the last paintWindow — data changes go through
+	// render() (renderList), so the cache is always current.
+	document.addEventListener("wheel", () => {
+		queueMicrotask(() => {
+			const container = activeListContainer();
+			const st = container && listWindows.get(container);
+			if (!st || !st.items) return;
+			const maxFirst = Math.max(0, st.items.length - viewportRows());
+			const first = Math.max(
+				0,
+				Math.min(maxFirst, Math.floor(win.scrollY - st.docTop) - OVERSCAN),
+			);
+			if (first !== st.first) {
+				paintWindow(container, st.items, first);
+			}
+		});
+	});
+
 	function render() {
 		renderStatus();
 		switch (state.activeTab) {
@@ -222,37 +360,6 @@ export function init(term, app) {
 		}
 		line += ` | Vol: ${Math.round(player.volume * 100)}%`;
 		els.status.textContent = line;
-	}
-
-	// Full list render; the document scrolls (camera) and the selected row
-	// is scrolled into view — no windowing needed (demo pattern).
-	// scrollIntoView reveals against the full viewport, so one extra nudge
-	// lifts the selection clear of the fixed footer's rows.
-	function renderList(container, items) {
-		const selected = browser.selectedIndex;
-		container.replaceChildren();
-		let selectedRow = null;
-		for (const [i, item] of items.entries()) {
-			const row = el("div", "list-item");
-			if (i === selected) {
-				row.classList.add("selected");
-				selectedRow = row;
-			}
-			if (item.current) row.classList.add("current");
-			if (item.mp3) row.classList.add("mp3");
-			row.appendChild(el("span", "icon", item.icon || ""));
-			row.appendChild(el("span", "text", item.text));
-			row.addEventListener("click", () => {
-				if (browser.selectedIndex === i) return;
-				browser.selectedIndex = i;
-				render();
-			});
-			container.appendChild(row);
-		}
-		if (selectedRow) {
-			selectedRow.scrollIntoView();
-			win.scrollBy(0, 3);
-		}
 	}
 
 	function renderMeta(container, pairs) {
@@ -334,13 +441,9 @@ export function init(term, app) {
 			],
 			["Messages", String(state.debugMessages.length)],
 		]);
-		const items = [...state.debugMessages].reverse().map((entry) => ({
-			icon: "",
-			text: `[${entry.timestamp.toLocaleTimeString()}] ${entry.message}`,
-		}));
 		const selected = browser.selectedIndex;
 		browser.selectedIndex = 0;
-		renderList(els.debugList, items);
+		renderList(els.debugList, listItems());
 		browser.selectedIndex = selected;
 	}
 

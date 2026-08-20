@@ -110,11 +110,17 @@ body {
 	margin: 0 0 1px;
 }
 
-/* Lists */
+/* Lists: every item is exactly one row (nowrap + clip) so the virtualized
+ * window math in controller.js can assume fixed-height rows. */
 .list-item {
 	padding: 0 1ch;
 	color: white;
+	white-space: nowrap;
+	overflow: hidden;
 }
+
+/* .list-spacer: plain div, height set inline by the windowed renderer
+ * (px == terminal rows). No rule needed — see controller.js. */
 
 .list-item.selected {
 	background-color: var(--accent);

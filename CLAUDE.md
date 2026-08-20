@@ -71,7 +71,11 @@ Defined in `src/constants.js`:
 - Never `await term.attach()` before registering keydown listeners
 - `#content { min-height: 100vh }` is load-bearing: the document must always be at least one viewport tall so the engine pushes the shell prompt into scrollback and owns the screen from row 0. With a shorter document the frame stays anchored below the prompt and the fixed footer paints past the screen bottom, scrolling the terminal and desyncing the renderer (tab-switch corruption).
 - Fixed chrome (`position: fixed` header/footer) is fine once that holds; the engine repaints it every frame at viewport rows.
-- Lists render in full — no windowing. Selection is revealed with `scrollIntoView()` plus a `win.scrollBy(0, 3)` nudge (scrollIntoView targets the full viewport bottom, which sits behind the 3-row fixed footer).
+- Lists are virtualized (`renderList`/`paintWindow` in `src/ui/controller.js`): only a window of `.list-item` rows is in the DOM, bracketed by two `.list-spacer` divs whose inline `height: Npx` (px == rows) keep the document at full list height so engine camera clamping and wheel scrolling behave as with a full render. Invariants:
+  - `.list-item` must stay exactly one row (`white-space: nowrap; overflow: hidden` in `style.css`) — window math assumes fixed-height rows.
+  - Selection-driven renders re-derive the window and write the camera via `win.scrollTo` (region height minus the 3-row fixed footer).
+  - Wheel-driven reslicing reads the camera and never writes it: the engine dispatches its `WheelEvent` *before* applying camera scroll, so a `queueMicrotask` in the listener sees the final `scrollY`. Writing the camera there would loop.
+  - Per-container window state (`first`, `docTop`) lives in `listWindows`; `docTop` is measured from `getBoundingClientRect().top + win.scrollY` (layout flushes on demand — reads after mutation are fresh).
 - Tabs are `<button>` elements inside the header (demo pattern); panels toggle via `.panel`/`.panel.active` display only — never rebuild chrome or swap panel nodes on tab switch
 - Keep footer rows and panel content bounded: `overflow: hidden` on `#footer div`; long lines overflow into clipping, not layout
 
