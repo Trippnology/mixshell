@@ -143,11 +143,14 @@ body {
 	color: black;
 }
 
-/* Main panel */
-#panel-main {
-	display: flex;
+/* Main panel: ID would out-rank .panel/.panel.active, breaking tab hiding */
+.panel-main {
 	flex-direction: column;
 	align-items: center;
+}
+
+.panel-main.active {
+	display: flex;
 }
 
 .art {
