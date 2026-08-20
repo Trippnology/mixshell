@@ -22,7 +22,7 @@
 	"author": "Rikki Tripp - Trippnology",
 	"license": "MIT",
 	"dependencies": {
-		"@b9g/termdom": "0.1.3",
+		"@b9g/termdom": "0.1.4",
 		"@suldashi/lame": "1.2.5",
 		"commander": "15.0.0",
 		"fft.js": "4.0.4",
