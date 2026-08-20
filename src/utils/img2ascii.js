@@ -1,3 +1,4 @@
+import { Worker } from "node:worker_threads";
 import { Jimp } from "jimp";
 
 // Luminance ramp, dark to bright. Block characters (░▒▓█) measure one cell
@@ -16,71 +17,142 @@ function quantize(value) {
 	return Math.min(255, Math.round(value / COLOR_STEP) * COLOR_STEP);
 }
 
-export function imgToAscii(data, options, callback) {
-	const charset = CHARSET;
-	const maxCols = options?.size?.width || 36;
-	const maxRows = options?.size?.height || 12;
+export async function convertToRuns(data, size) {
+	const maxCols = size?.width || 36;
+	const maxRows = size?.height || 12;
 
-	Jimp.read(data)
-		.then((img) => {
-			const scale = Math.min(
-				maxCols / img.width,
-				(maxRows * PIXELS_PER_ROW) / img.height,
-			);
-			const cols = Math.max(1, Math.round(img.width * scale));
-			const sampleHeight = Math.max(
-				PIXELS_PER_ROW,
-				Math.round(img.height * scale),
-			);
-			img.resize({ w: cols, h: sampleHeight });
+	const img = await Jimp.read(
+		Buffer.isBuffer(data) ? data : Buffer.from(data),
+	);
+	const scale = Math.min(
+		maxCols / img.width,
+		(maxRows * PIXELS_PER_ROW) / img.height,
+	);
+	const cols = Math.max(1, Math.round(img.width * scale));
+	const sampleHeight = Math.max(
+		PIXELS_PER_ROW,
+		Math.round(img.height * scale),
+	);
+	img.resize({ w: cols, h: sampleHeight });
 
-			const { width, height, data: buf } = img.bitmap;
-			const rows = [];
+	const { width, height, data: buf } = img.bitmap;
+	const rows = [];
 
-			for (let y = 0; y < height; y += PIXELS_PER_ROW) {
-				const runs = [];
-				let run = null;
+	for (let y = 0; y < height; y += PIXELS_PER_ROW) {
+		const runs = [];
+		let run = null;
 
-				for (let x = 0; x < width; x++) {
-					let r = 0;
-					let g = 0;
-					let b = 0;
-					let a = 0;
-					let n = 0;
-					for (let dy = 0; dy < PIXELS_PER_ROW && y + dy < height; dy++) {
-						const i = ((y + dy) * width + x) * 4;
-						r += buf[i];
-						g += buf[i + 1];
-						b += buf[i + 2];
-						a += buf[i + 3];
-						n++;
-					}
-					r /= n;
-					g /= n;
-					b /= n;
-					a /= n;
+		for (let x = 0; x < width; x++) {
+			let r = 0;
+			let g = 0;
+			let b = 0;
+			let a = 0;
+			let n = 0;
+			for (let dy = 0; dy < PIXELS_PER_ROW && y + dy < height; dy++) {
+				const i = ((y + dy) * width + x) * 4;
+				r += buf[i];
+				g += buf[i + 1];
+				b += buf[i + 2];
+				a += buf[i + 3];
+				n++;
+			}
+			r /= n;
+			g /= n;
+			b /= n;
+			a /= n;
 
-					let ch;
-					let color = null;
-					if (a < 128) {
-						ch = " ";
-					} else {
-						const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
-						ch = charset[Math.round(lum * (charset.length - 1))];
-						color = `${quantize(r)},${quantize(g)},${quantize(b)}`;
-					}
-
-					if (run && run.color === color) {
-						run.text += ch;
-					} else {
-						run = { text: ch, color };
-						runs.push(run);
-					}
-				}
-				rows.push(runs);
+			let ch;
+			let color = null;
+			if (a < 128) {
+				ch = " ";
+			} else {
+				const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
+				ch = CHARSET[Math.round(lum * (CHARSET.length - 1))];
+				color = `${quantize(r)},${quantize(g)},${quantize(b)}`;
 			}
 
-			callback(null, { width: cols, height: rows.length, rows });
-		})
-		.catch((err) => callback(err));
+			if (run && run.color === color) {
+				run.text += ch;
+			} else {
+				run = { text: ch, color };
+				runs.push(run);
+			}
+		}
+		rows.push(runs);
+	}
+
+	return { width: cols, height: rows.length, rows };
+}
+
+const WORKER_URL = new URL("./artWorker.js", import.meta.url);
+
+let worker = null;
+let nextId = 1;
+const pending = new Map();
+
+function failWorkerRequests(err) {
+	worker = null;
+	const callbacks = [...pending.values()];
+	pending.clear();
+	for (const callback of callbacks) {
+		callback(err);
+	}
+}
+
+function getWorker() {
+	if (worker) return worker;
+	let w;
+	try {
+		w = new Worker(WORKER_URL);
+	} catch {
+		return null;
+	}
+	w.on("message", ({ id, ok, art, error }) => {
+		const callback = pending.get(id);
+		if (!callback) return;
+		pending.delete(id);
+		if (ok) callback(null, art);
+		else callback(new Error(error));
+	});
+	w.on("error", (err) => failWorkerRequests(err));
+	w.on("exit", (code) => {
+		if (worker) {
+			failWorkerRequests(
+				new Error(`art worker exited unexpectedly (code ${code})`),
+			);
+		}
+	});
+	worker = w;
+	return w;
+}
+
+export function imgToAscii(data, options, callback) {
+	const size = {
+		width: options?.size?.width || 36,
+		height: options?.size?.height || 12,
+	};
+	const w = getWorker();
+	if (w) {
+		const id = nextId++;
+		pending.set(id, callback);
+		const bytes = new Uint8Array(data.byteLength ?? data.length);
+		bytes.set(data);
+		w.postMessage({ id, data: bytes, size }, [bytes.buffer]);
+		return;
+	}
+	setImmediate(() => {
+		convertToRuns(data, size)
+			.then((art) => callback(null, art))
+			.catch((err) => callback(err));
+	});
+}
+
+export function disposeArtWorker() {
+	const w = worker;
+	worker = null;
+	pending.clear();
+	if (w) {
+		w.removeAllListeners();
+		w.terminate().catch(() => {});
+	}
 }

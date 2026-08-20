@@ -1,7 +1,7 @@
 import { appendFileSync } from "node:fs";
 
 import { KEYS, SCREENS } from "../constants.js";
-import { imgToAscii } from "../utils/img2ascii.js";
+import { disposeArtWorker, imgToAscii } from "../utils/img2ascii.js";
 import { AudioAnalyzer } from "../utils/audioAnalyzer.js";
 import { Visualizer } from "./visualizer.js";
 
@@ -96,6 +96,7 @@ export function init(term, app) {
 		vizHandler: null,
 		lastArt: null,
 		artResizeTimer: null,
+		artPaintToken: 0,
 	};
 
 	const analyzer = new AudioAnalyzer(config);
@@ -393,21 +394,38 @@ export function init(term, app) {
 		container.appendChild(wrap);
 	}
 
-	function escapeHTML(text) {
-		return text.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+	const SMALL_ART_ROWS = 25;
+	const SMALL_ART_CHUNK_ROWS = 5;
+
+	function appendArtRow(runs) {
+		for (const run of runs) {
+			if (run.color) {
+				const span = document.createElement("span");
+				span.setAttribute("style", `color: rgb(${run.color})`);
+				span.textContent = run.text;
+				els.art.appendChild(span);
+			} else if (run.text) {
+				els.art.appendChild(document.createTextNode(run.text));
+			}
+		}
+		els.art.appendChild(document.createTextNode("\n"));
 	}
 
-	function artHTML(art) {
-		const lines = art.rows.map((runs) =>
-			runs
-				.map((run) =>
-					run.color
-						? `<span style="color: rgb(${run.color})">${escapeHTML(run.text)}</span>`
-						: escapeHTML(run.text),
-				)
-				.join(""),
-		);
-		return lines.join("\n");
+	function paintArt(art) {
+		const token = ++state.artPaintToken;
+		state.lastArt = art;
+		els.art.textContent = "";
+		const chunkRows = art.rows.length <= SMALL_ART_ROWS ? SMALL_ART_CHUNK_ROWS : 1;
+		let rowIndex = 0;
+		const step = () => {
+			if (token !== state.artPaintToken) return;
+			const end = Math.min(rowIndex + chunkRows, art.rows.length);
+			for (; rowIndex < end; rowIndex++) {
+				appendArtRow(art.rows[rowIndex]);
+			}
+			if (rowIndex < art.rows.length) setImmediate(step);
+		};
+		step();
 	}
 
 	function renderMain() {
@@ -430,16 +448,17 @@ export function init(term, app) {
 		}
 
 		if (mode !== "albumart" && playing) {
+			state.artPaintToken++;
 			els.art.textContent = renderVizRows();
 			state.lastArt = null;
 			els.art.classList.remove("hidden");
 		} else if (state.currentSong?.albumArt) {
 			if (state.lastArt !== state.currentSong.albumArt) {
-				els.art.innerHTML = artHTML(state.currentSong.albumArt);
-				state.lastArt = state.currentSong.albumArt;
+				paintArt(state.currentSong.albumArt);
 			}
 			els.art.classList.remove("hidden");
 		} else {
+			state.artPaintToken++;
 			els.art.textContent = "";
 			state.lastArt = null;
 			els.art.classList.add("hidden");
@@ -593,6 +612,7 @@ export function init(term, app) {
 	function quit() {
 		stopVisualizer();
 		clearTimeout(state.artResizeTimer);
+		disposeArtWorker();
 		player.stop();
 		config.save();
 		win.close();
@@ -856,11 +876,11 @@ export function init(term, app) {
 
 	function convertArt(metadata) {
 		if (!metadata.images?.length) return;
+		const size = artSizeForWindow();
+		metadata.albumArtSize = size;
 		imgToAscii(
 			Buffer.from(metadata.images[0].data),
-			{
-				size: artSizeForWindow(),
-			},
+			{ size },
 			(err, art) => {
 				if (err) {
 					const reason = err.message || String(err);
@@ -905,9 +925,18 @@ export function init(term, app) {
 		clearTimeout(state.artResizeTimer);
 		state.artResizeTimer = setTimeout(() => {
 			state.artResizeTimer = null;
-			if (state.currentSong?.images?.length) {
-				convertArt(state.currentSong);
+			const song = state.currentSong;
+			if (!song?.images?.length) return;
+			const size = artSizeForWindow();
+			const last = song.albumArtSize;
+			if (
+				last &&
+				last.width === size.width &&
+				last.height === size.height
+			) {
+				return;
 			}
+			convertArt(song);
 		}, 200);
 	}
 
