@@ -3,7 +3,7 @@ import { Jimp } from "jimp";
 // Luminance ramp, dark to bright. Block characters (░▒▓█) measure one cell
 // on most Latin-configured terminals; if a font reports them ambiguous-wide
 // the art's column alignment will skew.
-const CHARSET = ` .,:;-_'"^=·+*/\\|i1tfLCG08@░▒▓█#$`;
+const CHARSET = ` .,_ox:;-=·+*'"^/\\|IHOX08@░▒▓█#$`;
 
 // Terminal cells are roughly twice as tall as they are wide, so sample two
 // pixel rows per character row to keep the art's aspect ratio correct.
