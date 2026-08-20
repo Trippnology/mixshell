@@ -415,7 +415,8 @@ export function init(term, app) {
 		const token = ++state.artPaintToken;
 		state.lastArt = art;
 		els.art.textContent = "";
-		const chunkRows = art.rows.length <= SMALL_ART_ROWS ? SMALL_ART_CHUNK_ROWS : 1;
+		const chunkRows =
+			art.rows.length <= SMALL_ART_ROWS ? SMALL_ART_CHUNK_ROWS : 1;
 		let rowIndex = 0;
 		const step = () => {
 			if (token !== state.artPaintToken) return;
@@ -867,7 +868,7 @@ export function init(term, app) {
 	// footer (3), #content border+padding (4), panel padding (2), art border (2).
 	function artSizeForWindow() {
 		const availW = Math.max(10, win.innerWidth - 8);
-		const availH = Math.max(4, win.innerHeight - 12);
+		const availH = Math.max(4, win.innerHeight - 13);
 		return {
 			width: Math.max(10, Math.round(availW * ALBUM_ART_WIDTH_RATIO)),
 			height: availH,
@@ -878,25 +879,18 @@ export function init(term, app) {
 		if (!metadata.images?.length) return;
 		const size = artSizeForWindow();
 		metadata.albumArtSize = size;
-		imgToAscii(
-			Buffer.from(metadata.images[0].data),
-			{ size },
-			(err, art) => {
-				if (err) {
-					const reason = err.message || String(err);
-					log(`Album art conversion failed: ${reason}`);
-					DBG(`album art error: ${reason}`);
-					return;
-				}
-				metadata.albumArt = art;
-				if (
-					state.currentSong === metadata &&
-					state.activeTab === SCREENS.MAIN
-				) {
-					render();
-				}
-			},
-		);
+		imgToAscii(Buffer.from(metadata.images[0].data), { size }, (err, art) => {
+			if (err) {
+				const reason = err.message || String(err);
+				log(`Album art conversion failed: ${reason}`);
+				DBG(`album art error: ${reason}`);
+				return;
+			}
+			metadata.albumArt = art;
+			if (state.currentSong === metadata && state.activeTab === SCREENS.MAIN) {
+				render();
+			}
+		});
 	}
 
 	function handleMetadataUpdate(metadata) {
@@ -929,11 +923,7 @@ export function init(term, app) {
 			if (!song?.images?.length) return;
 			const size = artSizeForWindow();
 			const last = song.albumArtSize;
-			if (
-				last &&
-				last.width === size.width &&
-				last.height === size.height
-			) {
+			if (last && last.width === size.width && last.height === size.height) {
 				return;
 			}
 			convertArt(song);
