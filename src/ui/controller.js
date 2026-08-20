@@ -19,8 +19,7 @@ const TABS = [
 	SCREENS.DEBUG,
 ];
 const VIZ_MODES = ["bars", "waveform", "minimal", "albumart"];
-const ALBUM_ART_SIZE = { width: 36, height: 12 };
-const ASCII_PIXELS = " .,:;-_'\"=+/\\|i1tfLCG08@░▒▓█#^$";
+const ALBUM_ART_WIDTH_RATIO = 0.8;
 
 const GLOBAL_SHORTCUTS = [
 	["Space", "Play/Pause"],
@@ -95,6 +94,8 @@ export function init(term, app) {
 		toastTimer: null,
 		vizInterval: null,
 		vizHandler: null,
+		lastArt: null,
+		artResizeTimer: null,
 	};
 
 	const analyzer = new AudioAnalyzer(config);
@@ -372,6 +373,43 @@ export function init(term, app) {
 		}
 	}
 
+	// Two columns of label/value pairs (main panel track info). Each column
+	// is its own block, so column 2 starts at one fixed offset no matter how
+	// long the values in column 1 run.
+	function renderMetaColumns(container, pairs) {
+		container.replaceChildren();
+		const wrap = el("div", "meta-cols");
+		const half = Math.ceil(pairs.length / 2);
+		for (let i = 0; i < 2; i++) {
+			const column = el("div", "meta-col");
+			for (const [label, value] of pairs.slice(i * half, (i + 1) * half)) {
+				const pair = el("div", "meta-pair");
+				pair.appendChild(el("span", "meta-label", label));
+				pair.appendChild(el("span", "meta-value", value ?? ""));
+				column.appendChild(pair);
+			}
+			wrap.appendChild(column);
+		}
+		container.appendChild(wrap);
+	}
+
+	function escapeHTML(text) {
+		return text.replace(/&/g, "&amp;").replace(/</g, "&lt;");
+	}
+
+	function artHTML(art) {
+		const lines = art.rows.map((runs) =>
+			runs
+				.map((run) =>
+					run.color
+						? `<span style="color: rgb(${run.color})">${escapeHTML(run.text)}</span>`
+						: escapeHTML(run.text),
+				)
+				.join(""),
+		);
+		return lines.join("\n");
+	}
+
 	function renderMain() {
 		const mode = vizMode();
 		const playing = player.isPlaying && !player.isPaused;
@@ -380,24 +418,30 @@ export function init(term, app) {
 		els.noTrack.classList.toggle("hidden", Boolean(state.currentSong));
 
 		if (state.currentSong) {
-			renderMeta(els.trackMeta, [
+			// Column-major: first half fills column 1, second half column 2.
+			renderMetaColumns(els.trackMeta, [
 				["Artist", state.currentSong.artist],
-				["Title", state.currentSong.title],
 				["Album", state.currentSong.album],
-				["Track", state.currentSong.trackNumber],
 				["Genre", state.currentSong.genre],
+				["Title", state.currentSong.title],
+				["Track", state.currentSong.trackNumber],
 				["Year", state.currentSong.year],
 			]);
 		}
 
 		if (mode !== "albumart" && playing) {
 			els.art.textContent = renderVizRows();
+			state.lastArt = null;
 			els.art.classList.remove("hidden");
-		} else if (state.currentSong?.albumArtAscii) {
-			els.art.textContent = state.currentSong.albumArtAscii;
+		} else if (state.currentSong?.albumArt) {
+			if (state.lastArt !== state.currentSong.albumArt) {
+				els.art.innerHTML = artHTML(state.currentSong.albumArt);
+				state.lastArt = state.currentSong.albumArt;
+			}
 			els.art.classList.remove("hidden");
 		} else {
 			els.art.textContent = "";
+			state.lastArt = null;
 			els.art.classList.add("hidden");
 		}
 	}
@@ -548,6 +592,7 @@ export function init(term, app) {
 	// --- Actions ---------------------------------------------------------------
 	function quit() {
 		stopVisualizer();
+		clearTimeout(state.artResizeTimer);
 		player.stop();
 		config.save();
 		win.close();
@@ -798,28 +843,45 @@ export function init(term, app) {
 	});
 
 	// --- Metadata ---------------------------------------------------------------
+	// Columns/rows of chrome around the art: body padding (1+3), header (1),
+	// footer (3), #content border+padding (4), panel padding (2), art border (2).
+	function artSizeForWindow() {
+		const availW = Math.max(10, win.innerWidth - 8);
+		const availH = Math.max(4, win.innerHeight - 12);
+		return {
+			width: Math.max(10, Math.round(availW * ALBUM_ART_WIDTH_RATIO)),
+			height: availH,
+		};
+	}
+
+	function convertArt(metadata) {
+		if (!metadata.images?.length) return;
+		imgToAscii(
+			Buffer.from(metadata.images[0].data),
+			{
+				size: artSizeForWindow(),
+			},
+			(err, art) => {
+				if (err) {
+					const reason = err.message || String(err);
+					log(`Album art conversion failed: ${reason}`);
+					DBG(`album art error: ${reason}`);
+					return;
+				}
+				metadata.albumArt = art;
+				if (
+					state.currentSong === metadata &&
+					state.activeTab === SCREENS.MAIN
+				) {
+					render();
+				}
+			},
+		);
+	}
+
 	function handleMetadataUpdate(metadata) {
 		DBG(`metadataUpdate: ${metadata.title}`);
-		if (metadata.images && metadata.images.length > 0) {
-			imgToAscii(
-				Buffer.from(metadata.images[0].data),
-				{
-					pixels: ASCII_PIXELS,
-					size: { ...ALBUM_ART_SIZE },
-					size_options: {
-						preserve_aspect_ratio: true,
-					},
-				},
-				(err, converted) => {
-					if (!err) {
-						metadata.albumArtAscii = converted;
-						if (state.activeTab === SCREENS.MAIN) {
-							render();
-						}
-					}
-				},
-			);
-		}
+		convertArt(metadata);
 		state.currentSong = metadata;
 		const { images, ...meta } = metadata;
 		log(`Loaded metadata: ${JSON.stringify(meta)}`);
@@ -836,7 +898,23 @@ export function init(term, app) {
 	}
 
 	// --- Resize ---------------------------------------------------------------
-	new win.ResizeObserver(() => render()).observe(document.body);
+	function scheduleArtReconvert() {
+		if (vizMode() !== "albumart" || !state.currentSong?.images?.length) {
+			return;
+		}
+		clearTimeout(state.artResizeTimer);
+		state.artResizeTimer = setTimeout(() => {
+			state.artResizeTimer = null;
+			if (state.currentSong?.images?.length) {
+				convertArt(state.currentSong);
+			}
+		}, 200);
+	}
+
+	new win.ResizeObserver(() => {
+		render();
+		scheduleArtReconvert();
+	}).observe(document.body);
 
 	// --- Initial paint ---------------------------------------------------------------
 	updateHeaderInfo();

@@ -81,7 +81,7 @@ Defined in `src/constants.js`:
 
 ### Utilities
 
-- `src/utils/img2ascii.js` - Converts album art images to ASCII for terminal display
+- `src/utils/img2ascii.js` - Converts album art images to colored ASCII runs (pure JS via `jimp`, no native binaries)
 - `src/utils/id3.js` - ID3 metadata reading using `id3js` library
 
 ## Module System
@@ -96,7 +96,7 @@ Key external libraries:
 - **speaker** - Audio output (platform-specific, may require native compilation)
 - **fs-jetpack** - Enhanced filesystem operations
 - **commander** - CLI argument parsing
-- **image-to-ascii** - Album art to ASCII conversion
+- **jimp** - Album art decoding for ASCII conversion
 - **id3js** - ID3 tag reading
 
 ## Development Notes

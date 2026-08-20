@@ -144,8 +144,17 @@ body {
 }
 
 /* Main panel */
+#panel-main {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+}
+
 .art {
 	color: var(--muted);
+	text-align: left;
+	border: 1px solid var(--accent);
+	border-radius: 3px;
 }
 
 .meta {
@@ -157,8 +166,25 @@ body {
 	gap: 1ch;
 }
 
+/* Two-column track info: column blocks give column 2 a fixed start */
+.meta-cols {
+	display: flex;
+	gap: 3ch;
+}
+
+.meta-col {
+	display: flex;
+	flex-direction: column;
+}
+
+.meta-pair {
+	display: flex;
+	gap: 1ch;
+}
+
 .meta-label {
-	width: 8ch;
+	/* 7ch: "Artist" (longest label) + 1ch space */
+	width: 7ch;
 	color: var(--muted);
 }
 
