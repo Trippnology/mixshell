@@ -135,8 +135,9 @@ export function imgToAscii(data, options, callback) {
 	if (w) {
 		const id = nextId++;
 		pending.set(id, callback);
-		const bytes = new Uint8Array(data.byteLength ?? data.length);
-		bytes.set(data);
+		const src = data instanceof ArrayBuffer ? new Uint8Array(data) : data;
+		const bytes = new Uint8Array(src.byteLength ?? src.length);
+		bytes.set(src);
 		w.postMessage({ id, data: bytes, size }, [bytes.buffer]);
 		return;
 	}
@@ -150,7 +151,11 @@ export function imgToAscii(data, options, callback) {
 export function disposeArtWorker() {
 	const w = worker;
 	worker = null;
+	const callbacks = [...pending.values()];
 	pending.clear();
+	for (const callback of callbacks) {
+		callback(new Error("art worker disposed"));
+	}
 	if (w) {
 		w.removeAllListeners();
 		w.terminate().catch(() => {});
