@@ -1,8 +1,15 @@
+/* Semantic palette — every colour in this sheet reads one of these vars.
+ * A theme is nothing but a set of assignments (see body.theme-terminal
+ * below); no per-rule colour overrides anywhere. */
 :root {
-	--accent: #f87a52;
-	--playing: #9ece6a;
-	--muted: gray;
+	--fg: white;
 	--bg: #332532;
+	--accent: #f87a52;
+	--muted: gray;
+	--playing: #9ece6a;
+	--sel-bg: #f87a52;
+	--sel-fg: black;
+	--border: #f87a52;
 }
 
 * {
@@ -31,7 +38,7 @@ body {
 	justify-content: space-between;
 	padding: 0 1ch;
 	background-color: var(--bg);
-	color: white;
+	color: var(--fg);
 	/* Chrome is not selectable text (TermDOM 0.1.5 user-select) */
 	user-select: none;
 }
@@ -68,7 +75,7 @@ body {
 	/*margin: 1px 0 3px;*/
 	padding: 0 1ch;
 	overflow: hidden;
-	border: 1px solid var(--accent);
+	border: 1px solid var(--border);
 	border-radius: 3px;
 }
 
@@ -98,7 +105,7 @@ kbd {
 }
 
 #status {
-	color: white;
+	color: var(--fg);
 }
 
 /* Panels: only the active one is visible (display toggle, no rebuild).
@@ -130,7 +137,7 @@ kbd {
  * window math in controller.js can assume fixed-height rows. */
 .list-item {
 	padding: 0 1ch;
-	color: white;
+	color: var(--fg);
 	white-space: nowrap;
 	overflow: hidden;
 }
@@ -139,8 +146,8 @@ kbd {
  * (px == terminal rows). No rule needed — see controller.js. */
 
 .list-item.selected {
-	background-color: var(--accent);
-	color: black;
+	background-color: var(--sel-bg);
+	color: var(--sel-fg);
 }
 
 .list-item.current {
@@ -148,7 +155,7 @@ kbd {
 }
 
 .list-item.selected.current {
-	color: black;
+	color: var(--sel-fg);
 }
 
 .list-item.mp3 {
@@ -156,7 +163,7 @@ kbd {
 }
 
 .list-item.selected.mp3 {
-	color: black;
+	color: var(--sel-fg);
 }
 
 /* Main panel: ID would out-rank .panel/.panel.active, breaking tab hiding */
@@ -172,7 +179,7 @@ kbd {
 .art {
 	color: var(--muted);
 	text-align: left;
-	border: 1px solid var(--accent);
+	border: 1px solid var(--border);
 	border-radius: 3px;
 }
 
@@ -208,7 +215,7 @@ kbd {
 }
 
 .meta-value {
-	color: white;
+	color: var(--fg);
 }
 
 .placeholder {
@@ -236,41 +243,27 @@ kbd {
 }
 
 .toast-msg {
-	border: 1px solid var(--accent);
+	border: 1px solid var(--border);
 	background-color: var(--bg);
-	color: white;
+	color: var(--fg);
 	padding: 0 2ch;
 }
 
-/* Terminal theme: settings-panel option that swaps the hardcoded palette
- * for CSS system colours resolved from the user's terminal palette
- * (TermDOM 0.1.5). Body class is toggled by the controller — default theme
- * must stay byte-identical to the rules above. */
+/* Terminal theme: settings-panel option that swaps the palette for CSS
+ * system colours resolved from the user's terminal palette (TermDOM 0.1.5).
+ * Pure variable assignment — same channel as every other theme, so adding
+ * a theme means adding one block like this plus a controller cycle entry.
+ * Selection uses Mark (truecolour fill) rather than Highlight: the engine
+ * expresses Highlight backgrounds as inverse video on the row fill, but
+ * text runs inside the row don't inherit the inverse attribute — text
+ * paints un-flipped over an inverted row (white-on-white patches). */
 body.theme-terminal {
-	--accent: LinkText;
-	--playing: CanvasText;
-	--muted: GrayText;
+	--fg: CanvasText;
 	--bg: Canvas;
-}
-
-body.theme-terminal #header,
-body.theme-terminal #footer,
-body.theme-terminal #status,
-body.theme-terminal .list-item,
-body.theme-terminal .meta-value,
-body.theme-terminal .toast-msg {
-	color: CanvasText;
-}
-
-body.theme-terminal .list-item.selected,
-body.theme-terminal .list-item.selected.current,
-body.theme-terminal .list-item.selected.mp3 {
-	background-color: Highlight;
-	color: HighlightText;
-}
-
-body.theme-terminal #content,
-body.theme-terminal .art,
-body.theme-terminal .toast-msg {
-	border-color: GrayText;
+	--accent: LinkText;
+	--muted: GrayText;
+	--playing: CanvasText;
+	--sel-bg: Mark;
+	--sel-fg: HighlightText;
+	--border: GrayText;
 }
