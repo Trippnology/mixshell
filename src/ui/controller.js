@@ -135,6 +135,15 @@ export function init(term, app) {
 		return VIZ_MODES.includes(mode) ? mode : "albumart";
 	}
 
+	// Theme: "default" (hardcoded palette) or "terminal" (CSS system colours
+	// from the user's terminal palette) — see body.theme-terminal in style.css.
+	function applyTheme() {
+		document.body.classList.toggle(
+			"theme-terminal",
+			(config.get("theme") || "default") === "terminal",
+		);
+	}
+
 	function listItems() {
 		switch (state.activeTab) {
 			case SCREENS.BROWSER:
@@ -339,14 +348,22 @@ export function init(term, app) {
 		els.headerInfo.textContent = `viz: ${vizMode()}`;
 	}
 
-	function shortcutText(group) {
-		return group.map(([key, label]) => `${key} ${label}`).join(" · ");
+	function shortcutNodes(group) {
+		const frag = document.createDocumentFragment();
+		group.forEach(([key, label], i) => {
+			if (i > 0) frag.appendChild(document.createTextNode(" · "));
+			frag.appendChild(el("kbd", null, key));
+			frag.appendChild(document.createTextNode(` ${label}`));
+		});
+		return frag;
 	}
 
 	function renderShortcuts() {
-		els.shortcutsGlobal.textContent = shortcutText(GLOBAL_SHORTCUTS);
+		els.shortcutsGlobal.replaceChildren(shortcutNodes(GLOBAL_SHORTCUTS));
 		const local = TAB_SHORTCUTS[state.activeTab];
-		els.shortcutsLocal.textContent = local ? shortcutText(local) : "";
+		els.shortcutsLocal.replaceChildren(
+			local ? shortcutNodes(local) : document.createTextNode(""),
+		);
 	}
 
 	function renderStatus() {
@@ -668,12 +685,13 @@ export function init(term, app) {
 				showMessage("Default directory set to current directory");
 				break;
 			case 1: {
-				const themes = ["default"];
+				const themes = ["default", "terminal"];
 				const currentTheme = config.get("theme") || "default";
 				const newTheme =
 					themes[(themes.indexOf(currentTheme) + 1) % themes.length];
 				config.set("theme", newTheme);
 				config.save();
+				applyTheme();
 				showMessage(`Theme: ${newTheme}`);
 				break;
 			}
@@ -938,6 +956,7 @@ export function init(term, app) {
 	}).observe(document.body);
 
 	// --- Initial paint ---------------------------------------------------------------
+	applyTheme();
 	updateHeaderInfo();
 	renderShortcuts();
 	render();

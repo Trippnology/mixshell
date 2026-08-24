@@ -32,6 +32,8 @@ body {
 	padding: 0 1ch;
 	background-color: var(--bg);
 	color: white;
+	/* Chrome is not selectable text (TermDOM 0.1.5 user-select) */
+	user-select: none;
 }
 
 #brand {
@@ -81,6 +83,14 @@ body {
 	padding: 0 1ch;
 	background-color: var(--bg);
 	color: var(--muted);
+	/* Chrome is not selectable text (TermDOM 0.1.5 user-select) */
+	user-select: none;
+}
+
+/* Key hints: TermDOM's UA style is bold + underline; keys are accelerators,
+ * not links — keep the weight, drop the underline. */
+kbd {
+	text-decoration: none;
 }
 
 #footer div {
@@ -230,4 +240,37 @@ body {
 	background-color: var(--bg);
 	color: white;
 	padding: 0 2ch;
+}
+
+/* Terminal theme: settings-panel option that swaps the hardcoded palette
+ * for CSS system colours resolved from the user's terminal palette
+ * (TermDOM 0.1.5). Body class is toggled by the controller — default theme
+ * must stay byte-identical to the rules above. */
+body.theme-terminal {
+	--accent: LinkText;
+	--playing: CanvasText;
+	--muted: GrayText;
+	--bg: Canvas;
+}
+
+body.theme-terminal #header,
+body.theme-terminal #footer,
+body.theme-terminal #status,
+body.theme-terminal .list-item,
+body.theme-terminal .meta-value,
+body.theme-terminal .toast-msg {
+	color: CanvasText;
+}
+
+body.theme-terminal .list-item.selected,
+body.theme-terminal .list-item.selected.current,
+body.theme-terminal .list-item.selected.mp3 {
+	background-color: Highlight;
+	color: HighlightText;
+}
+
+body.theme-terminal #content,
+body.theme-terminal .art,
+body.theme-terminal .toast-msg {
+	border-color: GrayText;
 }
