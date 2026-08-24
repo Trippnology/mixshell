@@ -253,17 +253,18 @@ kbd {
  * system colours resolved from the user's terminal palette (TermDOM 0.1.5).
  * Pure variable assignment — same channel as every other theme, so adding
  * a theme means adding one block like this plus a controller cycle entry.
- * Selection uses Mark (truecolour fill) rather than Highlight: the engine
+ * Selection uses a truecolour pair rather than Highlight: the engine
  * expresses Highlight backgrounds as inverse video on the row fill, but
  * text runs inside the row don't inherit the inverse attribute — text
- * paints un-flipped over an inverted row (white-on-white patches). */
+ * paints un-flipped over an inverted row (white-on-white patches).
+ * Black on white reads on both light and dark terminals. */
 body.theme-terminal {
 	--fg: CanvasText;
 	--bg: Canvas;
 	--accent: LinkText;
 	--muted: GrayText;
 	--playing: CanvasText;
-	--sel-bg: Mark;
-	--sel-fg: HighlightText;
+	--sel-bg: white;
+	--sel-fg: #000001; /* #000000 stores as 0 == engine "default fg" */
 	--border: GrayText;
 }
