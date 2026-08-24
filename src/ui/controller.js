@@ -135,13 +135,15 @@ export function init(term, app) {
 		return VIZ_MODES.includes(mode) ? mode : "albumart";
 	}
 
-	// Theme: "default" (hardcoded palette) or "terminal" (CSS system colours
-	// from the user's terminal palette) — see body.theme-terminal in style.css.
+	// Theme: one class per palette (default is classless) — blocks in
+	// style.css; list must match the cycle order in applySetting().
+	const THEMES = ["default", "terminal", "nord", "dracula", "gruvbox"];
+
 	function applyTheme() {
-		document.body.classList.toggle(
-			"theme-terminal",
-			(config.get("theme") || "default") === "terminal",
-		);
+		const theme = config.get("theme") || "default";
+		for (const name of THEMES) {
+			document.body.classList.toggle(`theme-${name}`, name === theme);
+		}
 	}
 
 	function listItems() {
@@ -685,7 +687,7 @@ export function init(term, app) {
 				showMessage("Default directory set to current directory");
 				break;
 			case 1: {
-				const themes = ["default", "terminal"];
+				const themes = THEMES;
 				const currentTheme = config.get("theme") || "default";
 				const newTheme =
 					themes[(themes.indexOf(currentTheme) + 1) % themes.length];

@@ -271,3 +271,42 @@ body.theme-terminal {
 	--sel-fg: HighlightText;
 	--border: GrayText;
 }
+
+/* Nord (nordtheme.github.io) — the 3rd-party palettes below follow the same
+ * pure-variable pattern; adding a theme is one block plus a controller
+ * cycle entry. Note: #000000 stores as 0 == engine "default fg", so dark
+ * selection foregrounds use the theme's bg colour instead of pure black. */
+body.theme-nord {
+	--fg: #eceff4;
+	--bg: #2e3440;
+	--accent: #88c0d0;
+	--muted: #7b88a1;
+	--playing: #a3be8c;
+	--sel-bg: #88c0d0;
+	--sel-fg: #2e3440;
+	--border: #81a1c1;
+}
+
+/* Dracula (draculatheme.com) */
+body.theme-dracula {
+	--fg: #f8f8f2;
+	--bg: #282a36;
+	--accent: #bd93f9;
+	--muted: #6272a4;
+	--playing: #50fa7b;
+	--sel-bg: #bd93f9;
+	--sel-fg: #282a36;
+	--border: #44475a;
+}
+
+/* Gruvbox dark (github.com/morhetz/gruvbox) */
+body.theme-gruvbox {
+	--fg: #ebdbb2;
+	--bg: #282828;
+	--accent: #fe8019;
+	--muted: #928374;
+	--playing: #b8bb26;
+	--sel-bg: #ebdbb2;
+	--sel-fg: #282828;
+	--border: #504945;
+}
