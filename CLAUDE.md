@@ -106,6 +106,22 @@ Key external libraries:
 - Audio playback requires speaker support - may not work in all terminal environments
 - Album art display is optional and requires image data embedded in MP3 files
 
+### Theming
+
+Every colour in `src/ui/style.css` reads a semantic CSS variable from `:root`
+(`--fg`, `--bg`, `--accent`, `--muted`, `--playing`, `--sel-bg`, `--sel-fg`,
+`--border`) — no colour literals outside `:root` and theme blocks. A theme is
+one `body.theme-{name}` block assigning those vars; `default` is the classless
+`:root` values. To add a theme: write the block in `style.css`, then add the
+name to `THEMES` in `src/ui/controller.js` (drives both the body-class toggle
+in `applyTheme()` and the settings-panel cycle order). Gotchas: `terminal`
+theme uses CSS system colours (Canvas/CanvasText/GrayText/LinkText) resolved
+from the user's terminal palette — its selection uses Highlight/HighlightText,
+which the engine paints as inverse video, so `.list-item.selected span` must
+also carry the selection background (background-colour is not inherited and
+the engine derives inverse per element). `#000000` stores as 0 == engine
+"default fg" — use a theme bg hex for dark selection foregrounds.
+
 ## Issues
 
 Local numbered backlog of feature requests, bugs, and improvement ideas.
