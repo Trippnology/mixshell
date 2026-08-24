@@ -182,26 +182,23 @@ export function init(term, app) {
 
 	// --- Windowed lists ---------------------------------------------------------
 	// Only a slice of rows lives in the DOM; two spacers (px height == rows)
-	// keep the document the full list height so the engine's camera clamping
-	// and wheel scrolling behave as with a fully rendered list. Selection
-	// renders re-derive the window and move the camera; the wheel listener
-	// re-derives the window from the camera and never writes it (no loop).
+	// keep the active panel (the engine scroll container) at the full list
+	// height so element scrollTop clamping and wheel chaining behave as with
+	// a fully rendered list. Selection renders re-derive the window and
+	// reveal via scrollIntoView; the wheel listener re-derives the window
+	// from the panel's scrollTop and never writes it (no loop).
 	const OVERSCAN = 5;
 	const EDGE = 2; // rows kept between the selection and the window edge
-	const listWindows = new Map(); // list container -> { first, docTop }
+	const listWindows = new Map(); // list container -> { first, top, items, selRow }
 
 	function viewportRows() {
 		return Math.max(8, win.innerHeight - 6); // minus header, footer, margins
 	}
 
-	function regionHeight() {
-		return Math.min(win.innerHeight, document.body.scrollHeight);
-	}
-
 	function listStateFor(container) {
 		let st = listWindows.get(container);
 		if (!st) {
-			st = { first: 0, docTop: 2 };
+			st = { first: 0, top: 0, items: null, selRow: null };
 			listWindows.set(container, st);
 		}
 		return st;
@@ -222,7 +219,7 @@ export function init(term, app) {
 		}
 	}
 
-	// Rebuild the visible window into `container`. No camera writes.
+	// Rebuild the visible window into `container`. No scrollTop writes.
 	function paintWindow(container, items, first) {
 		const len = items.length;
 		const capacity = viewportRows();
@@ -233,10 +230,14 @@ export function init(term, app) {
 		topSpacer.style.height = `${first}px`;
 		container.replaceChildren(topSpacer);
 		let firstRow = null;
+		let selRow = null;
 		for (let i = first; i < stop; i++) {
 			const item = items[i];
 			const row = el("div", "list-item");
-			if (i === browser.selectedIndex) row.classList.add("selected");
+			if (i === browser.selectedIndex) {
+				row.classList.add("selected");
+				selRow = row;
+			}
 			if (item.current) row.classList.add("current");
 			if (item.mp3) row.classList.add("mp3");
 			row.appendChild(el("span", "icon", item.icon || ""));
@@ -255,15 +256,22 @@ export function init(term, app) {
 
 		st.first = first;
 		st.items = items; // wheel reslicing reuses this (no per-tick re-map)
+		st.selRow = selRow;
 		// Layout flushes on demand in TermDOM, so this reads fresh geometry.
-		// Fallback to the container itself for empty lists.
+		// The selected row sits at list offset `selected` regardless of the
+		// window (topSpacer stands in for the rows above), so list offset ==
+		// item index; `top` anchors the list inside its scrolling panel.
+		const scroller = container.parentElement;
 		const anchor = firstRow || topSpacer.nextSibling || container;
-		st.docTop = anchor.getBoundingClientRect().top + win.scrollY;
+		st.top =
+			anchor.getBoundingClientRect().top -
+			scroller.getBoundingClientRect().top +
+			scroller.scrollTop -
+			first;
 	}
 
 	// Selection-driven render: keep the selection at least EDGE rows inside
-	// the window, then reveal it with the camera (scrollIntoView equivalent,
-	// minus the 3-row fixed footer).
+	// the window, then let the engine reveal the row in the panel scroller.
 	function renderList(container, items) {
 		const selected = browser.selectedIndex;
 		const capacity = viewportRows();
@@ -279,23 +287,14 @@ export function init(term, app) {
 			}
 		}
 		paintWindow(container, items, first);
-
-		const selTop = st.docTop + (selected - first);
-		if (selTop >= st.docTop) {
-			const visible = regionHeight() - 3; // fixed footer rows
-			let cam = win.scrollY;
-			if (selTop < cam) cam = selTop;
-			else if (selTop + 1 > cam + visible) cam = selTop + 1 - visible;
-			const maxCam = Math.max(0, document.body.scrollHeight - regionHeight());
-			cam = Math.min(cam, maxCam);
-			if (cam !== win.scrollY) win.scrollTo(0, cam);
-		}
+		st.selRow?.scrollIntoView();
 	}
 
-	// Wheel-driven render: engine dispatches the WheelEvent before applying
-	// the camera scroll, so a microtask here sees the final scrollY.
-	// Uses the items cached by the last paintWindow — data changes go through
-	// render() (renderList), so the cache is always current.
+	// Wheel-driven render: the engine dispatches its WheelEvent before
+	// applying the element scroll, so a microtask here sees the final
+	// scrollTop of the panel scroller. Uses the items cached by the last
+	// paintWindow — data changes go through render() (renderList), so the
+	// cache is always current.
 	document.addEventListener("wheel", () => {
 		queueMicrotask(() => {
 			const container = activeListContainer();
@@ -304,7 +303,10 @@ export function init(term, app) {
 			const maxFirst = Math.max(0, st.items.length - viewportRows());
 			const first = Math.max(
 				0,
-				Math.min(maxFirst, Math.floor(win.scrollY - st.docTop) - OVERSCAN),
+				Math.min(
+					maxFirst,
+					Math.floor(container.parentElement.scrollTop - st.top) - OVERSCAN,
+				),
 			);
 			if (first !== st.first) {
 				paintWindow(container, st.items, first);

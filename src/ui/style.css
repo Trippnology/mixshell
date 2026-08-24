@@ -91,7 +91,12 @@ body {
 	color: white;
 }
 
-/* Panels: only the active one is visible (display toggle, no rebuild) */
+/* Panels: only the active one is visible (display toggle, no rebuild).
+ * Bounded height + overflow turns each panel into the engine's scroll
+ * container: wheel chains to it, scrollTop clamps against the spacers, and
+ * the document camera never moves (no footer desync). 100vh minus body
+ * padding (1+3) and #content border (2) keeps the document exactly one
+ * viewport tall — the min-height invariant in body's rule. */
 .panel {
 	display: none;
 	/*border: 1px solid var(--accent);
@@ -103,6 +108,7 @@ body {
 
 .panel.active {
 	display: block;
+	height: calc(100vh - 6px);
 }
 
 .panel-title {
