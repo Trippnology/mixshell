@@ -698,6 +698,26 @@ export function init(term, app) {
 				break;
 			}
 			case 2: {
+				const styles = [
+					"blocks",
+					"basic",
+					"binary",
+					"braille",
+					"braille_plus",
+					"medium",
+					"complex",
+				];
+				const current = config.get("albumArtStyle") || "blocks";
+				const newStyle = styles[(styles.indexOf(current) + 1) % styles.length];
+				config.set("albumArtStyle", newStyle);
+				config.save();
+				if (vizMode() === "albumart" && state.currentSong?.images?.length) {
+					convertArt(state.currentSong);
+				}
+				showMessage(`Album Art Style: ${newStyle}`);
+				break;
+			}
+			case 3: {
 				const qualities = ["low", "medium", "high"];
 				const current = config.get("visualizerQuality") || "medium";
 				const newQuality =
@@ -708,7 +728,7 @@ export function init(term, app) {
 				showMessage(`Visualizer Quality: ${newQuality}`);
 				break;
 			}
-			case 3: {
+			case 4: {
 				const fpsOptions = [5, 7, 10, 15, 30];
 				const current = config.get("visualizerFPS") || 7;
 				const newFPS =
@@ -901,18 +921,25 @@ export function init(term, app) {
 		if (!metadata.images?.length) return;
 		const size = artSizeForWindow();
 		metadata.albumArtSize = size;
-		imgToAscii(Buffer.from(metadata.images[0].data), { size }, (err, art) => {
-			if (err) {
-				const reason = err.message || String(err);
-				log(`Album art conversion failed: ${reason}`);
-				DBG(`album art error: ${reason}`);
-				return;
-			}
-			metadata.albumArt = art;
-			if (state.currentSong === metadata && state.activeTab === SCREENS.MAIN) {
-				render();
-			}
-		});
+		imgToAscii(
+			Buffer.from(metadata.images[0].data),
+			{ size, charset: config.get("albumArtStyle") || "blocks" },
+			(err, art) => {
+				if (err) {
+					const reason = err.message || String(err);
+					log(`Album art conversion failed: ${reason}`);
+					DBG(`album art error: ${reason}`);
+					return;
+				}
+				metadata.albumArt = art;
+				if (
+					state.currentSong === metadata &&
+					state.activeTab === SCREENS.MAIN
+				) {
+					render();
+				}
+			},
+		);
 	}
 
 	function handleMetadataUpdate(metadata) {

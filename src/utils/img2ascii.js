@@ -1,10 +1,20 @@
 import { Worker } from "node:worker_threads";
 import { Jimp } from "jimp";
 
-// Luminance ramp, dark to bright. Block characters (░▒▓█) measure one cell
+// Luminance ramps, dark to bright. Block characters (░▒▓█) measure one cell
 // on most Latin-configured terminals; if a font reports them ambiguous-wide
-// the art's column alignment will skew.
-const CHARSET = ` .·,-':;I=+"^/\\|_░*xoO0XH8#▒$@▓█`;
+// the art's column alignment will skew. 'blocks' uses only block shades;
+// 'complex' is the classic 70-level density ramp plus 100% block.
+export const CHARSETS = {
+	binary: " 10",
+	blocks: " ░▒▓█",
+	basic: " .:-=+*#%@",
+	braille: " ⠁⠒⠩⠷⡿",
+	braille_plus: " ⠁⠒⠩⠷⡿░▒▓█",
+	medium: ` .·,-':;I=+"^/\\|_░*xoO0XH8#▒$@▓█`,
+	complex:
+		" .'^\":,;Il!i><~+_-?][}{1)(|/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$█",
+};
 
 // Terminal cells are roughly twice as tall as they are wide, so sample two
 // pixel rows per character row to keep the art's aspect ratio correct.
@@ -17,22 +27,18 @@ function quantize(value) {
 	return Math.min(255, Math.round(value / COLOR_STEP) * COLOR_STEP);
 }
 
-export async function convertToRuns(data, size) {
+export async function convertToRuns(data, size, charset = "complex") {
 	const maxCols = size?.width || 36;
 	const maxRows = size?.height || 12;
+	const chars = CHARSETS[charset] || CHARSETS.complex;
 
-	const img = await Jimp.read(
-		Buffer.isBuffer(data) ? data : Buffer.from(data),
-	);
+	const img = await Jimp.read(Buffer.isBuffer(data) ? data : Buffer.from(data));
 	const scale = Math.min(
 		maxCols / img.width,
 		(maxRows * PIXELS_PER_ROW) / img.height,
 	);
 	const cols = Math.max(1, Math.round(img.width * scale));
-	const sampleHeight = Math.max(
-		PIXELS_PER_ROW,
-		Math.round(img.height * scale),
-	);
+	const sampleHeight = Math.max(PIXELS_PER_ROW, Math.round(img.height * scale));
 	img.resize({ w: cols, h: sampleHeight });
 
 	const { width, height, data: buf } = img.bitmap;
@@ -67,7 +73,7 @@ export async function convertToRuns(data, size) {
 				ch = " ";
 			} else {
 				const lum = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
-				ch = CHARSET[Math.round(lum * (CHARSET.length - 1))];
+				ch = chars[Math.round(lum * (chars.length - 1))];
 				color = `${quantize(r)},${quantize(g)},${quantize(b)}`;
 			}
 
@@ -131,6 +137,7 @@ export function imgToAscii(data, options, callback) {
 		width: options?.size?.width || 36,
 		height: options?.size?.height || 12,
 	};
+	const charset = options?.charset || "complex";
 	const w = getWorker();
 	if (w) {
 		const id = nextId++;
@@ -138,7 +145,7 @@ export function imgToAscii(data, options, callback) {
 		const src = data instanceof ArrayBuffer ? new Uint8Array(data) : data;
 		const bytes = new Uint8Array(src.byteLength ?? src.length);
 		bytes.set(src);
-		w.postMessage({ id, data: bytes, size }, [bytes.buffer]);
+		w.postMessage({ id, data: bytes, size, charset }, [bytes.buffer]);
 		return;
 	}
 	setImmediate(() => {

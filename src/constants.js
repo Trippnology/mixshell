@@ -30,6 +30,7 @@ export const DEFAULT_CONFIG = {
 	theme: 'default',
 	volume: 0.5,
 	visualizerMode: 'albumart', // bars, waveform, minimal, albumart
+	albumArtStyle: 'blocks', // art charset: blocks, basic, binary, braille, braille_plus, medium, complex
 
 	// Phase 2.1: Performance settings for visualizer
 	visualizerQuality: 'medium', // 'low', 'medium', 'high' - controls FFT size and bar count

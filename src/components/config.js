@@ -51,6 +51,12 @@ export class Config {
 				isDirectory: false,
 				isSetting: true,
 			},
+			{
+				name: `Album Art Style: ${this.get('albumArtStyle')}`,
+				path: 'albumart_style',
+				isDirectory: false,
+				isSetting: true,
+			},
 			// Phase 2.3: Visualizer quality setting
 			{
 				name: `Visualizer Quality: ${this.get('visualizerQuality')}`,
