@@ -39,7 +39,7 @@ body {
 	padding: 0 1ch;
 	background-color: var(--bg);
 	color: var(--fg);
-	/* Chrome is not selectable text (TermDOM 0.1.5 user-select) */
+	/* Chrome is not selectable text (TermDOM user-select) */
 	user-select: none;
 }
 
@@ -90,7 +90,7 @@ body {
 	padding: 0 1ch;
 	background-color: var(--bg);
 	color: var(--muted);
-	/* Chrome is not selectable text (TermDOM 0.1.5 user-select) */
+	/* Chrome is not selectable text (TermDOM user-select) */
 	user-select: none;
 }
 
@@ -251,7 +251,7 @@ kbd {
 }
 
 /* Terminal theme: settings-panel option that swaps the palette for CSS
- * system colours resolved from the user's terminal palette (TermDOM 0.1.5).
+ * system colours resolved from the user's terminal palette (TermDOM).
  * Pure variable assignment — same channel as every other theme, so adding
  * a theme means adding one block like this plus a controller cycle entry.
  * Selection uses Highlight/HighlightText: the engine expresses a Highlight
