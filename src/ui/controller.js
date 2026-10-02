@@ -196,11 +196,11 @@ export function init(term, app) {
 	// keep the active panel (the engine scroll container) at the full list
 	// height so element scrollTop clamping and wheel chaining behave as with
 	// a fully rendered list. Selection renders re-derive the window and
-	// reveal via scrollIntoView; the wheel listener re-derives the window
-	// from the panel's scrollTop and never writes it (no loop).
+	// reveal via scrollIntoView; each panel's scroll listener re-derives the
+	// window from the panel's scrollTop and never writes it (no loop).
 	const OVERSCAN = 5;
 	const EDGE = 2; // rows kept between the selection and the window edge
-	const listWindows = new Map(); // list container -> { first, top, items, selRow }
+	const listWindows = new Map(); // container -> { first, top, scroll, items, selRow }
 
 	function viewportRows() {
 		return Math.max(8, win.innerHeight - 6); // minus header, footer, margins
@@ -209,7 +209,7 @@ export function init(term, app) {
 	function listStateFor(container) {
 		let st = listWindows.get(container);
 		if (!st) {
-			st = { first: 0, top: 0, items: null, selRow: null };
+			st = { first: 0, top: 0, scroll: 0, items: null, selRow: null };
 			listWindows.set(container, st);
 		}
 		return st;
@@ -266,7 +266,7 @@ export function init(term, app) {
 		container.appendChild(bottomSpacer);
 
 		st.first = first;
-		st.items = items; // wheel reslicing reuses this (no per-tick re-map)
+		st.items = items; // scroll reslicing reuses this (no per-event re-map)
 		st.selRow = selRow;
 		// Layout flushes on demand in TermDOM, so this reads fresh geometry.
 		// The selected row sits at list offset `selected` regardless of the
@@ -279,6 +279,8 @@ export function init(term, app) {
 			scroller.getBoundingClientRect().top +
 			scroller.scrollTop -
 			first;
+		// Baseline the scroll listener measures movement from.
+		st.scroll = scroller.scrollTop;
 	}
 
 	// Selection-driven render: keep the selection at least EDGE rows inside
@@ -299,6 +301,8 @@ export function init(term, app) {
 		}
 		paintWindow(container, items, first);
 		st.selRow?.scrollIntoView({ block: 'nearest' });
+		// The reveal scrolls; re-settle so it isn't read as user movement.
+		st.scroll = container.parentElement.scrollTop;
 	}
 
 	// Wheel edge guard: a tick no scroll container can consume chains out of
@@ -323,23 +327,25 @@ export function init(term, app) {
 		{ passive: false },
 	);
 
-	// Wheel-driven render: the engine dispatches its WheelEvent before
-	// applying the element scroll, so a microtask here sees the final
-	// scrollTop of the panel scroller. Uses the items cached by the last
-	// paintWindow — data changes go through render() (renderList), so the
-	// cache is always current.
-	document.addEventListener('wheel', () => {
-		queueMicrotask(() => {
+	// Scroll-driven render. The engine applies the offset synchronously in the
+	// scrollTop setter and dispatches scroll after the paint, so scrollTop is
+	// final here — no microtask. Element scroll does not bubble (only the
+	// document's), hence one listener per panel; panels are static markup, so
+	// nothing rebinds on tab switch. Reads scrollTop only. Items come from the
+	// last paintWindow; data changes go through render() (renderList).
+	els.panels.forEach((panel) => {
+		panel.addEventListener('scroll', () => {
 			const container = activeListContainer();
-			const st = container ? listWindows.get(container) : undefined;
+			if (!container) return;
+			const st = listWindows.get(container);
 			if (!st?.items) return;
+			const scroller = container.parentElement;
+			if (scroller.scrollTop === st.scroll) return;
+			st.scroll = scroller.scrollTop; // settle even without a repaint
 			const maxFirst = Math.max(0, st.items.length - viewportRows());
 			const first = Math.max(
 				0,
-				Math.min(
-					maxFirst,
-					Math.floor(container.parentElement.scrollTop - st.top) - OVERSCAN,
-				),
+				Math.min(maxFirst, Math.floor(scroller.scrollTop - st.top) - OVERSCAN),
 			);
 			if (first !== st.first) {
 				paintWindow(container, st.items, first);
