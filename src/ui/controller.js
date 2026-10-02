@@ -298,7 +298,7 @@ export function init(term, app) {
 			}
 		}
 		paintWindow(container, items, first);
-		st.selRow?.scrollIntoView();
+		st.selRow?.scrollIntoView({ block: "nearest" });
 	}
 
 	// Wheel-driven render: the engine dispatches its WheelEvent before
