@@ -558,12 +558,12 @@ export function init(term, app) {
 	function switchTab(name) {
 		if (state.activeTab === name) return;
 		state.activeTab = name;
-		els.tabs.forEach((tab) =>
-			tab.classList.toggle('active', tab.dataset.tab === name),
-		);
-		els.panels.forEach((panel) =>
-			panel.classList.toggle('active', panel.id === `panel-${name}`),
-		);
+		els.tabs.forEach((tab) => {
+			tab.classList.toggle('active', tab.dataset.tab === name);
+		});
+		els.panels.forEach((panel) => {
+			panel.classList.toggle('active', panel.id === `panel-${name}`);
+		});
 		if (name === SCREENS.PLAYLIST) {
 			browser.selectedIndex =
 				playlist.currentIndex !== -1 ? playlist.currentIndex : 0;
