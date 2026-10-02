@@ -19,15 +19,19 @@ node index.js -p ./playlist.json
 
 # Run tests
 npm test
+
+# Lint / format (Biome)
+npm run lint
+npm run lint:fix
 ```
 
 ## Code Style
 
 - **Indentation**: Tabs (enforced by `.editorconfig`)
-- **Line endings**: CRLF (Windows)
-- **Formatter/Linter**: Biome (configured in `biome.json`)
-  - Run `biome check .` to lint
-  - Run `biome check --write .` to auto-fix issues
+- **Line endings**: LF (enforced by `.editorconfig`)
+- **Formatter/Linter**: Biome (configured in `biome.json`, pinned in `devDependencies`)
+  - Run `npm run lint` to lint
+  - Run `npm run lint:fix` to auto-fix issues
 - Some Biome rules are disabled:
   - `complexity/noForEach` - forEach is allowed
   - `style/noParameterAssign` - parameter reassignment is allowed

@@ -10,7 +10,9 @@
 	"scripts": {
 		"start": "node start.js",
 		"start:direct": "node index.js",
-		"test": "mocha"
+		"test": "mocha",
+		"lint": "biome check .",
+		"lint:fix": "biome check --write ."
 	},
 	"keywords": [
 		"music",
@@ -32,6 +34,7 @@
 		"speaker": "0.5.5"
 	},
 	"devDependencies": {
+		"@biomejs/biome": "2.5.15",
 		"chai": "6.2.2",
 		"mocha": "11.8.0"
 	},
