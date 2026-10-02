@@ -3,9 +3,6 @@ import { createEffect } from 'solid-js';
 import { debug } from '../../../utils/debug.js';
 import { getStore } from '../../state/index.js';
 
-// 1/8 block characters for smooth bar rendering (9 levels)
-const BLOCK_CHARS = [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
-
 // Color gradient across frequency spectrum
 function getColorForIndex(index, total) {
 	const ratio = index / total;
@@ -73,7 +70,6 @@ export default function CavaVisualizer() {
 
 	// FPS throttling
 	let lastUpdateTime = 0;
-	let cachedBins = [];
 	let lastEnabled = false;
 
 	createEffect(() => {
@@ -100,9 +96,6 @@ export default function CavaVisualizer() {
 			}
 			return;
 		}
-
-		// Cache the latest data
-		cachedBins = bins;
 
 		// FPS throttling - only update at configured rate
 		const now = Date.now();

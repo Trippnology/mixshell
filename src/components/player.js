@@ -1,6 +1,6 @@
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
-import { Readable, Transform } from 'node:stream';
+import { Transform } from 'node:stream';
 
 import lame from '@suldashi/lame';
 import Speaker from 'speaker';
@@ -13,7 +13,7 @@ class AudioDataExtractor extends Transform {
 		super({ readableObjectMode: true });
 	}
 
-	_transform(chunk, encoding, callback) {
+	_transform(chunk, _encoding, callback) {
 		// Pass through the audio data
 		this.push(chunk);
 		// Emit the raw PCM data for analysis

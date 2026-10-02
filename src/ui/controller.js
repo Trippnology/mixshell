@@ -331,8 +331,8 @@ export function init(term, app) {
 	document.addEventListener('wheel', () => {
 		queueMicrotask(() => {
 			const container = activeListContainer();
-			const st = container && listWindows.get(container);
-			if (!st || !st.items) return;
+			const st = container ? listWindows.get(container) : undefined;
+			if (!st?.items) return;
 			const maxFirst = Math.max(0, st.items.length - viewportRows());
 			const first = Math.max(
 				0,
@@ -974,7 +974,7 @@ export function init(term, app) {
 	}
 
 	function handleError(error) {
-		DBG(`error event: ${error && error.message}`);
+		DBG(`error event: ${error?.message}`);
 		stopVisualizer();
 		term.dispose().then(() => {
 			console.error(error);

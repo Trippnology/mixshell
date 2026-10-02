@@ -49,11 +49,6 @@ child.stderr.on('data', (chunk) => {
 	}
 });
 
-// Forward messages from child process
-child.on('message', (msg) => {
-	// Handle any messages from child if needed
-});
-
 child.on('error', (err) => {
 	console.error('Failed to start application:', err);
 	process.exit(1);

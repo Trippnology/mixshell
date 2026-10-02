@@ -81,7 +81,7 @@ export class AudioAnalyzer extends EventEmitter {
 
 					// Float32 samples are typically between -1 and 1
 					// Int16 samples are typically between -32768 and 32767
-					if (Math.abs(floatSample) <= 2.0 && isFinite(floatSample)) {
+					if (Math.abs(floatSample) <= 2.0 && Number.isFinite(floatSample)) {
 						float32Count++;
 					}
 					if (Math.abs(intSample) > 100 || Math.abs(intSample) < 30000) {
@@ -119,7 +119,7 @@ export class AudioAnalyzer extends EventEmitter {
 
 				// Use average of both channels, filtering out NaN/Infinity
 				const avgSample = (leftSample + rightSample) / 2;
-				if (isFinite(avgSample)) {
+				if (Number.isFinite(avgSample)) {
 					samples.push(avgSample);
 				}
 			}
@@ -225,13 +225,13 @@ export class AudioAnalyzer extends EventEmitter {
 				const smoothed =
 					this.smoothedBins[i] * (1 - this.smoothingFactor) +
 					frequencyBins[i] * this.smoothingFactor;
-				this.smoothedBins[i] = isFinite(smoothed) ? smoothed : 0;
+				this.smoothedBins[i] = Number.isFinite(smoothed) ? smoothed : 0;
 			}
 
 			// Emit analysis results
 			const analysisData = {
 				frequencyBins: [...this.smoothedBins],
-				amplitude: isFinite(this.smoothedAmplitude)
+				amplitude: Number.isFinite(this.smoothedAmplitude)
 					? this.smoothedAmplitude
 					: 0,
 			};
@@ -246,7 +246,7 @@ export class AudioAnalyzer extends EventEmitter {
 		// Calculate RMS amplitude
 		let sum = 0;
 		for (const sample of samples) {
-			if (isFinite(sample)) {
+			if (Number.isFinite(sample)) {
 				sum += sample * sample;
 			}
 		}
@@ -259,7 +259,7 @@ export class AudioAnalyzer extends EventEmitter {
 		const smoothed =
 			this.smoothedAmplitude * (1 - this.smoothingFactor) +
 			normalizedAmplitude * this.smoothingFactor;
-		this.smoothedAmplitude = isFinite(smoothed) ? smoothed : 0;
+		this.smoothedAmplitude = Number.isFinite(smoothed) ? smoothed : 0;
 	}
 
 	reset() {
