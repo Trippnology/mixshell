@@ -144,6 +144,10 @@ kbd {
 	white-space: nowrap;
 	overflow: hidden;
 	text-overflow: ellipsis;
+	/* A row is an interactive target, not prose: double/triple click must not
+	 * paint a text selection over it (TermDOM 0.1.9 word/paragraph select).
+	 * Copyable text (browser path, playlist info) lives in .panel-title. */
+	user-select: none;
 }
 
 /* .list-spacer: plain div, height set inline by the windowed renderer
