@@ -134,12 +134,16 @@ kbd {
 }
 
 /* Lists: every item is exactly one row (nowrap + clip) so the virtualized
- * window math in controller.js can assume fixed-height rows. */
+ * window math in controller.js can assume fixed-height rows. The clip carries
+ * an ellipsis so a long name reads as truncated; TermDOM draws that marker in
+ * this element's own cell, so it follows the theme (--sel-fg on a selected
+ * row) with no extra colour. */
 .list-item {
 	padding: 0 1ch;
 	color: var(--fg);
 	white-space: nowrap;
 	overflow: hidden;
+	text-overflow: ellipsis;
 }
 
 /* .list-spacer: plain div, height set inline by the windowed renderer
