@@ -301,6 +301,28 @@ export function init(term, app) {
 		st.selRow?.scrollIntoView({ block: "nearest" });
 	}
 
+	// Wheel edge guard: a tick no scroll container can consume chains out of
+	// the document to the terminal's own scrollback (TermDOM scrollByWheel),
+	// which turns mouse reporting off — the terminal then scrolls MixShell's
+	// frame off the screen, and since 0.1.10 the document also goes hidden
+	// until the next keystroke. preventDefault opts out of the handoff, but
+	// it also skips the engine's own scroll, so swallow only the ticks
+	// nothing can move: either edge of the active panel, and anywhere the
+	// pointer is not over one. Same in 0.1.7 — this is not an upgrade
+	// regression, only a more obvious one.
+	document.addEventListener(
+		"wheel",
+		(event) => {
+			const panel = event.target.closest(".panel.active");
+			const top = panel ? panel.scrollTop : 0;
+			const max = panel ? panel.scrollHeight - panel.clientHeight : 0;
+			if (event.deltaY < 0 ? top <= 0 : top >= max) {
+				event.preventDefault();
+			}
+		},
+		{ passive: false },
+	);
+
 	// Wheel-driven render: the engine dispatches its WheelEvent before
 	// applying the element scroll, so a microtask here sees the final
 	// scrollTop of the panel scroller. Uses the items cached by the last
