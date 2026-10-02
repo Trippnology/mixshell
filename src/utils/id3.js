@@ -31,7 +31,7 @@ export async function readMetadata(filePath) {
 			trackNumber: trackNumber || '',
 			genre: Array.isArray(common.genre)
 				? common.genre.join(', ')
-				: (common.genre || ''),
+				: common.genre || '',
 			duration: format.duration || 0, // Accurate duration from audio headers!
 			images: common.picture || null, // Keep music-metadata native format
 		};

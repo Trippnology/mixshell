@@ -75,9 +75,7 @@ export class Playlist extends EventEmitter {
 	addMultiple(filePaths) {
 		let added = false;
 		filePaths.forEach((filePath) => {
-			if (
-				this.tracks.findIndex((track) => track.path === filePath) === -1
-			) {
+			if (this.tracks.findIndex((track) => track.path === filePath) === -1) {
 				this.tracks.push({
 					path: filePath,
 					name: path.basename(filePath),
@@ -171,9 +169,7 @@ export class Playlist extends EventEmitter {
 			const oldIndex = this.currentIndex;
 			if (this.tracks.length > 1) {
 				do {
-					this.currentIndex = Math.floor(
-						Math.random() * this.tracks.length,
-					);
+					this.currentIndex = Math.floor(Math.random() * this.tracks.length);
 				} while (this.currentIndex === oldIndex);
 			}
 		} else {

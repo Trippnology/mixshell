@@ -1,7 +1,7 @@
 import { createElement, insert } from '@opentui/solid';
 import { createEffect } from 'solid-js';
-import { getStore } from '../../state/index.js';
 import { debug } from '../../../utils/debug.js';
+import { getStore } from '../../state/index.js';
 
 // 1/8 block characters for smooth bar rendering (9 levels)
 const BLOCK_CHARS = [' ', '▁', '▂', '▃', '▄', '▅', '▆', '▇', '█'];
@@ -140,18 +140,12 @@ export default function CavaVisualizer() {
 				if (barHeight >= rowsFromBottom) {
 					// Full row - use solid block
 					row.bins[binIndex].content = '█';
-					row.bins[binIndex].fg = getColorForIndex(
-						binIndex,
-						bins.length,
-					);
+					row.bins[binIndex].fg = getColorForIndex(binIndex, bins.length);
 				} else if (barHeight > rowsFromBottom - 1) {
 					// Partial row - use fractional block
 					const fraction = barHeight - (rowsFromBottom - 1);
 					row.bins[binIndex].content = getCharForFraction(fraction);
-					row.bins[binIndex].fg = getColorForIndex(
-						binIndex,
-						bins.length,
-					);
+					row.bins[binIndex].fg = getColorForIndex(binIndex, bins.length);
 				} else {
 					// Empty
 					row.bins[binIndex].content = ' ';

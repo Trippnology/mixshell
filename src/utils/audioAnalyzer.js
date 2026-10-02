@@ -1,14 +1,14 @@
 import { EventEmitter } from 'node:events';
-import FFT from 'fft.js';
 import { appendFile } from 'node:fs';
 import { join } from 'node:path';
 import { cwd } from 'node:process';
+import FFT from 'fft.js';
 
 // Phase 2.2: Quality presets for different performance levels
 export const QUALITY_PRESETS = {
-	low: { fftSize: 32, maxBars: 16 },   // Fastest, least detail
+	low: { fftSize: 32, maxBars: 16 }, // Fastest, least detail
 	medium: { fftSize: 64, maxBars: 32 }, // Balanced
-	high: { fftSize: 128, maxBars: 64 },  // Slowest, most detail
+	high: { fftSize: 128, maxBars: 64 }, // Slowest, most detail
 };
 
 const DEFAULT_FFT_SIZE = 64; // 32 frequency bins
@@ -112,7 +112,8 @@ export class AudioAnalyzer extends EventEmitter {
 
 		if (useFloat32) {
 			// Read as Float32 (stereo interleaved)
-			for (let i = 0; i < chunk.length - 7; i += 8) { // 8 bytes for stereo (2 x 4-byte floats)
+			for (let i = 0; i < chunk.length - 7; i += 8) {
+				// 8 bytes for stereo (2 x 4-byte floats)
 				const leftSample = chunk.readFloatLE(i);
 				const rightSample = chunk.readFloatLE(i + 4);
 
@@ -124,7 +125,8 @@ export class AudioAnalyzer extends EventEmitter {
 			}
 		} else {
 			// Read as Int16 (stereo interleaved)
-			for (let i = 0; i < chunk.length - 3; i += 4) { // 4 bytes for stereo (2 x 16-bit ints)
+			for (let i = 0; i < chunk.length - 3; i += 4) {
+				// 4 bytes for stereo (2 x 16-bit ints)
 				const leftSample = chunk.readInt16LE(i);
 				const rightSample = chunk.readInt16LE(i + 2);
 
@@ -166,7 +168,7 @@ export class AudioAnalyzer extends EventEmitter {
 					min: Math.min(...samples),
 					max: Math.max(...samples),
 					avg: samples.reduce((a, b) => a + b, 0) / samples.length,
-					nonZeroCount: samples.filter(v => v !== 0).length,
+					nonZeroCount: samples.filter((v) => v !== 0).length,
 				},
 			};
 			appendFile(logFile, JSON.stringify(debugInfo, null, 2), () => {});
@@ -197,7 +199,7 @@ export class AudioAnalyzer extends EventEmitter {
 						min: Math.min(...fftData),
 						max: Math.max(...fftData),
 						avg: fftData.reduce((a, b) => a + b, 0) / fftData.length,
-						nonZeroCount: fftData.filter(v => v !== 0).length,
+						nonZeroCount: fftData.filter((v) => v !== 0).length,
 					},
 					smoothingFactor: this.smoothingFactor,
 				};
@@ -220,14 +222,18 @@ export class AudioAnalyzer extends EventEmitter {
 
 			// Smooth the frequency bins
 			for (let i = 0; i < this.numBins; i++) {
-				const smoothed = this.smoothedBins[i] * (1 - this.smoothingFactor) + frequencyBins[i] * this.smoothingFactor;
+				const smoothed =
+					this.smoothedBins[i] * (1 - this.smoothingFactor) +
+					frequencyBins[i] * this.smoothingFactor;
 				this.smoothedBins[i] = isFinite(smoothed) ? smoothed : 0;
 			}
 
 			// Emit analysis results
 			const analysisData = {
 				frequencyBins: [...this.smoothedBins],
-				amplitude: isFinite(this.smoothedAmplitude) ? this.smoothedAmplitude : 0,
+				amplitude: isFinite(this.smoothedAmplitude)
+					? this.smoothedAmplitude
+					: 0,
 			};
 
 			this.emit('analysis', analysisData);
@@ -250,7 +256,9 @@ export class AudioAnalyzer extends EventEmitter {
 		const normalizedAmplitude = Math.min(rms * 15, 1);
 
 		// Smooth the amplitude
-		const smoothed = this.smoothedAmplitude * (1 - this.smoothingFactor) + normalizedAmplitude * this.smoothingFactor;
+		const smoothed =
+			this.smoothedAmplitude * (1 - this.smoothingFactor) +
+			normalizedAmplitude * this.smoothingFactor;
 		this.smoothedAmplitude = isFinite(smoothed) ? smoothed : 0;
 	}
 

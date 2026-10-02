@@ -40,5 +40,5 @@ export const DEFAULT_CONFIG = {
 
 export const CONFIG_FILE = path.join(
 	process.env.HOME || process.env.USERPROFILE || '.',
-	'.mixshell-config.json'
+	'.mixshell-config.json',
 );

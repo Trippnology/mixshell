@@ -1,9 +1,9 @@
-import { appendFileSync } from "node:fs";
+import { appendFileSync } from 'node:fs';
 
-import { KEYS, SCREENS } from "../constants.js";
-import { disposeArtWorker, imgToAscii } from "../utils/img2ascii.js";
-import { AudioAnalyzer } from "../utils/audioAnalyzer.js";
-import { Visualizer } from "./visualizer.js";
+import { KEYS, SCREENS } from '../constants.js';
+import { AudioAnalyzer } from '../utils/audioAnalyzer.js';
+import { disposeArtWorker, imgToAscii } from '../utils/img2ascii.js';
+import { Visualizer } from './visualizer.js';
 
 const DBG = (msg) => {
 	if (process.env.MIXSHELL_DEBUG_FILE) {
@@ -18,41 +18,41 @@ const TABS = [
 	SCREENS.SETTINGS,
 	SCREENS.DEBUG,
 ];
-const VIZ_MODES = ["bars", "waveform", "minimal", "albumart"];
+const VIZ_MODES = ['bars', 'waveform', 'minimal', 'albumart'];
 const ALBUM_ART_WIDTH_RATIO = 0.8;
 
 const GLOBAL_SHORTCUTS = [
-	["Space", "Play/Pause"],
-	["s", "Stop"],
-	["n/p", "Next/Prev"],
-	["1-5", "Tabs"],
-	["q", "Quit"],
+	['Space', 'Play/Pause'],
+	['s', 'Stop'],
+	['n/p', 'Next/Prev'],
+	['1-5', 'Tabs'],
+	['q', 'Quit'],
 ];
 
 const TAB_SHORTCUTS = {
 	[SCREENS.MAIN]: [
-		["v", "Visualizer"],
-		["↑/↓", "Volume"],
-		["←/→", "Tabs"],
+		['v', 'Visualizer'],
+		['↑/↓', 'Volume'],
+		['←/→', 'Tabs'],
 	],
 	[SCREENS.BROWSER]: [
-		["↑/↓", "Select"],
-		["Enter", "Open"],
-		["←", "Back"],
-		["a", "Add all"],
+		['↑/↓', 'Select'],
+		['Enter', 'Open'],
+		['←', 'Back'],
+		['a', 'Add all'],
 	],
 	[SCREENS.PLAYLIST]: [
-		["↑/↓", "Select"],
-		["Enter", "Play"],
-		["Del", "Remove"],
-		["u/d", "Move"],
-		["c", "Clear"],
-		["w", "Save"],
-		["r/h", "Rep/Shuf"],
+		['↑/↓', 'Select'],
+		['Enter', 'Play'],
+		['Del', 'Remove'],
+		['u/d', 'Move'],
+		['c', 'Clear'],
+		['w', 'Save'],
+		['r/h', 'Rep/Shuf'],
 	],
 	[SCREENS.SETTINGS]: [
-		["↑/↓", "Select"],
-		["Enter", "Change"],
+		['↑/↓', 'Select'],
+		['Enter', 'Change'],
 	],
 	[SCREENS.DEBUG]: [],
 };
@@ -64,24 +64,24 @@ export function init(term, app) {
 
 	const $ = (sel) => document.querySelector(sel);
 	const els = {
-		tabs: [...document.querySelectorAll(".tab")],
-		panels: [...document.querySelectorAll(".panel")],
-		headerInfo: $("#headerInfo"),
-		art: $("#art"),
-		trackMeta: $("#trackMeta"),
-		noTrack: $("#noTrack"),
-		browserPath: $("#browserPath"),
-		browserList: $("#browserList"),
-		playlistInfo: $("#playlistInfo"),
-		playlistList: $("#playlistList"),
-		settingsList: $("#settingsList"),
-		systemInfo: $("#systemInfo"),
-		debugList: $("#debugList"),
-		shortcutsGlobal: $("#shortcutsGlobal"),
-		shortcutsLocal: $("#shortcutsLocal"),
-		status: $("#status"),
-		toast: $("#toast"),
-		toastMsg: $("#toastMsg"),
+		tabs: [...document.querySelectorAll('.tab')],
+		panels: [...document.querySelectorAll('.panel')],
+		headerInfo: $('#headerInfo'),
+		art: $('#art'),
+		trackMeta: $('#trackMeta'),
+		noTrack: $('#noTrack'),
+		browserPath: $('#browserPath'),
+		browserList: $('#browserList'),
+		playlistInfo: $('#playlistInfo'),
+		playlistList: $('#playlistList'),
+		settingsList: $('#settingsList'),
+		systemInfo: $('#systemInfo'),
+		debugList: $('#debugList'),
+		shortcutsGlobal: $('#shortcutsGlobal'),
+		shortcutsLocal: $('#shortcutsLocal'),
+		status: $('#status'),
+		toast: $('#toast'),
+		toastMsg: $('#toastMsg'),
 	};
 
 	// --- State ---------------------------------------------------------------
@@ -131,16 +131,16 @@ export function init(term, app) {
 	}
 
 	function vizMode() {
-		const mode = config.get("visualizerMode");
-		return VIZ_MODES.includes(mode) ? mode : "albumart";
+		const mode = config.get('visualizerMode');
+		return VIZ_MODES.includes(mode) ? mode : 'albumart';
 	}
 
 	// Theme: one class per palette (default is classless) — blocks in
 	// style.css; list must match the cycle order in applySetting().
-	const THEMES = ["default", "terminal", "nord", "dracula", "gruvbox"];
+	const THEMES = ['default', 'terminal', 'nord', 'dracula', 'gruvbox'];
 
 	function applyTheme() {
-		const theme = config.get("theme") || "default";
+		const theme = config.get('theme') || 'default';
 		for (const name of THEMES) {
 			document.body.classList.toggle(`theme-${name}`, name === theme);
 		}
@@ -150,22 +150,22 @@ export function init(term, app) {
 		switch (state.activeTab) {
 			case SCREENS.BROWSER:
 				return browser.entries.map((entry) => ({
-					icon: entry.isDirectory ? "▸" : entry.isMP3 ? "♪" : "·",
+					icon: entry.isDirectory ? '▸' : entry.isMP3 ? '♪' : '·',
 					text: entry.isDirectory ? `${entry.name}/` : entry.name,
 					mp3: entry.isMP3,
 				}));
 			case SCREENS.PLAYLIST:
 				return playlist.menu.map((entry, index) => ({
-					icon: index === playlist.currentIndex ? "►" : "",
+					icon: index === playlist.currentIndex ? '►' : '',
 					text: entry.name,
 					current: index === playlist.currentIndex,
 					mp3: true,
 				}));
 			case SCREENS.SETTINGS:
-				return config.menu.map((entry) => ({ icon: "·", text: entry.name }));
+				return config.menu.map((entry) => ({ icon: '·', text: entry.name }));
 			case SCREENS.DEBUG:
 				return [...state.debugMessages].reverse().map((entry) => ({
-					icon: "",
+					icon: '',
 					text: `[${entry.timestamp.toLocaleTimeString()}] ${entry.message}`,
 				}));
 			default:
@@ -237,23 +237,23 @@ export function init(term, app) {
 		const st = listStateFor(container);
 		const stop = Math.min(len, first + capacity + OVERSCAN);
 
-		const topSpacer = el("div", "list-spacer");
+		const topSpacer = el('div', 'list-spacer');
 		topSpacer.style.height = `${first}px`;
 		container.replaceChildren(topSpacer);
 		let firstRow = null;
 		let selRow = null;
 		for (let i = first; i < stop; i++) {
 			const item = items[i];
-			const row = el("div", "list-item");
+			const row = el('div', 'list-item');
 			if (i === browser.selectedIndex) {
-				row.classList.add("selected");
+				row.classList.add('selected');
 				selRow = row;
 			}
-			if (item.current) row.classList.add("current");
-			if (item.mp3) row.classList.add("mp3");
-			row.appendChild(el("span", "icon", item.icon || ""));
-			row.appendChild(el("span", "text", item.text));
-			row.addEventListener("click", () => {
+			if (item.current) row.classList.add('current');
+			if (item.mp3) row.classList.add('mp3');
+			row.appendChild(el('span', 'icon', item.icon || ''));
+			row.appendChild(el('span', 'text', item.text));
+			row.addEventListener('click', () => {
 				if (browser.selectedIndex === i) return;
 				browser.selectedIndex = i;
 				render();
@@ -261,7 +261,7 @@ export function init(term, app) {
 			container.appendChild(row);
 			if (!firstRow) firstRow = row;
 		}
-		const bottomSpacer = el("div", "list-spacer");
+		const bottomSpacer = el('div', 'list-spacer');
 		bottomSpacer.style.height = `${Math.max(0, len - stop)}px`;
 		container.appendChild(bottomSpacer);
 
@@ -298,7 +298,7 @@ export function init(term, app) {
 			}
 		}
 		paintWindow(container, items, first);
-		st.selRow?.scrollIntoView({ block: "nearest" });
+		st.selRow?.scrollIntoView({ block: 'nearest' });
 	}
 
 	// Wheel edge guard: a tick no scroll container can consume chains out of
@@ -311,9 +311,9 @@ export function init(term, app) {
 	// pointer is not over one. Same in 0.1.7 — this is not an upgrade
 	// regression, only a more obvious one.
 	document.addEventListener(
-		"wheel",
+		'wheel',
 		(event) => {
-			const panel = event.target.closest(".panel.active");
+			const panel = event.target.closest('.panel.active');
 			const top = panel ? panel.scrollTop : 0;
 			const max = panel ? panel.scrollHeight - panel.clientHeight : 0;
 			if (event.deltaY < 0 ? top <= 0 : top >= max) {
@@ -328,7 +328,7 @@ export function init(term, app) {
 	// scrollTop of the panel scroller. Uses the items cached by the last
 	// paintWindow — data changes go through render() (renderList), so the
 	// cache is always current.
-	document.addEventListener("wheel", () => {
+	document.addEventListener('wheel', () => {
 		queueMicrotask(() => {
 			const container = activeListContainer();
 			const st = container && listWindows.get(container);
@@ -375,8 +375,8 @@ export function init(term, app) {
 	function shortcutNodes(group) {
 		const frag = document.createDocumentFragment();
 		group.forEach(([key, label], i) => {
-			if (i > 0) frag.appendChild(document.createTextNode(" · "));
-			frag.appendChild(el("kbd", null, key));
+			if (i > 0) frag.appendChild(document.createTextNode(' · '));
+			frag.appendChild(el('kbd', null, key));
 			frag.appendChild(document.createTextNode(` ${label}`));
 		});
 		return frag;
@@ -386,14 +386,14 @@ export function init(term, app) {
 		els.shortcutsGlobal.replaceChildren(shortcutNodes(GLOBAL_SHORTCUTS));
 		const local = TAB_SHORTCUTS[state.activeTab];
 		els.shortcutsLocal.replaceChildren(
-			local ? shortcutNodes(local) : document.createTextNode(""),
+			local ? shortcutNodes(local) : document.createTextNode(''),
 		);
 	}
 
 	function renderStatus() {
 		let line;
 		if (player.isPlaying) {
-			const icon = player.isPaused ? "‖" : "▶";
+			const icon = player.isPaused ? '‖' : '▶';
 			if (state.currentSong) {
 				line = `${icon} ${state.currentSong.artist} - ${state.currentSong.title}`;
 			} else {
@@ -410,9 +410,9 @@ export function init(term, app) {
 	function renderMeta(container, pairs) {
 		container.replaceChildren();
 		for (const [label, value] of pairs) {
-			const row = el("div", "meta-row");
-			row.appendChild(el("span", "meta-label", label));
-			row.appendChild(el("span", "meta-value", value ?? ""));
+			const row = el('div', 'meta-row');
+			row.appendChild(el('span', 'meta-label', label));
+			row.appendChild(el('span', 'meta-value', value ?? ''));
 			container.appendChild(row);
 		}
 	}
@@ -422,14 +422,14 @@ export function init(term, app) {
 	// long the values in column 1 run.
 	function renderMetaColumns(container, pairs) {
 		container.replaceChildren();
-		const wrap = el("div", "meta-cols");
+		const wrap = el('div', 'meta-cols');
 		const half = Math.ceil(pairs.length / 2);
 		for (let i = 0; i < 2; i++) {
-			const column = el("div", "meta-col");
+			const column = el('div', 'meta-col');
 			for (const [label, value] of pairs.slice(i * half, (i + 1) * half)) {
-				const pair = el("div", "meta-pair");
-				pair.appendChild(el("span", "meta-label", label));
-				pair.appendChild(el("span", "meta-value", value ?? ""));
+				const pair = el('div', 'meta-pair');
+				pair.appendChild(el('span', 'meta-label', label));
+				pair.appendChild(el('span', 'meta-value', value ?? ''));
 				column.appendChild(pair);
 			}
 			wrap.appendChild(column);
@@ -443,21 +443,21 @@ export function init(term, app) {
 	function appendArtRow(runs) {
 		for (const run of runs) {
 			if (run.color) {
-				const span = document.createElement("span");
-				span.setAttribute("style", `color: rgb(${run.color})`);
+				const span = document.createElement('span');
+				span.setAttribute('style', `color: rgb(${run.color})`);
 				span.textContent = run.text;
 				els.art.appendChild(span);
 			} else if (run.text) {
 				els.art.appendChild(document.createTextNode(run.text));
 			}
 		}
-		els.art.appendChild(document.createTextNode("\n"));
+		els.art.appendChild(document.createTextNode('\n'));
 	}
 
 	function paintArt(art) {
 		const token = ++state.artPaintToken;
 		state.lastArt = art;
-		els.art.textContent = "";
+		els.art.textContent = '';
 		const chunkRows =
 			art.rows.length <= SMALL_ART_ROWS ? SMALL_ART_CHUNK_ROWS : 1;
 		let rowIndex = 0;
@@ -476,36 +476,36 @@ export function init(term, app) {
 		const mode = vizMode();
 		const playing = player.isPlaying && !player.isPaused;
 
-		els.trackMeta.classList.toggle("hidden", !state.currentSong);
-		els.noTrack.classList.toggle("hidden", Boolean(state.currentSong));
+		els.trackMeta.classList.toggle('hidden', !state.currentSong);
+		els.noTrack.classList.toggle('hidden', Boolean(state.currentSong));
 
 		if (state.currentSong) {
 			// Column-major: first half fills column 1, second half column 2.
 			renderMetaColumns(els.trackMeta, [
-				["Artist", state.currentSong.artist],
-				["Album", state.currentSong.album],
-				["Genre", state.currentSong.genre],
-				["Title", state.currentSong.title],
-				["Track", state.currentSong.trackNumber],
-				["Year", state.currentSong.year],
+				['Artist', state.currentSong.artist],
+				['Album', state.currentSong.album],
+				['Genre', state.currentSong.genre],
+				['Title', state.currentSong.title],
+				['Track', state.currentSong.trackNumber],
+				['Year', state.currentSong.year],
 			]);
 		}
 
-		if (mode !== "albumart" && playing) {
+		if (mode !== 'albumart' && playing) {
 			state.artPaintToken++;
 			els.art.textContent = renderVizRows();
 			state.lastArt = null;
-			els.art.classList.remove("hidden");
+			els.art.classList.remove('hidden');
 		} else if (state.currentSong?.albumArt) {
 			if (state.lastArt !== state.currentSong.albumArt) {
 				paintArt(state.currentSong.albumArt);
 			}
-			els.art.classList.remove("hidden");
+			els.art.classList.remove('hidden');
 		} else {
 			state.artPaintToken++;
-			els.art.textContent = "";
+			els.art.textContent = '';
 			state.lastArt = null;
-			els.art.classList.add("hidden");
+			els.art.classList.add('hidden');
 		}
 	}
 
@@ -518,7 +518,7 @@ export function init(term, app) {
 
 	function renderVizRows() {
 		const { width, height } = vizDimensions();
-		return visualizer.render(width, height).join("\n");
+		return visualizer.render(width, height).join('\n');
 	}
 
 	function renderBrowser() {
@@ -529,8 +529,8 @@ export function init(term, app) {
 	function renderPlaylist() {
 		els.playlistInfo.textContent =
 			`Playlist (${playlist.tracks.length} tracks) ` +
-			`Shuffle: ${playlist.shuffle ? "ON" : "OFF"} ` +
-			`Repeat: ${playlist.repeat ? "ON" : "OFF"}`;
+			`Shuffle: ${playlist.shuffle ? 'ON' : 'OFF'} ` +
+			`Repeat: ${playlist.repeat ? 'ON' : 'OFF'}`;
 		renderList(els.playlistList, listItems());
 	}
 
@@ -540,13 +540,13 @@ export function init(term, app) {
 
 	function renderDebug() {
 		renderMeta(els.systemInfo, [
-			["Node", process.version],
-			["Platform", process.platform],
+			['Node', process.version],
+			['Platform', process.platform],
 			[
-				"Memory",
+				'Memory',
 				`${Math.round(process.memoryUsage().heapUsed / 1024 / 1024)} MB`,
 			],
-			["Messages", String(state.debugMessages.length)],
+			['Messages', String(state.debugMessages.length)],
 		]);
 		const selected = browser.selectedIndex;
 		browser.selectedIndex = 0;
@@ -559,10 +559,10 @@ export function init(term, app) {
 		if (state.activeTab === name) return;
 		state.activeTab = name;
 		els.tabs.forEach((tab) =>
-			tab.classList.toggle("active", tab.dataset.tab === name),
+			tab.classList.toggle('active', tab.dataset.tab === name),
 		);
 		els.panels.forEach((panel) =>
-			panel.classList.toggle("active", panel.id === `panel-${name}`),
+			panel.classList.toggle('active', panel.id === `panel-${name}`),
 		);
 		if (name === SCREENS.PLAYLIST) {
 			browser.selectedIndex =
@@ -586,18 +586,18 @@ export function init(term, app) {
 	}
 
 	els.tabs.forEach((tab) => {
-		tab.addEventListener("click", () => switchTab(tab.dataset.tab));
+		tab.addEventListener('click', () => switchTab(tab.dataset.tab));
 	});
 
 	// --- Visualizer ---------------------------------------------------------------
 	function startVisualizer() {
 		stopVisualizer();
-		if (vizMode() === "albumart") return;
+		if (vizMode() === 'albumart') return;
 
 		state.vizHandler = (data) => visualizer.update(data);
-		analyzer.on("analysis", state.vizHandler);
+		analyzer.on('analysis', state.vizHandler);
 
-		const fps = config.get("visualizerFPS") || 7;
+		const fps = config.get('visualizerFPS') || 7;
 		state.vizInterval = setInterval(
 			() => {
 				if (
@@ -605,7 +605,7 @@ export function init(term, app) {
 					player.isPlaying &&
 					!player.isPaused
 				) {
-					if (vizMode() !== "albumart") {
+					if (vizMode() !== 'albumart') {
 						els.art.textContent = renderVizRows();
 					}
 				}
@@ -620,7 +620,7 @@ export function init(term, app) {
 			state.vizInterval = null;
 		}
 		if (state.vizHandler) {
-			analyzer.off("analysis", state.vizHandler);
+			analyzer.off('analysis', state.vizHandler);
 			state.vizHandler = null;
 		}
 	}
@@ -628,7 +628,7 @@ export function init(term, app) {
 	function cycleVisualizerMode() {
 		const nextMode =
 			VIZ_MODES[(VIZ_MODES.indexOf(vizMode()) + 1) % VIZ_MODES.length];
-		config.set("visualizerMode", nextMode);
+		config.set('visualizerMode', nextMode);
 		visualizer.setMode(nextMode);
 		log(`Visualizer mode: ${nextMode}`);
 		if (player.isPlaying && !player.isPaused) {
@@ -644,10 +644,10 @@ export function init(term, app) {
 	function showMessage(message) {
 		if (!els.toast || !els.toastMsg) return;
 		els.toastMsg.textContent = message;
-		els.toast.classList.add("show");
+		els.toast.classList.add('show');
 		if (state.toastTimer) clearTimeout(state.toastTimer);
 		state.toastTimer = setTimeout(() => {
-			els.toast.classList.remove("show");
+			els.toast.classList.remove('show');
 			state.toastTimer = null;
 		}, 1500);
 	}
@@ -664,7 +664,7 @@ export function init(term, app) {
 
 	function openBrowserEntry() {
 		const result = browser.openSelected();
-		if (result && result.type === "file") {
+		if (result && result.type === 'file') {
 			playlist.add(result.path);
 		}
 	}
@@ -704,16 +704,16 @@ export function init(term, app) {
 	function applySetting(index) {
 		switch (index) {
 			case 0:
-				config.set("mediaDirectory", browser.currentDirectory);
+				config.set('mediaDirectory', browser.currentDirectory);
 				config.save();
-				showMessage("Default directory set to current directory");
+				showMessage('Default directory set to current directory');
 				break;
 			case 1: {
 				const themes = THEMES;
-				const currentTheme = config.get("theme") || "default";
+				const currentTheme = config.get('theme') || 'default';
 				const newTheme =
 					themes[(themes.indexOf(currentTheme) + 1) % themes.length];
-				config.set("theme", newTheme);
+				config.set('theme', newTheme);
 				config.save();
 				applyTheme();
 				showMessage(`Theme: ${newTheme}`);
@@ -721,30 +721,30 @@ export function init(term, app) {
 			}
 			case 2: {
 				const styles = [
-					"blocks",
-					"basic",
-					"binary",
-					"braille",
-					"braille_plus",
-					"medium",
-					"complex",
+					'blocks',
+					'basic',
+					'binary',
+					'braille',
+					'braille_plus',
+					'medium',
+					'complex',
 				];
-				const current = config.get("albumArtStyle") || "blocks";
+				const current = config.get('albumArtStyle') || 'blocks';
 				const newStyle = styles[(styles.indexOf(current) + 1) % styles.length];
-				config.set("albumArtStyle", newStyle);
+				config.set('albumArtStyle', newStyle);
 				config.save();
-				if (vizMode() === "albumart" && state.currentSong?.images?.length) {
+				if (vizMode() === 'albumart' && state.currentSong?.images?.length) {
 					convertArt(state.currentSong);
 				}
 				showMessage(`Album Art Style: ${newStyle}`);
 				break;
 			}
 			case 3: {
-				const qualities = ["low", "medium", "high"];
-				const current = config.get("visualizerQuality") || "medium";
+				const qualities = ['low', 'medium', 'high'];
+				const current = config.get('visualizerQuality') || 'medium';
 				const newQuality =
 					qualities[(qualities.indexOf(current) + 1) % qualities.length];
-				config.set("visualizerQuality", newQuality);
+				config.set('visualizerQuality', newQuality);
 				config.save();
 				analyzer.updateQualitySettings();
 				showMessage(`Visualizer Quality: ${newQuality}`);
@@ -752,10 +752,10 @@ export function init(term, app) {
 			}
 			case 4: {
 				const fpsOptions = [5, 7, 10, 15, 30];
-				const current = config.get("visualizerFPS") || 7;
+				const current = config.get('visualizerFPS') || 7;
 				const newFPS =
 					fpsOptions[(fpsOptions.indexOf(current) + 1) % fpsOptions.length];
-				config.set("visualizerFPS", newFPS);
+				config.set('visualizerFPS', newFPS);
 				config.save();
 				if (player.isPlaying && !player.isPaused) {
 					startVisualizer();
@@ -765,12 +765,12 @@ export function init(term, app) {
 			}
 			case 5: {
 				const smoothingOptions = [0.1, 0.3, 0.5, 0.7, 0.9];
-				const current = config.get("visualizerSmoothing") || 0.3;
+				const current = config.get('visualizerSmoothing') || 0.3;
 				const newSmoothing =
 					smoothingOptions[
 						(smoothingOptions.indexOf(current) + 1) % smoothingOptions.length
 					];
-				config.set("visualizerSmoothing", newSmoothing);
+				config.set('visualizerSmoothing', newSmoothing);
 				config.save();
 				analyzer.updateQualitySettings();
 				showMessage(`Visualizer Smoothing: ${newSmoothing}`);
@@ -780,18 +780,18 @@ export function init(term, app) {
 	}
 
 	// --- Keyboard ---------------------------------------------------------------
-	document.addEventListener("keydown", (e) => {
+	document.addEventListener('keydown', (e) => {
 		const key = e.key;
 
 		if (
 			e.target &&
-			e.target.tagName === "BUTTON" &&
+			e.target.tagName === 'BUTTON' &&
 			(key === KEYS.PLAY_PAUSE || key === KEYS.SELECT)
 		) {
 			e.preventDefault();
 		}
 
-		if (key >= "1" && key <= "5") {
+		if (key >= '1' && key <= '5') {
 			switchTab(TABS[Number(key) - 1]);
 			return;
 		}
@@ -846,26 +846,26 @@ export function init(term, app) {
 					switchTab(TABS[next]);
 					return;
 				}
-				if (key === "v") cycleVisualizerMode();
+				if (key === 'v') cycleVisualizerMode();
 				break;
 
 			case SCREENS.BROWSER:
 				if (key === KEYS.NAVIGATE_LEFT) browser.goBack();
 				else if (key === KEYS.SELECT) openBrowserEntry();
-				else if (key === "a") addAllMP3s();
+				else if (key === 'a') addAllMP3s();
 				break;
 
 			case SCREENS.PLAYLIST:
 				if (key === KEYS.SELECT) playSelectedTrack();
 				else if (key === KEYS.DELETE) deleteSelectedTrack();
-				else if (key === "u") moveTrack(-1);
-				else if (key === "d") moveTrack(1);
-				else if (key === "c") playlist.clear();
-				else if (key === "w") {
-					playlist.save("./playlist.json");
-					showMessage("Playlist saved to playlist.json");
-				} else if (key === "r") playlist.toggleRepeat();
-				else if (key === "h") playlist.toggleShuffle();
+				else if (key === 'u') moveTrack(-1);
+				else if (key === 'd') moveTrack(1);
+				else if (key === 'c') playlist.clear();
+				else if (key === 'w') {
+					playlist.save('./playlist.json');
+					showMessage('Playlist saved to playlist.json');
+				} else if (key === 'r') playlist.toggleRepeat();
+				else if (key === 'h') playlist.toggleShuffle();
 				break;
 
 			case SCREENS.SETTINGS:
@@ -877,53 +877,53 @@ export function init(term, app) {
 	});
 
 	// --- Component events ---------------------------------------------------------------
-	player.on("play", (track) => {
+	player.on('play', (track) => {
 		DBG(`play event: ${track.name}`);
 		log(`Now playing: ${track.name}`);
 		startVisualizer();
 		render();
 	});
-	player.on("pause", () => {
+	player.on('pause', () => {
 		stopVisualizer();
 		render();
 	});
-	player.on("resume", () => {
+	player.on('resume', () => {
 		startVisualizer();
 		render();
 	});
-	player.on("stop", () => {
+	player.on('stop', () => {
 		stopVisualizer();
 		analyzer.reset();
 		render();
 	});
-	player.on("timeUpdate", (currentTime, duration) => {
+	player.on('timeUpdate', (currentTime, duration) => {
 		state.currentTime = currentTime;
 		state.duration = duration;
 		renderStatus();
 	});
-	player.on("metadataUpdate", handleMetadataUpdate);
-	player.on("error", handleError);
-	player.on("debug", log);
+	player.on('metadataUpdate', handleMetadataUpdate);
+	player.on('error', handleError);
+	player.on('debug', log);
 
-	playlist.on("updated", () => {
+	playlist.on('updated', () => {
 		if (state.activeTab === SCREENS.PLAYLIST) {
 			browser.selectedIndex =
 				playlist.currentIndex !== -1 ? playlist.currentIndex : 0;
 		}
 		render();
 	});
-	playlist.on("trackChanged", () => {
+	playlist.on('trackChanged', () => {
 		if (state.activeTab === SCREENS.PLAYLIST) {
 			browser.selectedIndex = playlist.currentIndex;
 		}
 		render();
 	});
 
-	browser.on("directoryLoaded", (directory) => {
+	browser.on('directoryLoaded', (directory) => {
 		log(`Loaded directory: ${directory}`);
 		render();
 	});
-	browser.on("fileSelected", (file) => {
+	browser.on('fileSelected', (file) => {
 		log(`Selected file: ${file.name}`);
 	});
 
@@ -945,7 +945,7 @@ export function init(term, app) {
 		metadata.albumArtSize = size;
 		imgToAscii(
 			Buffer.from(metadata.images[0].data),
-			{ size, charset: config.get("albumArtStyle") || "blocks" },
+			{ size, charset: config.get('albumArtStyle') || 'blocks' },
 			(err, art) => {
 				if (err) {
 					const reason = err.message || String(err);
@@ -984,7 +984,7 @@ export function init(term, app) {
 
 	// --- Resize ---------------------------------------------------------------
 	function scheduleArtReconvert() {
-		if (vizMode() !== "albumart" || !state.currentSong?.images?.length) {
+		if (vizMode() !== 'albumart' || !state.currentSong?.images?.length) {
 			return;
 		}
 		clearTimeout(state.artResizeTimer);
@@ -1018,5 +1018,5 @@ export function init(term, app) {
 function formatTime(seconds) {
 	const mins = Math.floor(seconds / 60);
 	const secs = Math.floor(seconds % 60);
-	return `${mins}:${secs.toString().padStart(2, "0")}`;
+	return `${mins}:${secs.toString().padStart(2, '0')}`;
 }

@@ -24,7 +24,10 @@ export async function startUI(app) {
 	stripWhitespace(document.body);
 
 	const style = document.createElement('style');
-	style.textContent = await readFile(new URL('./style.css', import.meta.url), 'utf8');
+	style.textContent = await readFile(
+		new URL('./style.css', import.meta.url),
+		'utf8',
+	);
 	document.head.appendChild(style);
 
 	// Attach without awaiting: listeners registered after an awaited attach

@@ -67,12 +67,9 @@ export class Visualizer {
 			// Perceptual gain: bass 1x, treble up to 4x
 			const freqRatio = numBars > 1 ? i / (numBars - 1) : 0;
 			const perceptualGain = 1 + freqRatio * 3;
-			const baseMultiplier =
-				numBars <= 16 ? 1000 : numBars <= 32 ? 500 : 250;
+			const baseMultiplier = numBars <= 16 ? 1000 : numBars <= 32 ? 500 : 250;
 
-			const scaled = Math.log10(
-				binValue * baseMultiplier * perceptualGain + 1,
-			);
+			const scaled = Math.log10(binValue * baseMultiplier * perceptualGain + 1);
 			const normalizedHeight = Math.min(1, scaled) * maxHeight;
 			barHeights.push(Math.round(normalizedHeight));
 		}
@@ -101,7 +98,13 @@ export class Visualizer {
 		let line = ' '.repeat(Math.max(0, offset));
 		for (const sample of samples) {
 			const value = Math.min(1, Math.abs(sample) / this.peak);
-			line += SPARK_CHARS[Math.min(SPARK_CHARS.length - 1, Math.floor(value * SPARK_CHARS.length))];
+			line +=
+				SPARK_CHARS[
+					Math.min(
+						SPARK_CHARS.length - 1,
+						Math.floor(value * SPARK_CHARS.length),
+					)
+				];
 		}
 		rows[Math.floor(height / 2)] = pad(line, width);
 		return rows;
