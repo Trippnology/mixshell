@@ -763,7 +763,7 @@ export function init(term, app) {
 				showMessage(`Visualizer FPS: ${newFPS}`);
 				break;
 			}
-			case 4: {
+			case 5: {
 				const smoothingOptions = [0.1, 0.3, 0.5, 0.7, 0.9];
 				const current = config.get("visualizerSmoothing") || 0.3;
 				const newSmoothing =
