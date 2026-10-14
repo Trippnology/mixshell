@@ -10,7 +10,14 @@ import { init } from './controller.js';
  * @returns {Promise<{log: Function, showMessage: Function, cleanup: Function}>}
  */
 export async function startUI(app) {
-	const term = new TermDOM();
+	// 0.2.0 dropped COLORTERM env reading in favour of querying the terminal,
+	// which Konsole et al. answer wrong (drops us to 256 colors). Replicate the
+	// old behaviour until upstream detection improves.
+	const term = new TermDOM({
+		colorDepth: ['truecolor', '24bit'].includes(process.env.COLORTERM)
+			? 24
+			: 'auto',
+	});
 	const { document } = term;
 	document.title = 'MixShell';
 

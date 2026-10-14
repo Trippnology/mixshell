@@ -789,10 +789,23 @@ export function init(term, app) {
 	document.addEventListener('keydown', (e) => {
 		const key = e.key;
 
+		// TermDOM 0.2.0 scrolls the active panel (or the document) on Space and
+		// the up/down/page keys unless the keydown handler cancels them. We own
+		// the screen: cancel every key we consume so lists don't scroll under
+		// the app. Load-bearing, like the wheel guard below — without this the
+		// engine double-actions play/volume/page presses with panel scrolls.
+		// Ctrl/alt/meta combos are left alone so Ctrl-C/Ctrl-Z keep their
+		// engine defaults (exit 130 / suspend).
 		if (
-			e.target &&
-			e.target.tagName === 'BUTTON' &&
-			(key === KEYS.PLAY_PAUSE || key === KEYS.SELECT)
+			!e.ctrlKey &&
+			!e.metaKey &&
+			!e.altKey &&
+			(key === KEYS.PLAY_PAUSE ||
+				key === KEYS.VOLUME_UP ||
+				key === KEYS.VOLUME_DOWN ||
+				key === KEYS.PAGE_UP ||
+				key === KEYS.PAGE_DOWN ||
+				(e.target && e.target.tagName === 'BUTTON' && key === KEYS.SELECT))
 		) {
 			e.preventDefault();
 		}
