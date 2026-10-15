@@ -190,10 +190,7 @@ export function init(term, app, cellProbe) {
 	function navigate(delta) {
 		const length = listLength();
 		if (length === 0) return;
-		browser.selectedIndex = Math.max(
-			0,
-			Math.min(length - 1, browser.selectedIndex + delta),
-		);
+		browser.selectedIndex = (browser.selectedIndex + delta + length) % length;
 	}
 
 	// --- Rendering ---------------------------------------------------------------
