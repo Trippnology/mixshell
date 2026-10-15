@@ -185,18 +185,20 @@ kbd {
 	display: flex;
 }
 
-/* Album art: a plain wrapper carries border + 1px padding (the engine's
+/* Album art: a plain wrapper carries border + side padding (the engine's
  * box model is unreliable on replaced elements); it holds one cellgrid
  * <canvas> (album art) and one 2d <canvas> (visualizer), toggled via
  * .hidden — never both visible, so each fills the box at 100%.
- * The controller measures the window and sets the wrapper's width/height
- * inline. Cellgrid fillText defaults to the element's color. */
+ * The controller sets the wrapper's width/height inline: width snug around
+ * the art, height every row the panel has left under the track meta — no
+ * flex-grow, whose unknown stretched height would make the canvas grid
+ * unpredictable (the art is drawn centered at its fitted size instead).
+ * Cellgrid fillText defaults to the element's color. */
 .art {
 	color: var(--muted);
 	border: 1px solid var(--border);
 	border-radius: 3px;
 	padding: 0 1px;
-	flex-grow: 1;
 }
 
 .art canvas {

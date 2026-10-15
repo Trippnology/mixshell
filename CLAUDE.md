@@ -71,12 +71,13 @@ Defined in `src/constants.js`:
 
 ### TermDOM notes
 
-Running on `@b9g/termdom` 0.2.0 (upgraded from 0.1.10; see `issues/completed/004` for the image-support ask that 0.2.0 shipped; engine facts below re-verified in the 0.2.0 bundle, 2026-10-15).
+Running on `@b9g/termdom` 0.2.1 (upgraded from 0.1.10 via 0.2.0; see `issues/completed/004` for the image-support ask 0.2.0 shipped and `issues/completed/018` → `issues/022` for the cell-measurement ask 0.2.1 shipped; engine facts below re-verified in the 0.2.1 bundle, 2026-10-15).
 
 - Key names are DOM-style: `' '`, `'Enter'`, `'ArrowUp'`, `'PageUp'`, `'Delete'`
 - Never `await term.attach()` before registering keydown listeners
-- 0.2.0 scrolls on keys: Space, ArrowUp/Down, PageUp/Down, Home/End scroll the focused scroller (or the document) unless the keydown handler calls `preventDefault()` — every engine default behind those keys (scrolling, button activation, Ctrl+Z suspend) is gated on `!defaultPrevented`. The keydown guard at the top of the handler in `src/ui/controller.js` cancels exactly the keys we consume (plus Enter on focused buttons) and must stay: without it every play/volume/page press also scrolls the active panel. It deliberately skips ctrl/meta/alt combos so Ctrl-C (exit 130) and Ctrl+Z (suspend until `fg`) keep their engine defaults — accepted 0.2.0 behavior.
-- Color: 0.2.0 no longer reads `COLORTERM`; it asks the terminal, which Konsole/Alacritty/VS Code/Warp answer wrong (drop to 256 colors). `src/ui/app.js` replicates the old behavior with `colorDepth: 24` when `COLORTERM` says truecolor. Revisit if upstream detection improves.
+- The terminal's cell size is public API since 0.2.1: `await term.measureCell()` resolves `{width, height}` in terminal pixels or `null` (no terminal / no answer; it never returns the engine's 8×16 guess), and a `cellchange` event on the TermDOM announces every new measurement (first answer after `attach()`, font zoom). The controller holds the aspect in `state.cellRatio` (default 2), set from both, and re-fits art/viz on change — the old hidden probe `<img>` workaround is gone (`issues/completed/018`). Caveat: `measureCell()` returns `null` until the attach settles (`attaching` is not attached), so `app.js` passes the un-awaited `term.attach()` promise into the controller, which chains `measureCell()` on it.
+- 0.2.x scrolls on keys: Space, ArrowUp/Down, PageUp/Down, Home/End scroll the focused scroller (or the document) unless the keydown handler calls `preventDefault()` — every engine default behind those keys (scrolling, button activation, Ctrl+Z suspend) is gated on `!defaultPrevented`. The keydown guard at the top of the handler in `src/ui/controller.js` cancels exactly the keys we consume (plus Enter on focused buttons) and must stay: without it every play/volume/page press also scrolls the active panel. It deliberately skips ctrl/meta/alt combos so Ctrl-C (exit 130) and Ctrl+Z (suspend until `fg`; since 0.2.1 it stops the whole process group, so it also works under launchers like npm bins) keep their engine defaults.
+- Color: 0.2.x does not read `COLORTERM`; it asks the terminal, which Konsole/Alacritty/VS Code/Warp answer wrong (drop to 256 colors). `src/ui/app.js` replicates the old behavior with `colorDepth: 24` when `COLORTERM` says truecolor. Revisit if upstream detection improves.
 - `body { min-height: 100vh }` is load-bearing: the document must always be at least one viewport tall so the engine pushes the shell prompt into scrollback and owns the screen from row 0. With a shorter document the frame stays anchored below the prompt and the fixed footer paints past the screen bottom, scrolling the terminal and desyncing the renderer (tab-switch corruption). Bounded panels (`height: calc(100vh - 6px)`) keep the document exactly one viewport tall.
 - Fixed chrome (`position: fixed` header/footer) is fine once that holds; the engine repaints it every frame at viewport rows.
 - Lists are virtualized (`renderList`/`paintWindow` in `src/ui/controller.js`): only a window of `.list-item` rows is in the DOM, bracketed by two `.list-spacer` divs whose inline `height: Npx` (px == rows) keep the panel scroller at full list height so element `scrollTop` clamping and wheel chaining behave as with a full render. Invariants:
@@ -92,7 +93,7 @@ Running on `@b9g/termdom` 0.2.0 (upgraded from 0.1.10; see `issues/completed/004
 
 ### Utilities
 
-- `src/utils/cellart.js` - Pure helpers for the album-art pipeline: `cellAspect()` (pixel ratio → cell-space ratio, dividing height by the terminal's measured cell height÷width — never assume 2:1), `mountCellProbe()`/`readCellRatio()` (a hidden 640×200 transparent PNG the engine lays out with the terminal's real probed cell pixels; its box read back through `getBoundingClientRect` yields the exact cell aspect, falling back to 2 when the terminal never answers the cell-size query), `sampleCells()` (one-pixel-per-cell RGBA → charset cells, upstream #82's sampler) and `sniffImageMime()`. All album-art rendering — every `albumArtStyle`, including `blocks` — happens on `#artCanvas`'s `termdom-cellgrid` context in `src/ui/controller.js`: the decoded bitmap (via `createImageBitmap`) is drawn with the engine's native half blocks (`blocks`) or downsampled to one pixel per cell and painted as luminance-picked colored glyphs (charsets). The visualizer modes draw their text rows on the same canvas (`drawVizRows()`). There is no `<img>` in the art pipeline — the probe img is geometry-only and never paints
+- `src/utils/cellart.js` - Pure helpers for the album-art pipeline: `cellAspect()` (pixel ratio → cell-space ratio, dividing height by the terminal's measured cell height÷width — never assume 2:1), `sampleCells()` (one-pixel-per-cell RGBA → charset cells, upstream #82's sampler) and `sniffImageMime()`. All album-art rendering — every `albumArtStyle`, including `blocks` — happens on `#artCanvas`'s `termdom-cellgrid` context in `src/ui/controller.js`: the decoded bitmap (via `createImageBitmap`) is drawn with the engine's native half blocks (`blocks`) or downsampled to one pixel per cell and painted as luminance-picked colored glyphs (charsets). The visualizer modes draw their text rows on the same canvas (`drawVizRows()`). There is no `<img>` in the art pipeline
 - `src/utils/id3.js` - ID3 metadata reading using `id3js` library
 
 ### Art sizing
@@ -100,7 +101,8 @@ Running on `@b9g/termdom` 0.2.0 (upgraded from 0.1.10; see `issues/completed/004
 `#artBox` (a plain `div` carrying border + 1px padding) wraps `#artCanvas`;
 `fitArtSize()` computes the content box from `win.innerWidth/innerHeight` (old
 `artSizeForWindow` chrome math) and sets the wrapper's inline size. Gotchas,
-all measured in the 0.2.0 engine: the engine clamps `max-width`/`max-height`
+all measured in the 0.2.0 engine, unmentioned in 0.2.1's release notes: the
+engine clamps `max-width`/`max-height`
 independently on replaced elements and `object-fit` letterboxes on its own
 cell-rounded natural sizes — both reasons the `<img>` path was replaced by
 cellgrid `drawImage` (the grid is sized to the bitmap's exact cell aspect, so
@@ -108,7 +110,16 @@ half-block art fills it edge to edge); padding+border on a replaced element
 yield an unpredictable box (hence the plain-div wrapper); and the cellgrid
 context re-derives `cols`/`rows` a frame or more *after* the wrapper resizes,
 so every paint polls until the grid matches the fit (`renderArt`'s rAF loop)
-or glyphs land in the previous box's grid.
+or glyphs land in the previous box's grid. The wrapper must never be
+stretched: `drawArt` scales the bitmap to the fitted size and centers it in
+the grid, but any *unknown* box excess (e.g. a `flex-grow` in the
+flex-column main panel) makes the grid unpredictable and the rAF match poll
+diverge — `.art` has no flex-grow; `applyArtSize` sets the size inline
+(width `cols+4` border+side padding, snug to the art; height
+`win.innerHeight - 13` + 2 border-only rows — the full leftover under the
+3-text+2-margin track meta, so box + meta sum to exactly the panel height).
+Art smaller than the box is letterboxed centered (`dy` offset in
+`drawArt`), never stretched to the grid; `fitViz` targets the full box.
 
 ## Module System
 

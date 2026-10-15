@@ -2,12 +2,7 @@ import { appendFileSync } from 'node:fs';
 
 import { KEYS, SCREENS } from '../constants.js';
 import { AudioAnalyzer } from '../utils/audioAnalyzer.js';
-import {
-	cellAspect,
-	readCellRatio,
-	sampleCells,
-	sniffImageMime,
-} from '../utils/cellart.js';
+import { cellAspect, sampleCells, sniffImageMime } from '../utils/cellart.js';
 import { Visualizer } from './visualizer.js';
 
 const DBG = (msg) => {
@@ -61,7 +56,7 @@ const TAB_SHORTCUTS = {
 	[SCREENS.DEBUG]: [],
 };
 
-export function init(term, app, cellProbe) {
+export function init(term, app, attachReady) {
 	const { document } = term;
 	const win = term.window;
 	const { player, playlist, browser, config } = app;
@@ -74,7 +69,6 @@ export function init(term, app, cellProbe) {
 		artBox: $('#artBox'),
 		artCanvas: $('#artCanvas'),
 		vizCanvas: $('#vizCanvas'),
-		cellProbe,
 		trackMeta: $('#trackMeta'),
 		noTrack: $('#noTrack'),
 		browserPath: $('#browserPath'),
@@ -102,7 +96,7 @@ export function init(term, app, cellProbe) {
 		vizInterval: null,
 		vizHandler: null,
 		artToken: 0,
-		cellRatioLogged: false,
+		cellRatio: 2,
 		vizCells: null,
 		vizKey: null,
 		vizFrames: [],
@@ -340,6 +334,44 @@ export function init(term, app, cellProbe) {
 		{ passive: false },
 	);
 
+	// Terminal cell aspect (0.2.1 measureCell — issues/018 resolution):
+	// measureCell never returns the engine's 8×16 guess — it resolves null
+	// until the attach settles and when there is no answer, so the 2.0
+	// default stands until a real answer lands; cellchange re-fires when
+	// the measurement changes (first answer, font zoom).
+	function setCellRatio(ratio, source, px) {
+		DBG(`cell ratio ${ratio.toFixed(3)} via ${source}`);
+		log(
+			`Cell ${px.width}×${px.height} px → ratio ${ratio.toFixed(3)} (${source})`,
+		);
+		state.cellRatio = ratio;
+		state.vizKey = null; // viz refits against the new ratio on next draw
+		if (state.activeTab === SCREENS.MAIN) renderMain();
+	}
+
+	term.addEventListener('cellchange', (event) => {
+		setCellRatio(event.height / event.width, 'cellchange', {
+			width: event.width,
+			height: event.height,
+		});
+	});
+	attachReady
+		.then(() => term.measureCell())
+		.then((cell) => {
+			if (cell) {
+				setCellRatio(cell.height / cell.width, 'measureCell', cell);
+			} else {
+				log('measureCell: no answer, ratio stays 2.000');
+			}
+		});
+
+	// Terminal resize: the art/viz box is budgeted from win.innerWidth/
+	// innerHeight, so re-render main to refit it (drawViz refits itself via
+	// the window-key check; renderArt refits via applyArtSize).
+	win.addEventListener('resize', () => {
+		if (state.activeTab === SCREENS.MAIN) renderMain();
+	});
+
 	// Scroll-driven render. The engine applies the offset synchronously in the
 	// scrollTop setter and dispatches scroll after the paint, so scrollTop is
 	// final here — no microtask. Element scroll does not bubble (only the
@@ -495,25 +527,30 @@ export function init(term, app, cellProbe) {
 		els.vizCanvas.classList.add('hidden');
 	}
 
-	// Fit an art aspect (w × h in cell space) into the main panel: 80% of the
-	// usable width, and the rows left under the track meta. Chrome rows around
-	// the art: body padding (1+3), header (1), footer (3), #content
-	// border+padding (4), meta block (5), art border+padding (4). Measured
-	// from the window, not the DOM — reading the panel mid-layout is unstable.
+	// Fit an art aspect (w × h in cell space) into the main panel: 80% of
+	// the usable width, capped by the full box height. The box itself fills
+	// every row the panel has left under the track meta: panel height
+	// (100vh - 6 = body padding 1+3 + #content border 2), meta block (3
+	// text rows + margin 1+1), art border (2). Measured from the window,
+	// not the DOM — reading the panel mid-layout is unstable. The art is
+	// drawn centered in the box at the fitted size, so the box can be
+	// taller than the art without stretching it (drawArt letterboxes;
+	// flex-grow must stay off the wrapper — an unknown stretched height
+	// makes the canvas grid unpredictable and distorts).
 	// The width snaps to one of a few candidates below the maximum: single
 	// rounding of rows is up to ±0.5 rows of error, worth 20-50% distortion
 	// when the grid is only a few rows tall (narrow windows), so the pair
-	// with the least aspect error wins. A candidate that exceeds the rows
-	// under the track meta is refit from the clamped rows instead.
+	// with the least aspect error wins. A candidate that exceeds the box
+	// height is refit from the clamped rows instead.
 	function fitArtSize(w, h) {
 		const availW = Math.max(4, Math.floor((win.innerWidth - 8) * 0.8) - 4);
-		const availH = Math.max(2, win.innerHeight - 18);
+		const boxRows = Math.max(2, win.innerHeight - 13);
 		let best = null;
 		for (let cols = availW; cols >= Math.max(1, availW - 3); cols--) {
 			let rows = Math.round((cols * h) / w);
 			let fitCols = cols;
-			if (rows > availH) {
-				rows = availH;
+			if (rows > boxRows) {
+				rows = boxRows;
 				fitCols = Math.max(1, Math.round((rows * w) / h));
 			}
 			rows = Math.max(1, rows);
@@ -522,14 +559,18 @@ export function init(term, app, cellProbe) {
 				best = { cols: fitCols, rows, err };
 			}
 		}
-		return { cols: best.cols, rows: best.rows };
+		return { cols: best.cols, rows: best.rows, boxRows };
 	}
 
+	// Size the wrapper: width snug around the art (border + side padding),
+	// height the full leftover under the track meta (border only — .art has
+	// no vertical padding). Returns the art fit plus the box grid the
+	// canvas settles at: cols × boxRows.
 	function applyArtSize(w, h) {
-		const { cols, rows } = fitArtSize(w, h);
+		const { cols, rows, boxRows } = fitArtSize(w, h);
 		els.artBox.style.width = `${cols + 4}px`;
-		els.artBox.style.height = `${rows + 4}px`;
-		return { cols, rows };
+		els.artBox.style.height = `${boxRows + 2}px`;
+		return { cols, rows, boxRows };
 	}
 
 	// Viz bitmap density: px per half-row. The engine samples the bitmap down
@@ -538,16 +579,16 @@ export function init(term, app, cellProbe) {
 	const VIZ_DENSITY = 4;
 
 	// Refit the wrapper and the bitmap to the window. The bitmap aspect must
-	// match the box aspect in real terminal pixels (cell ratio probe) or the
+	// match the box aspect in real terminal pixels (measured cell) or the
 	// half-block sampling letterboxes/distorts, same as art sizing.
 	function fitViz() {
-		const { cols, rows } = applyArtSize(56, 14);
-		state.vizCells = { cols, rows };
-		const ratio = readCellRatio(els.cellProbe);
-		const height = rows * 2 * VIZ_DENSITY;
+		const { cols, boxRows } = applyArtSize(56, 14);
+		state.vizCells = { cols, rows: boxRows };
+		const ratio = state.cellRatio;
+		const height = boxRows * 2 * VIZ_DENSITY;
 		const width = Math.max(
 			VIZ_DENSITY,
-			Math.round((height * cols) / (rows * ratio)),
+			Math.round((height * cols) / (boxRows * ratio)),
 		);
 		if (els.vizCanvas.width !== width) {
 			els.vizCanvas.width = width;
@@ -633,16 +674,18 @@ export function init(term, app, cellProbe) {
 		});
 	}
 
-	function drawArt(bitmap, style) {
+	// Draw the bitmap at the fitted cols × rows, centered vertically at
+	// `dy` inside the (possibly taller) box grid — never stretched to the
+	// grid, or the letterbox rows become image distortion.
+	function drawArt(bitmap, style, cols, rows, dy) {
 		const ctx = getArtGrid();
-		const { cols, rows } = ctx;
 		if (cols < 1 || rows < 1) return;
-		ctx.clearRect(0, 0, cols, rows);
+		ctx.clearRect(0, 0, ctx.cols, ctx.rows);
 
 		if (style === 'blocks') {
-			// The grid already matches the bitmap's cell aspect; the engine
+			// The fit already matches the bitmap's cell aspect; the engine
 			// draws it as native half blocks, two pixels a cell.
-			ctx.drawImage(bitmap, 0, 0, cols, rows);
+			ctx.drawImage(bitmap, 0, dy, cols, rows);
 			return;
 		}
 
@@ -660,7 +703,7 @@ export function init(term, app, cellProbe) {
 				const cell = cells[y][x];
 				if (cell.color) {
 					ctx.fillStyle = cell.color;
-					ctx.fillText(cell.ch, x, y);
+					ctx.fillText(cell.ch, x, y + dy);
 				}
 			}
 		}
@@ -681,27 +724,26 @@ export function init(term, app, cellProbe) {
 			(bitmap) => {
 				if (token !== state.artToken) return;
 				// Bitmap pixels map to cells at the terminal's measured cell
-				// aspect (probe image; 2:1 fallback while the terminal's
-				// cell-size answer is still in flight or absent).
-				const ratio = readCellRatio(els.cellProbe);
-				if (!state.cellRatioLogged) {
-					state.cellRatioLogged = true;
-					DBG(`cell ratio ${ratio.toFixed(3)}`);
-				}
-				const aspect = cellAspect(bitmap.width, bitmap.height, ratio);
-				const { cols, rows } = applyArtSize(aspect.width, aspect.height);
+				// aspect (measureCell/cellchange; 2:1 until the terminal's
+				// cell-size answer lands — or forever if it never does).
+				const aspect = cellAspect(bitmap.width, bitmap.height, state.cellRatio);
+				const { cols, rows, boxRows } = applyArtSize(
+					aspect.width,
+					aspect.height,
+				);
+				const dy = (boxRows - rows) >> 1;
 				// The engine relayouts the replaced canvas a frame or more after
-				// the wrapper resizes; wait for the grid to match before painting
-				// or the glyphs land in the previous box's grid.
+				// the wrapper resizes; wait for the grid to match the box before
+				// painting or the glyphs land in the previous box's grid.
 				let tries = 0;
 				const paint = () => {
 					if (token !== state.artToken) return;
 					const ctx = getArtGrid();
-					if ((ctx.cols !== cols || ctx.rows !== rows) && ++tries < 30) {
+					if ((ctx.cols !== cols || ctx.rows !== boxRows) && ++tries < 30) {
 						win.requestAnimationFrame(paint);
 						return;
 					}
-					drawArt(bitmap, style);
+					drawArt(bitmap, style, cols, rows, dy);
 				};
 				win.requestAnimationFrame(paint);
 			},

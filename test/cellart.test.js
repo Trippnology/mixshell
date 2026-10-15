@@ -2,7 +2,6 @@ import assert from 'node:assert';
 
 import {
 	cellAspect,
-	readCellRatio,
 	sampleCells,
 	sniffImageMime,
 } from '../src/utils/cellart.js';
@@ -68,36 +67,6 @@ describe('cellart', () => {
 				width: 600,
 				height: 600 / 2.273,
 			});
-		});
-	});
-
-	describe('readCellRatio', () => {
-		// The engine lays the probe out at round(px ÷ cell) cells; dividing
-		// the natural size back through the box recovers the cell aspect.
-		const probe = {
-			getBoundingClientRect: () => ({ width: 58, height: 8 }),
-		};
-
-		it('recovers the cell aspect from the probe box', () => {
-			// round(640/11)=58 × round(200/25)=8 → cells 11×25.
-			assert.strictEqual(readCellRatio(probe), 200 / 8 / (640 / 58));
-		});
-
-		it('falls back to 2 for a not-yet-laid-out probe', () => {
-			assert.strictEqual(readCellRatio(null), 2);
-			assert.strictEqual(
-				readCellRatio({
-					getBoundingClientRect: () => ({ width: 0, height: 0 }),
-				}),
-				2,
-			);
-		});
-
-		it('clamps nonsense boxes into a sane range', () => {
-			const flat = { getBoundingClientRect: () => ({ width: 640, height: 1 }) };
-			assert.strictEqual(readCellRatio(flat), 5);
-			const tall = { getBoundingClientRect: () => ({ width: 1, height: 640 }) };
-			assert.strictEqual(readCellRatio(tall), 1.2);
 		});
 	});
 
