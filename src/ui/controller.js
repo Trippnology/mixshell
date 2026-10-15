@@ -2,7 +2,12 @@ import { appendFileSync } from 'node:fs';
 
 import { KEYS, SCREENS } from '../constants.js';
 import { AudioAnalyzer } from '../utils/audioAnalyzer.js';
-import { cellAspect, sampleCells, sniffImageMime } from '../utils/cellart.js';
+import {
+	cellAspect,
+	readCellRatio,
+	sampleCells,
+	sniffImageMime,
+} from '../utils/cellart.js';
 import { Visualizer } from './visualizer.js';
 
 const DBG = (msg) => {
@@ -56,7 +61,7 @@ const TAB_SHORTCUTS = {
 	[SCREENS.DEBUG]: [],
 };
 
-export function init(term, app) {
+export function init(term, app, cellProbe) {
 	const { document } = term;
 	const win = term.window;
 	const { player, playlist, browser, config } = app;
@@ -68,6 +73,7 @@ export function init(term, app) {
 		headerInfo: $('#headerInfo'),
 		artBox: $('#artBox'),
 		artCanvas: $('#artCanvas'),
+		cellProbe,
 		trackMeta: $('#trackMeta'),
 		noTrack: $('#noTrack'),
 		browserPath: $('#browserPath'),
@@ -95,6 +101,7 @@ export function init(term, app) {
 		vizInterval: null,
 		vizHandler: null,
 		artToken: 0,
+		cellRatioLogged: false,
 	};
 
 	// Cellgrid context and the offscreen 2d sampler canvas, created lazily —
@@ -471,16 +478,29 @@ export function init(term, app) {
 	// the art: body padding (1+3), header (1), footer (3), #content
 	// border+padding (4), meta block (5), art border+padding (4). Measured
 	// from the window, not the DOM — reading the panel mid-layout is unstable.
+	// The width snaps to one of a few candidates below the maximum: single
+	// rounding of rows is up to ±0.5 rows of error, worth 20-50% distortion
+	// when the grid is only a few rows tall (narrow windows), so the pair
+	// with the least aspect error wins. A candidate that exceeds the rows
+	// under the track meta is refit from the clamped rows instead.
 	function fitArtSize(w, h) {
 		const availW = Math.max(4, Math.floor((win.innerWidth - 8) * 0.8) - 4);
 		const availH = Math.max(2, win.innerHeight - 18);
-		let cols = availW;
-		let rows = Math.max(1, Math.round((cols * h) / w));
-		if (rows > availH) {
-			rows = availH;
-			cols = Math.max(1, Math.round((rows * w) / h));
+		let best = null;
+		for (let cols = availW; cols >= Math.max(1, availW - 3); cols--) {
+			let rows = Math.round((cols * h) / w);
+			let fitCols = cols;
+			if (rows > availH) {
+				rows = availH;
+				fitCols = Math.max(1, Math.round((rows * w) / h));
+			}
+			rows = Math.max(1, rows);
+			const err = Math.abs(fitCols / rows - w / h) / (w / h);
+			if (best === null || err < best.err) {
+				best = { cols: fitCols, rows, err };
+			}
 		}
-		return { cols, rows };
+		return { cols: best.cols, rows: best.rows };
 	}
 
 	function applyArtSize(w, h) {
@@ -560,8 +580,15 @@ export function init(term, app) {
 		decodeArtBitmap(song).then(
 			(bitmap) => {
 				if (token !== state.artToken) return;
-				// Bitmap pixels map to cells at 1ch × 2px (cell aspect 1:2).
-				const aspect = cellAspect(bitmap.width, bitmap.height);
+				// Bitmap pixels map to cells at the terminal's measured cell
+				// aspect (probe image; 2:1 fallback while the terminal's
+				// cell-size answer is still in flight or absent).
+				const ratio = readCellRatio(els.cellProbe);
+				if (!state.cellRatioLogged) {
+					state.cellRatioLogged = true;
+					DBG(`cell ratio ${ratio.toFixed(3)}`);
+				}
+				const aspect = cellAspect(bitmap.width, bitmap.height, ratio);
 				const { cols, rows } = applyArtSize(aspect.width, aspect.height);
 				// The engine relayouts the replaced canvas a frame or more after
 				// the wrapper resizes; wait for the grid to match before painting

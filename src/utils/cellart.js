@@ -32,10 +32,56 @@ export function sniffImageMime(bytes) {
 	return 'application/octet-stream';
 }
 
-// Aspect in cell space: a cell is ~2px tall, so the image at w:h px is
-// w : h/2 in cells.
-export function cellAspect(width, height) {
-	return { width, height: height / 2 };
+// Aspect in cell space: an image at w:h px laid out on cells whose height
+// is `ratio` × their width is w : h/ratio in cells. There is no universal
+// ratio — the classic 8×16 cell gives 2, JetBrains Mono's natural line box
+// gives ~2.2, and terminal line spacing pushes it further — so the ratio is
+// measured off the probe image (see mountCellProbe/readCellRatio).
+export function cellAspect(width, height, ratio = 2) {
+	return { width: width, height: height / ratio };
+}
+
+// 640×200 fully transparent PNG. Mounted offscreen as a replaced element:
+// the engine sizes images from the terminal's real cell pixels (it queries
+// CSI 16 t at attach and keeps an 8×16 guess until the answer lands), so
+// the probe's laid-out box exposes the cell aspect through plain DOM
+// geometry. The uneven dims keep rounding cheap: at 11×25 px cells the box
+// is 58×8 cells, a ratio error of ~0.3%.
+const CELL_PROBE_WIDTH = 640;
+const CELL_PROBE_HEIGHT = 200;
+const CELL_PROBE_URL =
+	'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAoAAAADICAYAAAB4WVALAAACB0lEQVR42u3BMQEAAADCoPVPbQlPoAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAB4GNExAAFZTjZKAAAAAElFTkSuQmCC';
+
+// Mount the probe in a one-cell fixed wrapper (clipped, image itself
+// hidden): the layout runs and measures, nothing ever paints.
+export function mountCellProbe(document) {
+	const host = document.createElement('div');
+	host.setAttribute('aria-hidden', 'true');
+	host.setAttribute(
+		'style',
+		'position:fixed;width:1px;height:1px;overflow:hidden',
+	);
+	const img = document.createElement('img');
+	img.alt = '';
+	img.setAttribute('style', 'position:absolute;visibility:hidden');
+	img.src = CELL_PROBE_URL;
+	host.appendChild(img);
+	document.body.appendChild(host);
+	return img;
+}
+
+// Terminal cell height ÷ width, read back from the probe's box: the engine
+// rendered it at round(px ÷ cell) cells, so dividing back recovers the cell
+// size. Falls back to 2 — the engine's own guess, which is what a terminal
+// that never answers the cell-size query leaves in place.
+export function readCellRatio(img) {
+	if (!img) return 2;
+	const rect = img.getBoundingClientRect();
+	const { width, height } = rect;
+	if (!(width >= 1 && height >= 1)) return 2;
+	const ratio = CELL_PROBE_HEIGHT / height / (CELL_PROBE_WIDTH / width);
+	if (!Number.isFinite(ratio)) return 2;
+	return Math.min(5, Math.max(1.2, ratio));
 }
 
 // Map one-pixel-per-cell RGBA pixels (the caller drew the bitmap into a

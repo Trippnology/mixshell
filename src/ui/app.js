@@ -2,6 +2,7 @@ import { readFile } from 'node:fs/promises';
 
 import { TermDOM } from '@b9g/termdom';
 
+import { mountCellProbe } from '../utils/cellart.js';
 import { init } from './controller.js';
 
 /**
@@ -37,11 +38,16 @@ export async function startUI(app) {
 	);
 	document.head.appendChild(style);
 
+	// Cell-aspect probe: a hidden replaced image the engine lays out with the
+	// terminal's real cell pixels. Mounted before attach so it decodes during
+	// the startup frames and reads true by the first track render.
+	const cellProbe = mountCellProbe(document);
+
 	// Attach without awaiting: listeners registered after an awaited attach
 	// never receive events (TermDOM quirk).
 	term.attach();
 
-	return init(term, app);
+	return init(term, app, cellProbe);
 }
 
 function stripWhitespace(node) {
