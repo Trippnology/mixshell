@@ -2,7 +2,7 @@ import { appendFileSync } from 'node:fs';
 
 import { KEYS, SCREENS } from '../constants.js';
 import { AudioAnalyzer } from '../utils/audioAnalyzer.js';
-import { disposeArtWorker, imgToAscii } from '../utils/img2ascii.js';
+import { cellAspect, sampleCells, sniffImageMime } from '../utils/cellart.js';
 import { Visualizer } from './visualizer.js';
 
 const DBG = (msg) => {
@@ -19,7 +19,6 @@ const TABS = [
 	SCREENS.DEBUG,
 ];
 const VIZ_MODES = ['bars', 'waveform', 'minimal', 'albumart'];
-const ALBUM_ART_WIDTH_RATIO = 0.8;
 
 const GLOBAL_SHORTCUTS = [
 	['Space', 'Play/Pause'],
@@ -67,7 +66,8 @@ export function init(term, app) {
 		tabs: [...document.querySelectorAll('.tab')],
 		panels: [...document.querySelectorAll('.panel')],
 		headerInfo: $('#headerInfo'),
-		art: $('#art'),
+		artBox: $('#artBox'),
+		artCanvas: $('#artCanvas'),
 		trackMeta: $('#trackMeta'),
 		noTrack: $('#noTrack'),
 		browserPath: $('#browserPath'),
@@ -94,10 +94,13 @@ export function init(term, app) {
 		toastTimer: null,
 		vizInterval: null,
 		vizHandler: null,
-		lastArt: null,
-		artResizeTimer: null,
-		artPaintToken: 0,
+		artToken: 0,
 	};
+
+	// Cellgrid context and the offscreen 2d sampler canvas, created lazily —
+	// both live as long as the document.
+	let artGrid = null;
+	let artSampler = null;
 
 	const analyzer = new AudioAnalyzer(config);
 	player.setAnalyzer(analyzer);
@@ -443,39 +446,145 @@ export function init(term, app) {
 		container.appendChild(wrap);
 	}
 
-	const SMALL_ART_ROWS = 25;
-	const SMALL_ART_CHUNK_ROWS = 5;
-
-	function appendArtRow(runs) {
-		for (const run of runs) {
-			if (run.color) {
-				const span = document.createElement('span');
-				span.setAttribute('style', `color: rgb(${run.color})`);
-				span.textContent = run.text;
-				els.art.appendChild(span);
-			} else if (run.text) {
-				els.art.appendChild(document.createTextNode(run.text));
-			}
+	// --- Album art / visualizer canvas ----------------------------------------
+	// One termdom-cellgrid canvas renders all three: 'blocks' via drawImage
+	// (the engine paints it as native half blocks, 2px per cell), charset art
+	// as per-cell fillText, visualizer modes as text rows.
+	function getArtGrid() {
+		if (!artGrid) {
+			artGrid = els.artCanvas.getContext('termdom-cellgrid');
 		}
-		els.art.appendChild(document.createTextNode('\n'));
+		return artGrid;
 	}
 
-	function paintArt(art) {
-		const token = ++state.artPaintToken;
-		state.lastArt = art;
-		els.art.textContent = '';
-		const chunkRows =
-			art.rows.length <= SMALL_ART_ROWS ? SMALL_ART_CHUNK_ROWS : 1;
-		let rowIndex = 0;
-		const step = () => {
-			if (token !== state.artPaintToken) return;
-			const end = Math.min(rowIndex + chunkRows, art.rows.length);
-			for (; rowIndex < end; rowIndex++) {
-				appendArtRow(art.rows[rowIndex]);
+	function showCanvas() {
+		els.artBox.classList.remove('hidden');
+	}
+
+	function hideArt() {
+		state.artToken++;
+		els.artBox.classList.add('hidden');
+	}
+
+	// Fit an art aspect (w × h in cell space) into the main panel: 80% of the
+	// usable width, and the rows left under the track meta. Chrome rows around
+	// the art: body padding (1+3), header (1), footer (3), #content
+	// border+padding (4), meta block (5), art border+padding (4). Measured
+	// from the window, not the DOM — reading the panel mid-layout is unstable.
+	function fitArtSize(w, h) {
+		const availW = Math.max(4, Math.floor((win.innerWidth - 8) * 0.8) - 4);
+		const availH = Math.max(2, win.innerHeight - 18);
+		let cols = availW;
+		let rows = Math.max(1, Math.round((cols * h) / w));
+		if (rows > availH) {
+			rows = availH;
+			cols = Math.max(1, Math.round((rows * w) / h));
+		}
+		return { cols, rows };
+	}
+
+	function applyArtSize(w, h) {
+		const { cols, rows } = fitArtSize(w, h);
+		els.artBox.style.width = `${cols + 4}px`;
+		els.artBox.style.height = `${rows + 4}px`;
+		return { cols, rows };
+	}
+
+	function drawVizRows() {
+		const ctx = getArtGrid();
+		const { cols, rows } = ctx;
+		// Charset art leaves fillStyle on a pixel color; currentcolor resolves
+		// back to the canvas's CSS color (--muted).
+		ctx.fillStyle = 'currentcolor';
+		ctx.clearRect(0, 0, cols, rows);
+		const lines = renderVizRows();
+		for (let y = 0; y < Math.min(lines.length, rows); y++) {
+			if (lines[y]) ctx.fillText(lines[y], 0, y);
+		}
+	}
+
+	function decodeArtBitmap(song) {
+		if (song.artBitmap) return Promise.resolve(song.artBitmap);
+		const bytes = song.images[0].data;
+		const blob = new Blob([bytes], { type: sniffImageMime(bytes) });
+		return win.createImageBitmap(blob).then((bitmap) => {
+			song.artBitmap = bitmap;
+			return bitmap;
+		});
+	}
+
+	function drawArt(bitmap, style) {
+		const ctx = getArtGrid();
+		const { cols, rows } = ctx;
+		if (cols < 1 || rows < 1) return;
+		ctx.clearRect(0, 0, cols, rows);
+
+		if (style === 'blocks') {
+			// The grid already matches the bitmap's cell aspect; the engine
+			// draws it as native half blocks, two pixels a cell.
+			ctx.drawImage(bitmap, 0, 0, cols, rows);
+			return;
+		}
+
+		// Upstream #82 sampler: one pixel per cell — drawImage averages the
+		// bitmap pixels each pixel covers — then luminance picks the charset
+		// glyph and the pixel color paints it.
+		if (!artSampler) artSampler = document.createElement('canvas');
+		artSampler.width = cols;
+		artSampler.height = rows;
+		const sctx = artSampler.getContext('2d');
+		sctx.drawImage(bitmap, 0, 0, cols, rows);
+		const cells = sampleCells(sctx.getImageData(0, 0, cols, rows), style);
+		for (let y = 0; y < rows; y++) {
+			for (let x = 0; x < cols; x++) {
+				const cell = cells[y][x];
+				if (cell.color) {
+					ctx.fillStyle = cell.color;
+					ctx.fillText(cell.ch, x, y);
+				}
 			}
-			if (rowIndex < art.rows.length) setImmediate(step);
-		};
-		step();
+		}
+	}
+
+	function renderArt() {
+		const song = state.currentSong;
+		if (!song?.images?.length) {
+			hideArt();
+			return;
+		}
+		showCanvas();
+		const ctx = getArtGrid();
+		ctx.clearRect(0, 0, ctx.cols, ctx.rows);
+		const token = ++state.artToken;
+		const style = config.get('albumArtStyle') || 'blocks';
+		decodeArtBitmap(song).then(
+			(bitmap) => {
+				if (token !== state.artToken) return;
+				// Bitmap pixels map to cells at 1ch × 2px (cell aspect 1:2).
+				const aspect = cellAspect(bitmap.width, bitmap.height);
+				const { cols, rows } = applyArtSize(aspect.width, aspect.height);
+				// The engine relayouts the replaced canvas a frame or more after
+				// the wrapper resizes; wait for the grid to match before painting
+				// or the glyphs land in the previous box's grid.
+				let tries = 0;
+				const paint = () => {
+					if (token !== state.artToken) return;
+					const ctx = getArtGrid();
+					if ((ctx.cols !== cols || ctx.rows !== rows) && ++tries < 30) {
+						win.requestAnimationFrame(paint);
+						return;
+					}
+					drawArt(bitmap, style);
+				};
+				win.requestAnimationFrame(paint);
+			},
+			(err) => {
+				if (token !== state.artToken) return;
+				const reason = err?.message || String(err);
+				log(`Album art decode failed: ${reason}`);
+				DBG(`album art error: ${reason}`);
+			},
+		);
 	}
 
 	function renderMain() {
@@ -498,33 +607,23 @@ export function init(term, app) {
 		}
 
 		if (mode !== 'albumart' && playing) {
-			state.artPaintToken++;
-			els.art.textContent = renderVizRows();
-			state.lastArt = null;
-			els.art.classList.remove('hidden');
-		} else if (state.currentSong?.albumArt) {
-			if (state.lastArt !== state.currentSong.albumArt) {
-				paintArt(state.currentSong.albumArt);
-			}
-			els.art.classList.remove('hidden');
+			state.artToken++;
+			showCanvas();
+			applyArtSize(56, 14);
+			drawVizRows();
+		} else if (state.currentSong?.images?.length) {
+			renderArt();
 		} else {
-			state.artPaintToken++;
-			els.art.textContent = '';
-			state.lastArt = null;
-			els.art.classList.add('hidden');
+			hideArt();
 		}
 	}
 
-	function vizDimensions() {
-		return {
-			width: Math.max(1, Math.min(56, win.innerWidth - 6)),
-			height: Math.max(1, Math.min(14, win.innerHeight - 12)),
-		};
-	}
-
 	function renderVizRows() {
-		const { width, height } = vizDimensions();
-		return visualizer.render(width, height).join('\n');
+		const ctx = getArtGrid();
+		return visualizer.render(
+			Math.max(1, Math.min(56, ctx.cols)),
+			Math.max(1, Math.min(14, ctx.rows)),
+		);
 	}
 
 	function renderBrowser() {
@@ -612,7 +711,7 @@ export function init(term, app) {
 					!player.isPaused
 				) {
 					if (vizMode() !== 'albumart') {
-						els.art.textContent = renderVizRows();
+						drawVizRows();
 					}
 				}
 			},
@@ -661,8 +760,8 @@ export function init(term, app) {
 	// --- Actions ---------------------------------------------------------------
 	function quit() {
 		stopVisualizer();
-		clearTimeout(state.artResizeTimer);
-		disposeArtWorker();
+		state.artToken++;
+		state.currentSong?.artBitmap?.close?.();
 		player.stop();
 		config.save();
 		win.close();
@@ -740,7 +839,7 @@ export function init(term, app) {
 				config.set('albumArtStyle', newStyle);
 				config.save();
 				if (vizMode() === 'albumart' && state.currentSong?.images?.length) {
-					convertArt(state.currentSong);
+					renderArt();
 				}
 				showMessage(`Album Art Style: ${newStyle}`);
 				break;
@@ -947,45 +1046,8 @@ export function init(term, app) {
 	});
 
 	// --- Metadata ---------------------------------------------------------------
-	// Columns/rows of chrome around the art: body padding (1+3), header (1),
-	// footer (3), #content border+padding (4), panel padding (2), art border (2).
-	function artSizeForWindow() {
-		const availW = Math.max(10, win.innerWidth - 8);
-		const availH = Math.max(4, win.innerHeight - 13);
-		return {
-			width: Math.max(10, Math.round(availW * ALBUM_ART_WIDTH_RATIO)),
-			height: availH,
-		};
-	}
-
-	function convertArt(metadata) {
-		if (!metadata.images?.length) return;
-		const size = artSizeForWindow();
-		metadata.albumArtSize = size;
-		imgToAscii(
-			Buffer.from(metadata.images[0].data),
-			{ size, charset: config.get('albumArtStyle') || 'blocks' },
-			(err, art) => {
-				if (err) {
-					const reason = err.message || String(err);
-					log(`Album art conversion failed: ${reason}`);
-					DBG(`album art error: ${reason}`);
-					return;
-				}
-				metadata.albumArt = art;
-				if (
-					state.currentSong === metadata &&
-					state.activeTab === SCREENS.MAIN
-				) {
-					render();
-				}
-			},
-		);
-	}
-
 	function handleMetadataUpdate(metadata) {
 		DBG(`metadataUpdate: ${metadata.title}`);
-		convertArt(metadata);
 		state.currentSong = metadata;
 		const { images, ...meta } = metadata;
 		log(`Loaded metadata: ${JSON.stringify(meta)}`);
@@ -1002,27 +1064,10 @@ export function init(term, app) {
 	}
 
 	// --- Resize ---------------------------------------------------------------
-	function scheduleArtReconvert() {
-		if (vizMode() !== 'albumart' || !state.currentSong?.images?.length) {
-			return;
-		}
-		clearTimeout(state.artResizeTimer);
-		state.artResizeTimer = setTimeout(() => {
-			state.artResizeTimer = null;
-			const song = state.currentSong;
-			if (!song?.images?.length) return;
-			const size = artSizeForWindow();
-			const last = song.albumArtSize;
-			if (last && last.width === size.width && last.height === size.height) {
-				return;
-			}
-			convertArt(song);
-		}, 200);
-	}
-
+	// Sizing is CSS-driven: the <img> reflows via object-fit, the cellgrid
+	// canvas re-derives cols/rows from its box and repaints through render().
 	new win.ResizeObserver(() => {
 		render();
-		scheduleArtReconvert();
 	}).observe(document.body);
 
 	// --- Initial paint ---------------------------------------------------------------

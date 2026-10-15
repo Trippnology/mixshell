@@ -30,12 +30,29 @@ export const DEFAULT_CONFIG = {
 	theme: 'default',
 	volume: 0.5,
 	visualizerMode: 'albumart', // bars, waveform, minimal, albumart
-	albumArtStyle: 'blocks', // art charset: blocks, basic, binary, braille, braille_plus, medium, complex
+	// Album art style: 'blocks' draws the bitmap on the cellgrid with the
+	// engine's native half blocks; the rest are luminance charsets drawn as
+	// per-cell glyphs on the same canvas.
+	albumArtStyle: 'blocks',
 
 	// Phase 2.1: Performance settings for visualizer
 	visualizerQuality: 'medium', // 'low', 'medium', 'high' - controls FFT size and bar count
 	visualizerFPS: 7, // Frame rate: 5, 7, 10, 15, or 30 FPS
 	visualizerSmoothing: 0.3, // Smoothing factor: 0.1 (less smooth) to 0.9 (more smooth)
+};
+
+// Luminance ramps, dark to bright, for the charset art modes. Block
+// characters (░▒▓█) measure one cell on most Latin-configured terminals; if a
+// font reports them ambiguous-wide the art's column alignment will skew.
+// 'complex' is the classic 70-level density ramp plus 100% block.
+export const CHARSETS = {
+	binary: ' 10',
+	basic: ' .:-=+*#%@',
+	braille: ' ⠁⠒⠩⠷⡿',
+	braille_plus: ' ⠁⠒⠩⠷⡿░▒▓█',
+	medium: ` .·,-':;I=+"^/\\|_░*xoO0XH8#▒$@▓█`,
+	complex:
+		' .\'^":,;Il!i><~+_-?][}{1)(|/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$█',
 };
 
 export const CONFIG_FILE = path.join(

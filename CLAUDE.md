@@ -92,8 +92,23 @@ Running on `@b9g/termdom` 0.2.0 (upgraded from 0.1.10; see `issues/completed/004
 
 ### Utilities
 
-- `src/utils/img2ascii.js` - Converts album art images to colored ASCII runs (pure JS via `jimp`, no native binaries)
+- `src/utils/cellart.js` - Pure helpers for the album-art pipeline: `cellAspect()` (pixel ratio → cell-space ratio, 1ch × 2px), `sampleCells()` (one-pixel-per-cell RGBA → charset cells, upstream #82's sampler) and `sniffImageMime()`. All album-art rendering — every `albumArtStyle`, including `blocks` — happens on `#artCanvas`'s `termdom-cellgrid` context in `src/ui/controller.js`: the decoded bitmap (via `createImageBitmap`) is drawn with the engine's native half blocks (`blocks`) or downsampled to one pixel per cell and painted as luminance-picked colored glyphs (charsets). The visualizer modes draw their text rows on the same canvas (`drawVizRows()`). There is no `<img>` in the pipeline
 - `src/utils/id3.js` - ID3 metadata reading using `id3js` library
+
+### Art sizing
+
+`#artBox` (a plain `div` carrying border + 1px padding) wraps `#artCanvas`;
+`fitArtSize()` computes the content box from `win.innerWidth/innerHeight` (old
+`artSizeForWindow` chrome math) and sets the wrapper's inline size. Gotchas,
+all measured in the 0.2.0 engine: the engine clamps `max-width`/`max-height`
+independently on replaced elements and `object-fit` letterboxes on its own
+cell-rounded natural sizes — both reasons the `<img>` path was replaced by
+cellgrid `drawImage` (the grid is sized to the bitmap's exact cell aspect, so
+half-block art fills it edge to edge); padding+border on a replaced element
+yield an unpredictable box (hence the plain-div wrapper); and the cellgrid
+context re-derives `cols`/`rows` a frame or more *after* the wrapper resizes,
+so every paint polls until the grid matches the fit (`renderArt`'s rAF loop)
+or glyphs land in the previous box's grid.
 
 ## Module System
 
@@ -107,7 +122,7 @@ Key external libraries:
 - **speaker** - Audio output (platform-specific, may require native compilation)
 - **fs-jetpack** - Enhanced filesystem operations
 - **commander** - CLI argument parsing
-- **jimp** - Album art decoding for ASCII conversion
+- **jimp** - ~~Album art decoding~~ removed (0.2.0 native `<img>`/cellgrid rendering replaced it)
 - **id3js** - ID3 tag reading
 
 ## Development Notes

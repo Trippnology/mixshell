@@ -32,7 +32,6 @@
 		"commander": "15.0.0",
 		"fft.js": "4.0.4",
 		"fs-jetpack": "5.1.0",
-		"jimp": "1.6.1",
 		"music-metadata": "11.14.0",
 		"speaker": "0.5.5"
 	},

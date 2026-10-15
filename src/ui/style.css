@@ -185,15 +185,28 @@ kbd {
 	display: flex;
 }
 
+/* Album art: a plain wrapper carries border + 1px padding (the engine's
+ * box model is unreliable on replaced elements); the cellgrid <canvas>
+ * (native half blocks for 'blocks', charset art, visualizer) fills it.
+ * The controller measures the window and sets the wrapper's width/height
+ * inline. Canvas fillText defaults to the element's color. */
 .art {
 	color: var(--muted);
-	text-align: left;
 	border: 1px solid var(--border);
 	border-radius: 3px;
+	padding: 0 1px;
+	flex-grow: 1;
+}
+
+.art canvas {
+	display: block;
+	width: 100%;
+	height: 100%;
 }
 
 .meta {
 	margin: 1px 0;
+	flex-grow: 0;
 }
 
 .meta-row {
