@@ -78,6 +78,12 @@ export class Config {
 				isDirectory: false,
 				isSetting: true,
 			},
+			{
+				name: `FPS Counter: ${this.get('showFPS') ? 'ON' : 'OFF'}`,
+				path: 'show_fps',
+				isDirectory: false,
+				isSetting: true,
+			},
 		];
 	}
 }

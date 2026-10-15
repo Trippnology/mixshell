@@ -1,6 +1,7 @@
-const BAR_BLOCK = '█';
-const SPARK_CHARS = '▁▂▃▄▅▆▇█';
-
+// Visualizer: analysis state + 2D-canvas renderers. The engine samples the
+// canvas bitmap to cells x 2 half-rows and paints truecolor half blocks, so
+// drawing happens at sub-cell resolution; `cell` (px per cell) is passed in
+// so shapes stay aligned to the terminal grid.
 export class Visualizer {
 	constructor() {
 		this.mode = 'bars'; // bars, waveform, minimal, albumart
@@ -29,105 +30,143 @@ export class Visualizer {
 	}
 
 	/**
-	 * Render the current mode into rows of text.
-	 * @param {number} width width in columns
-	 * @param {number} height height in rows
-	 * @returns {string[]} one string per row, each padded to width
+	 * Render the current mode onto a 2D context.
+	 * @param {CanvasRenderingContext2D} ctx
+	 * @param {number} w canvas width in px
+	 * @param {number} h canvas height in px
+	 * @param {{accent: string, playing: string, muted: string}} colors
+	 * @param {{w: number, h: number}} cell cell size in px
 	 */
-	render(width, height) {
+	draw(ctx, w, h, colors, cell) {
 		switch (this.mode) {
 			case 'bars':
-				return this.renderBars(width, height);
+				this.drawBars(ctx, w, h, colors, cell);
+				break;
 			case 'waveform':
-				return this.renderWaveform(width, height);
+				this.drawWaveform(ctx, w, h, colors, cell);
+				break;
 			case 'minimal':
-				return this.renderMinimal(width, height);
-			default:
-				return [];
+				this.drawMinimal(ctx, w, h, colors, cell);
+				break;
 		}
 	}
 
-	renderBars(width, height) {
-		const { frequencyBins } = this.data;
-		const rows = [];
-		if (!frequencyBins || frequencyBins.length === 0) {
-			return blankRows(width, height);
+	// Normalized bar values (0..1) from frequency bins. Bands are
+	// log-spaced (hearing is logarithmic: bar 0 spans a few bins, the last
+	// spans hundreds); each bar shows the peak magnitude in its band with
+	// dB-style log10 height scaling. Bin 0 is DC and is skipped; the raw
+	// geometric edges round to duplicates at the bass end, so edges are
+	// forced strictly increasing — every bar owns at least one distinct bin.
+	barValues(frequencyBins, numBars) {
+		const minBin = 1;
+		const maxBin = frequencyBins.length - 1;
+		const binRatio = maxBin / minBin;
+		const edges = [minBin];
+		for (let i = 1; i <= numBars; i++) {
+			const raw = Math.floor(minBin * binRatio ** (i / numBars));
+			edges.push(Math.max(raw, edges[i - 1] + 1));
 		}
 
-		// Bars are 2 columns wide with a 1 column gap
-		const numBars = Math.max(1, Math.floor((width + 1) / 3));
-		const maxHeight = Math.max(1, height - 1);
-
-		// Sample bins evenly across the available bars
-		const barHeights = [];
+		// The multiplier tiers keep a full mix spanning the bar range at
+		// different bar counts. Calibrated against real music: per-bin
+		// peaks run ~0.02 (energy spread across the spectrum, unlike a pure
+		// tone's 0.12), so K=250 at 19 bars reads ~78% — hot enough to look
+		// live, with headroom so transient peaks don't pin the top.
+		const baseMultiplier = numBars <= 16 ? 500 : numBars <= 32 ? 250 : 125;
+		const values = [];
 		for (let i = 0; i < numBars; i++) {
-			const binIndex = Math.floor((i / numBars) * frequencyBins.length);
-			const binValue = frequencyBins[binIndex] || 0;
-
-			// Perceptual gain: bass 1x, treble up to 4x
-			const freqRatio = numBars > 1 ? i / (numBars - 1) : 0;
-			const perceptualGain = 1 + freqRatio * 3;
-			const baseMultiplier = numBars <= 16 ? 1000 : numBars <= 32 ? 500 : 250;
-
-			const scaled = Math.log10(binValue * baseMultiplier * perceptualGain + 1);
-			const normalizedHeight = Math.min(1, scaled) * maxHeight;
-			barHeights.push(Math.round(normalizedHeight));
-		}
-
-		for (let row = 0; row < height; row++) {
-			const level = height - row;
-			let line = '';
-			for (let i = 0; i < numBars; i++) {
-				if (i > 0) line += ' ';
-				line += barHeights[i] >= level ? BAR_BLOCK.repeat(2) : '  ';
+			let binValue = 0;
+			for (let b = edges[i]; b < edges[i + 1] && b <= maxBin; b++) {
+				if (frequencyBins[b] > binValue) binValue = frequencyBins[b];
 			}
-			rows.push(pad(line, width));
+			const scaled = Math.log10(binValue * baseMultiplier + 1);
+			values.push(Math.min(1, scaled));
 		}
-		return rows;
+		return values;
 	}
 
-	renderWaveform(width, height) {
-		const rows = blankRows(width, height);
+	drawBars(ctx, w, h, colors, cell) {
+		const { frequencyBins } = this.data;
+		if (!frequencyBins || frequencyBins.length === 0) {
+			return;
+		}
+
+		// Bars are 2 cells wide with a 1 cell gap
+		const numBars = Math.max(1, Math.floor((w + cell.w) / (3 * cell.w)));
+		const maxRows = Math.max(1, Math.floor(h / cell.h) - 1);
+
+		const barHeights = this.barValues(frequencyBins, numBars).map((v) =>
+			Math.round(v * maxRows),
+		);
+
+		const gradient = ctx.createLinearGradient(0, h, 0, 0);
+		gradient.addColorStop(0, colors.accent);
+		gradient.addColorStop(1, colors.playing);
+		ctx.fillStyle = gradient;
+		for (let i = 0; i < numBars; i++) {
+			const barHeight = barHeights[i] * cell.h;
+			if (barHeight <= 0) continue;
+			ctx.fillRect(i * 3 * cell.w, h - barHeight, 2 * cell.w, barHeight);
+		}
+	}
+
+	drawWaveform(ctx, w, h, colors, cell) {
 		if (this.waveformBuffer.length === 0) {
-			return rows;
+			return;
 		}
 
-		// Scrolling sparkline of recent amplitude samples on the middle row
-		const samples = this.waveformBuffer.slice(-width);
-		const offset = width - samples.length;
-		let line = ' '.repeat(Math.max(0, offset));
-		for (const sample of samples) {
-			const value = Math.min(1, Math.abs(sample) / this.peak);
-			line +=
-				SPARK_CHARS[
-					Math.min(
-						SPARK_CHARS.length - 1,
-						Math.floor(value * SPARK_CHARS.length),
-					)
-				];
+		// Scrolling symmetric waveform of recent amplitude samples, right
+		// aligned: short buffers grow in from the right edge.
+		const mid = h / 2;
+		const amp = h / 2 - cell.h / 2;
+		const n = this.waveformBuffer.length;
+		const points = [];
+		for (let i = 0; i < n; i++) {
+			const x =
+				((this.maxWaveformWidth - n + i) / (this.maxWaveformWidth - 1)) * w;
+			const value = Math.min(1, Math.abs(this.waveformBuffer[i]) / this.peak);
+			points.push([x, mid - value * amp]);
 		}
-		rows[Math.floor(height / 2)] = pad(line, width);
-		return rows;
+
+		ctx.beginPath();
+		ctx.moveTo(points[0][0], points[0][1]);
+		for (let i = 1; i < points.length; i++) {
+			ctx.lineTo(points[i][0], points[i][1]);
+		}
+		ctx.lineTo(w, mid);
+		ctx.lineTo(points[0][0], mid);
+		ctx.closePath();
+		ctx.globalAlpha = 0.3;
+		ctx.fillStyle = colors.accent;
+		ctx.fill();
+
+		ctx.beginPath();
+		ctx.moveTo(points[0][0], points[0][1]);
+		for (let i = 1; i < points.length; i++) {
+			ctx.lineTo(points[i][0], points[i][1]);
+		}
+		ctx.globalAlpha = 1;
+		ctx.strokeStyle = colors.playing;
+		ctx.lineWidth = Math.max(1, cell.h / 4);
+		ctx.stroke();
 	}
 
-	renderMinimal(width, height) {
-		const rows = blankRows(width, height);
-		const amplitude = Math.abs(this.data.amplitude || 0);
-		const value = Math.min(1, amplitude / this.peak);
-		const label = `♪ ${Math.round(value * 100)}%`;
-		const barWidth = Math.max(0, width - label.length - 2);
-		const filled = Math.round(value * barWidth);
-		const row = `${label} ${BAR_BLOCK.repeat(filled)}${'░'.repeat(barWidth - filled)}`;
-		rows[Math.floor(height / 2)] = pad(row, width);
-		return rows;
+	drawMinimal(ctx, w, h, colors, cell) {
+		const barHeight = Math.max(2, Math.round(cell.h));
+		const y = Math.round(h / 2 - barHeight / 2);
+		const pad = cell.w;
+		const trackWidth = w - pad * 2;
+
+		ctx.globalAlpha = 0.25;
+		ctx.fillStyle = colors.muted;
+		ctx.fillRect(pad, y, trackWidth, barHeight);
+		ctx.globalAlpha = 1;
+
+		const value = Math.min(1, Math.abs(this.data.amplitude || 0) / this.peak);
+		const gradient = ctx.createLinearGradient(pad, 0, pad + trackWidth, 0);
+		gradient.addColorStop(0, colors.accent);
+		gradient.addColorStop(1, colors.playing);
+		ctx.fillStyle = gradient;
+		ctx.fillRect(pad, y, Math.round(trackWidth * value), barHeight);
 	}
-}
-
-function blankRows(width, height) {
-	return Array.from({ length: height }, () => ' '.repeat(width));
-}
-
-function pad(line, width) {
-	if (line.length >= width) return line.slice(0, width);
-	return line + ' '.repeat(width - line.length);
 }

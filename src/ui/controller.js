@@ -73,6 +73,7 @@ export function init(term, app, cellProbe) {
 		headerInfo: $('#headerInfo'),
 		artBox: $('#artBox'),
 		artCanvas: $('#artCanvas'),
+		vizCanvas: $('#vizCanvas'),
 		cellProbe,
 		trackMeta: $('#trackMeta'),
 		noTrack: $('#noTrack'),
@@ -102,12 +103,17 @@ export function init(term, app, cellProbe) {
 		vizHandler: null,
 		artToken: 0,
 		cellRatioLogged: false,
+		vizCells: null,
+		vizKey: null,
+		vizFrames: [],
+		vizDrawMs: 0,
 	};
 
 	// Cellgrid context and the offscreen 2d sampler canvas, created lazily —
 	// both live as long as the document.
 	let artGrid = null;
 	let artSampler = null;
+	let viz2d = null;
 
 	const analyzer = new AudioAnalyzer(config);
 	player.setAnalyzer(analyzer);
@@ -450,10 +456,12 @@ export function init(term, app, cellProbe) {
 		container.appendChild(wrap);
 	}
 
-	// --- Album art / visualizer canvas ----------------------------------------
-	// One termdom-cellgrid canvas renders all three: 'blocks' via drawImage
-	// (the engine paints it as native half blocks, 2px per cell), charset art
-	// as per-cell fillText, visualizer modes as text rows.
+	// --- Album art / visualizer canvases ---------------------------------------
+	// #artCanvas carries the termdom-cellgrid context for album art ('blocks'
+	// via drawImage — native half blocks — and charset art as per-cell
+	// fillText). #vizCanvas carries the 2d context for the visualizer modes;
+	// the engine samples its bitmap to half blocks. A canvas keeps its first
+	// context type for life, hence two elements; exactly one is visible.
 	function getArtGrid() {
 		if (!artGrid) {
 			artGrid = els.artCanvas.getContext('termdom-cellgrid');
@@ -461,13 +469,30 @@ export function init(term, app, cellProbe) {
 		return artGrid;
 	}
 
+	function getViz2d() {
+		if (!viz2d) {
+			viz2d = els.vizCanvas.getContext('2d');
+		}
+		return viz2d;
+	}
+
 	function showCanvas() {
 		els.artBox.classList.remove('hidden');
+		els.artCanvas.classList.remove('hidden');
+		els.vizCanvas.classList.add('hidden');
+	}
+
+	function showViz() {
+		els.artBox.classList.remove('hidden');
+		els.vizCanvas.classList.remove('hidden');
+		els.artCanvas.classList.add('hidden');
 	}
 
 	function hideArt() {
 		state.artToken++;
 		els.artBox.classList.add('hidden');
+		els.artCanvas.classList.add('hidden');
+		els.vizCanvas.classList.add('hidden');
 	}
 
 	// Fit an art aspect (w × h in cell space) into the main panel: 80% of the
@@ -507,17 +532,95 @@ export function init(term, app, cellProbe) {
 		return { cols, rows };
 	}
 
-	function drawVizRows() {
-		const ctx = getArtGrid();
-		const { cols, rows } = ctx;
-		// Charset art leaves fillStyle on a pixel color; currentcolor resolves
-		// back to the canvas's CSS color (--muted).
-		ctx.fillStyle = 'currentcolor';
-		ctx.clearRect(0, 0, cols, rows);
-		const lines = renderVizRows();
-		for (let y = 0; y < Math.min(lines.length, rows); y++) {
-			if (lines[y]) ctx.fillText(lines[y], 0, y);
+	// Viz bitmap density: px per half-row. The engine samples the bitmap down
+	// to cols × rows*2 half blocks regardless, so this only sets draw
+	// resolution — 4 keeps the pure-JS rasterizer cheap at 15+ fps.
+	const VIZ_DENSITY = 4;
+
+	// Refit the wrapper and the bitmap to the window. The bitmap aspect must
+	// match the box aspect in real terminal pixels (cell ratio probe) or the
+	// half-block sampling letterboxes/distorts, same as art sizing.
+	function fitViz() {
+		const { cols, rows } = applyArtSize(56, 14);
+		state.vizCells = { cols, rows };
+		const ratio = readCellRatio(els.cellProbe);
+		const height = rows * 2 * VIZ_DENSITY;
+		const width = Math.max(
+			VIZ_DENSITY,
+			Math.round((height * cols) / (rows * ratio)),
+		);
+		if (els.vizCanvas.width !== width) {
+			els.vizCanvas.width = width;
 		}
+		if (els.vizCanvas.height !== height) {
+			els.vizCanvas.height = height;
+		}
+	}
+
+	// Colors resolve from the CSS vars each draw, so theme cycling recolors
+	// the viz without extra wiring. System-color themes (terminal) return
+	// names like "LinkText", which the engine's canvas color parser accepts.
+	function vizColor(name, fallback) {
+		const value = win
+			.getComputedStyle(document.body)
+			.getPropertyValue(name)
+			.trim();
+		return value || fallback;
+	}
+
+	function drawViz() {
+		const ctx = getViz2d();
+		if (!ctx) return;
+		const key = `${win.innerWidth}x${win.innerHeight}`;
+		if (!state.vizCells || state.vizKey !== key) {
+			state.vizKey = key;
+			fitViz();
+		}
+		const { cols, rows } = state.vizCells;
+		const cell = {
+			w: els.vizCanvas.width / cols,
+			h: els.vizCanvas.height / rows,
+		};
+		const colors = {
+			accent: vizColor('--accent', '#f87a52'),
+			playing: vizColor('--playing', '#9ece6a'),
+			muted: vizColor('--muted', 'gray'),
+		};
+		ctx.clearRect(0, 0, els.vizCanvas.width, els.vizCanvas.height);
+		const t0 = performance.now();
+		visualizer.draw(
+			ctx,
+			els.vizCanvas.width,
+			els.vizCanvas.height,
+			colors,
+			cell,
+		);
+		const drawMs = performance.now() - t0;
+
+		// Rolling 1s window of draw timestamps = achieved fps; draw cost is
+		// an EMA so single slow frames don't flicker the readout.
+		state.vizFrames.push(t0);
+		while (state.vizFrames.length && t0 - state.vizFrames[0] >= 1000) {
+			state.vizFrames.shift();
+		}
+		if (config.get('showFPS')) {
+			state.vizDrawMs = state.vizDrawMs * 0.9 + drawMs * 0.1;
+			drawFPSOverlay(ctx, colors, cell);
+		}
+	}
+
+	function drawFPSOverlay(ctx, colors, cell) {
+		ctx.font = `${Math.max(8, Math.round(cell.h * 0.9))}px monospace`;
+		ctx.textAlign = 'right';
+		ctx.textBaseline = 'top';
+		ctx.fillStyle = colors.muted;
+		ctx.fillText(
+			`${state.vizFrames.length} fps ${state.vizDrawMs.toFixed(1)} ms`,
+			els.vizCanvas.width - cell.w,
+			Math.round(cell.h * 0.2),
+		);
+		ctx.textAlign = 'start';
+		ctx.textBaseline = 'alphabetic';
 	}
 
 	function decodeArtBitmap(song) {
@@ -632,22 +735,13 @@ export function init(term, app, cellProbe) {
 
 		if (mode !== 'albumart' && playing) {
 			state.artToken++;
-			showCanvas();
-			applyArtSize(56, 14);
-			drawVizRows();
+			showViz();
+			drawViz();
 		} else if (state.currentSong?.images?.length) {
 			renderArt();
 		} else {
 			hideArt();
 		}
-	}
-
-	function renderVizRows() {
-		const ctx = getArtGrid();
-		return visualizer.render(
-			Math.max(1, Math.min(56, ctx.cols)),
-			Math.max(1, Math.min(14, ctx.rows)),
-		);
 	}
 
 	function renderBrowser() {
@@ -735,7 +829,7 @@ export function init(term, app, cellProbe) {
 					!player.isPaused
 				) {
 					if (vizMode() !== 'albumart') {
-						drawVizRows();
+						drawViz();
 					}
 				}
 			},
@@ -903,6 +997,13 @@ export function init(term, app, cellProbe) {
 				config.save();
 				analyzer.updateQualitySettings();
 				showMessage(`Visualizer Smoothing: ${newSmoothing}`);
+				break;
+			}
+			case 6: {
+				const enabled = !config.get('showFPS');
+				config.set('showFPS', enabled);
+				config.save();
+				showMessage(`FPS Counter: ${enabled ? 'ON' : 'OFF'}`);
 				break;
 			}
 		}

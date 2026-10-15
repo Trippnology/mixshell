@@ -186,10 +186,11 @@ kbd {
 }
 
 /* Album art: a plain wrapper carries border + 1px padding (the engine's
- * box model is unreliable on replaced elements); the cellgrid <canvas>
- * (native half blocks for 'blocks', charset art, visualizer) fills it.
+ * box model is unreliable on replaced elements); it holds one cellgrid
+ * <canvas> (album art) and one 2d <canvas> (visualizer), toggled via
+ * .hidden — never both visible, so each fills the box at 100%.
  * The controller measures the window and sets the wrapper's width/height
- * inline. Canvas fillText defaults to the element's color. */
+ * inline. Cellgrid fillText defaults to the element's color. */
 .art {
 	color: var(--muted);
 	border: 1px solid var(--border);
@@ -202,6 +203,11 @@ kbd {
 	display: block;
 	width: 100%;
 	height: 100%;
+}
+
+/* Beats .art canvas's display: block — .hidden alone is less specific */
+.art canvas.hidden {
+	display: none;
 }
 
 .meta {

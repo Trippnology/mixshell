@@ -14,10 +14,18 @@ class AudioDataExtractor extends Transform {
 	}
 
 	_transform(chunk, _encoding, callback) {
-		// Pass through the audio data
+		// The speaker gets the full chunk, but analysis gets ~23ms slices:
+		// the decoder buffers ~0.4s per chunk, which would quantize the
+		// visualizer to ~2.4 data updates/sec — steppy bars no matter the
+		// render FPS. 4096 bytes is a multiple of every PCM stereo frame
+		// size (4 or 8 bytes), so a slice never splits a sample pair.
 		this.push(chunk);
-		// Emit the raw PCM data for analysis
-		this.emit('audioData', chunk);
+		for (let i = 0; i < chunk.length; i += 4096) {
+			this.emit(
+				'audioData',
+				chunk.subarray(i, Math.min(i + 4096, chunk.length)),
+			);
+		}
 		callback();
 	}
 }
@@ -122,6 +130,11 @@ export class Player extends EventEmitter {
 
 			this.decoder.on('format', (format) => {
 				this.emit('debug', `Audio format: ${JSON.stringify(format)}`);
+				// Definitive PCM format for the analyzer (it defaults to int16
+				// until told otherwise; the format event fires before data)
+				if (this.analyzer) {
+					this.analyzer.setFormat(format);
+				}
 				// Optional explicit ALSA device; otherwise the "default" device is
 				// routed to PulseAudio via src/alsa-setup.js + src/alsa-pulse.conf
 				this.speaker = new Speaker({

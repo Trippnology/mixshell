@@ -37,8 +37,9 @@ export const DEFAULT_CONFIG = {
 
 	// Phase 2.1: Performance settings for visualizer
 	visualizerQuality: 'medium', // 'low', 'medium', 'high' - controls FFT size and bar count
-	visualizerFPS: 7, // Frame rate: 5, 7, 10, 15, or 30 FPS
+	visualizerFPS: 15, // Frame rate: 5, 7, 10, 15, or 30 FPS
 	visualizerSmoothing: 0.3, // Smoothing factor: 0.1 (less smooth) to 0.9 (more smooth)
+	showFPS: false, // FPS counter overlay on the visualizer canvas
 };
 
 // Luminance ramps, dark to bright, for the charset art modes. Block
