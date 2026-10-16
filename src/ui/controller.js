@@ -1056,7 +1056,7 @@ export function init(term, app, attachReady) {
 		state.vizHandler = (data) => visualizer.update(data);
 		analyzer.on('analysis', state.vizHandler);
 
-		const fps = config.get('visualizerFPS') || 7;
+		const fps = config.get('visualizerFPS') || 30;
 		state.vizInterval = setInterval(
 			() => {
 				if (
@@ -1221,8 +1221,8 @@ export function init(term, app, attachReady) {
 				break;
 			}
 			case 'visualizer_fps': {
-				const fpsOptions = [5, 7, 10, 15, 30];
-				const current = config.get('visualizerFPS') || 7;
+				const fpsOptions = [5, 7, 10, 15, 30, 60];
+				const current = config.get('visualizerFPS') || 30;
 				const newFPS =
 					fpsOptions[(fpsOptions.indexOf(current) + 1) % fpsOptions.length];
 				config.set('visualizerFPS', newFPS);

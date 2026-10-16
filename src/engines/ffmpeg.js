@@ -37,24 +37,60 @@ export function buildFfmpegArgs(filePath, seekSeconds = 0) {
 	return args;
 }
 
-// Analysis gets ~23ms slices: the decoder buffers far more per chunk, which
-// would quantize the visualizer to a few updates/sec — steppy bars no matter
-// the render FPS. 4096 bytes is a multiple of every PCM stereo frame size
-// (4 or 8 bytes), so a slice never splits a sample pair.
+// Analysis tap. ffmpeg decodes far faster than realtime, so stdout data
+// arrives in backpressure quanta — up to seconds of audio in one burst —
+// and slicing `audioData` synchronously in _transform made the analysis
+// cadence match the bursts (~2-3 visible bar updates/sec no matter the
+// render FPS). The audio path is a plain passthrough; analysis bytes
+// queue here and a wall-clock timer drains one 2048-byte slice per ~12ms,
+// giving the visualizer an even ~86 updates/sec regardless of arrival
+// pattern (spectrum bins themselves refresh at the window rate,
+// sampleRate/fftSize ≈ 43Hz at medium — bass resolution needs the long
+// window). 2048 bytes is a multiple of every PCM stereo frame size (4 or
+// 8 bytes), so a slice never splits a sample pair.
+const ANALYSIS_SLICE_BYTES = 2048;
+const ANALYSIS_SLICE_MS = 12;
+const ANALYSIS_MAX_PENDING = PCM_BYTES_PER_SECOND; // 1s staleness cap
+
 export class AudioDataExtractor extends Transform {
 	constructor() {
-		super({ readableObjectMode: true });
+		super();
+		this._pending = Buffer.alloc(0);
+		this._timer = null;
 	}
 
 	_transform(chunk, _encoding, callback) {
 		this.push(chunk);
-		for (let i = 0; i < chunk.length; i += 4096) {
-			this.emit(
-				'audioData',
-				chunk.subarray(i, Math.min(i + 4096, chunk.length)),
+		this._pending = this._pending.length
+			? Buffer.concat([this._pending, chunk])
+			: chunk;
+		const overflow = this._pending.length - ANALYSIS_MAX_PENDING;
+		if (overflow > 0) {
+			// Drop the stalest audio: bars are cosmetic and must not lag
+			// forever if arrivals outpace the timer.
+			this._pending = this._pending.subarray(
+				this._pending.length - ANALYSIS_MAX_PENDING,
 			);
 		}
+		if (!this._timer) {
+			this._timer = setInterval(() => this._drainSlice(), ANALYSIS_SLICE_MS);
+			this._timer.unref();
+		}
 		callback();
+	}
+
+	_drainSlice() {
+		if (this._pending.length < ANALYSIS_SLICE_BYTES) return;
+		this.emit('audioData', this._pending.subarray(0, ANALYSIS_SLICE_BYTES));
+		this._pending = this._pending.subarray(ANALYSIS_SLICE_BYTES);
+	}
+
+	_destroy(err, callback) {
+		if (this._timer) {
+			clearInterval(this._timer);
+			this._timer = null;
+		}
+		callback(err);
 	}
 }
 

@@ -289,14 +289,45 @@ describe('ffmpeg engine', () => {
 	});
 
 	describe('AudioDataExtractor', () => {
-		it('slices a chunk into ≤4096-byte analysis slices', async () => {
+		const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+		it('passes audio chunks through unchanged', async () => {
+			const extractor = new AudioDataExtractor();
+			const received = [];
+			extractor.on('data', (d) => received.push(d));
+			const chunk = Buffer.alloc(4096 * 2 + 100, 7);
+			extractor.end(chunk);
+			await drain(extractor);
+			extractor.destroy();
+			assert.strictEqual(received.length, 1);
+			assert.ok(received[0].equals(chunk));
+		});
+
+		it('emits exactly-2048 analysis slices on the timer, remainder held', async () => {
 			const extractor = new AudioDataExtractor();
 			const slices = [];
 			extractor.on('audioData', (d) => slices.push(d.length));
-			const chunk = Buffer.alloc(4096 * 2 + 100);
-			extractor.end(chunk);
-			await drain(extractor);
-			assert.deepStrictEqual(slices, [4096, 4096, 100]);
+			extractor.write(Buffer.alloc(4096 * 2 + 100));
+			await sleep(120);
+			extractor.destroy();
+			assert.deepStrictEqual(slices, [2048, 2048, 2048, 2048]);
+		});
+
+		it('spreads a burst arrival over timer ticks instead of one emit', async () => {
+			const extractor = new AudioDataExtractor();
+			const stamps = [];
+			extractor.on('audioData', () => stamps.push(Date.now()));
+			for (let i = 0; i < 8; i++) {
+				extractor.write(Buffer.alloc(4096));
+			}
+			await sleep(250);
+			extractor.destroy();
+			assert.strictEqual(stamps.length, 16);
+			const span = stamps.at(-1) - stamps[0];
+			assert(
+				span >= 50,
+				`16 slices emitted within ${span}ms — no timer spread`,
+			);
 		});
 	});
 

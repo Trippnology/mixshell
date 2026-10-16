@@ -7,6 +7,7 @@ export class Visualizer {
 		this.mode = 'bars'; // bars, waveform, minimal, albumart
 		this.data = { frequencyBins: [], amplitude: 0 };
 		this.waveformBuffer = [];
+		// cells; drawWaveform re-derives this from the canvas every frame
 		this.maxWaveformWidth = 80;
 		this.peak = 0.0001;
 	}
@@ -22,7 +23,7 @@ export class Visualizer {
 		this.data = data;
 		if (this.mode === 'waveform') {
 			this.waveformBuffer.push(data.amplitude);
-			if (this.waveformBuffer.length > this.maxWaveformWidth) {
+			while (this.waveformBuffer.length > this.maxWaveformWidth) {
 				this.waveformBuffer.shift();
 			}
 		}
@@ -116,15 +117,22 @@ export class Visualizer {
 		}
 
 		// Scrolling symmetric waveform of recent amplitude samples, right
-		// aligned: short buffers grow in from the right edge.
+		// aligned: short buffers grow in from the right edge. The window is
+		// the canvas width in cells — one sample per cell, pushed per
+		// analysis event, so horizontal distance is time at a fixed cadence
+		// rather than a fixed 80-sample span squeezed to any width.
+		this.maxWaveformWidth = Math.max(2, Math.floor(w / cell.w));
+		// Slice guards the first paint after a shrink: the update-side trim
+		// converges an update later than the draw.
+		const buffer = this.waveformBuffer.slice(-this.maxWaveformWidth);
 		const mid = h / 2;
 		const amp = h / 2 - cell.h / 2;
-		const n = this.waveformBuffer.length;
+		const n = buffer.length;
 		const points = [];
 		for (let i = 0; i < n; i++) {
 			const x =
 				((this.maxWaveformWidth - n + i) / (this.maxWaveformWidth - 1)) * w;
-			const value = Math.min(1, Math.abs(this.waveformBuffer[i]) / this.peak);
+			const value = Math.min(1, Math.abs(buffer[i]) / this.peak);
 			points.push([x, mid - value * amp]);
 		}
 

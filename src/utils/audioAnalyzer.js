@@ -198,10 +198,17 @@ export class AudioAnalyzer extends EventEmitter {
 		// Scale and clamp amplitude
 		const normalizedAmplitude = Math.min(rms * 15, 1);
 
-		// Smooth the amplitude
+		// Smooth the amplitude with the same asymmetric ballistics as the
+		// bins (analyzeWindow): attack at the configured smoothing, release
+		// at twice the rate. Waveform and minimal render from this envelope,
+		// so symmetric smoothing here rounded off transients in those modes.
+		const release = Math.min(1, this.smoothingFactor * 2);
+		const factor =
+			normalizedAmplitude > this.smoothedAmplitude
+				? this.smoothingFactor
+				: release;
 		const smoothed =
-			this.smoothedAmplitude * (1 - this.smoothingFactor) +
-			normalizedAmplitude * this.smoothingFactor;
+			this.smoothedAmplitude * (1 - factor) + normalizedAmplitude * factor;
 		this.smoothedAmplitude = Number.isFinite(smoothed) ? smoothed : 0;
 	}
 

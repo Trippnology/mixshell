@@ -1,0 +1,320 @@
+// Synthetic verification of the visualizer pipeline (ported from the
+// ephemeral /tmp viz-synth-test, issues/019):
+//   1. every bar owns a distinct frequency band — a sine at each band's
+//      mid-bin frequency must peak on that bar
+//   2. loud full-spectrum passages push bars to ≥ 70% without pinning
+//   3. transients reach the analysis in ≤ 2 windows (~46ms)
+//   4. decay tracks the music — bars fall within 200ms of a level drop
+//   5. amplitude ballistics are asymmetric (release = 2× attack), shared
+//      by waveform and minimal via the analyzer envelope
+//   6. the waveform window spans the canvas at analysis cadence
+//   7. cadence: one emit per fed sub-chunk, buffer bounded
+import assert from 'node:assert';
+import { Visualizer } from '../src/ui/visualizer.js';
+import { AudioAnalyzer } from '../src/utils/audioAnalyzer.js';
+
+const SR = 44100;
+const FFT = 1024;
+const HZ_PER_BIN = SR / FFT;
+const NUM_BARS = 19; // 56-col box, 3 cells per bar
+const SUB_CHUNK_SAMPLES = 1024; // 23.2ms of audio per fed chunk
+const SUB_CHUNK_MS = (SUB_CHUNK_SAMPLES / SR) * 1000;
+
+const cfg = {
+	get: (k) => ({ visualizerQuality: 'medium', visualizerSmoothing: 0.3 })[k],
+};
+
+// int16 stereo PCM sub-chunk, mono downmixed by the analyzer
+function subChunk(signalFn) {
+	const buf = Buffer.alloc(SUB_CHUNK_SAMPLES * 4);
+	for (let n = 0; n < SUB_CHUNK_SAMPLES; n++) {
+		const s = Math.max(-1, Math.min(1, signalFn(n)));
+		buf.writeInt16LE(Math.round(s * 32000), n * 4);
+		buf.writeInt16LE(Math.round(s * 32000), n * 4 + 2);
+	}
+	return buf;
+}
+
+function freshAnalyzer() {
+	return new AudioAnalyzer(cfg);
+}
+
+// Drive the analyzer for `ms` with a signal, return the last analysis
+function run(a, signalFn, ms) {
+	let last = null;
+	const handler = (d) => {
+		last = d;
+	};
+	a.on('analysis', handler);
+	const chunks = Math.round(ms / SUB_CHUNK_MS);
+	let t = 0;
+	for (let c = 0; c < chunks; c++) {
+		a.process(subChunk((n) => signalFn(t + n)));
+		t += SUB_CHUNK_SAMPLES;
+	}
+	a.off('analysis', handler);
+	return last;
+}
+
+// Deterministic white noise in [-amp, amp] (LCG; reproducible spectra)
+function noise(amp) {
+	let seed = 123456789;
+	return () => {
+		seed = (1103515245 * seed + 12345) % 2147483648;
+		return amp * ((seed / 2147483648) * 2 - 1);
+	};
+}
+
+// Replicate the barValues edge computation to know each band's bin range
+function bandEdges(numBars, numBins) {
+	const minBin = 1;
+	const maxBin = numBins - 1;
+	const binRatio = maxBin / minBin;
+	const edges = [minBin];
+	for (let i = 1; i <= numBars; i++) {
+		const raw = Math.floor(minBin * binRatio ** (i / numBars));
+		edges.push(Math.max(raw, edges[i - 1] + 1));
+	}
+	return edges;
+}
+
+// Minimal 2D-context mock recording path points
+function mockCtx() {
+	const ctx = {
+		points: [],
+		beginPath() {
+			ctx.points = [];
+		},
+		moveTo(x, y) {
+			ctx.points.push([x, y]);
+		},
+		lineTo(x, y) {
+			ctx.points.push([x, y]);
+		},
+		closePath() {},
+		fill() {},
+		stroke() {},
+		fillRect() {},
+		createLinearGradient() {
+			return { addColorStop() {} };
+		},
+	};
+	return ctx;
+}
+
+describe('visualizer pipeline', () => {
+	const viz = new Visualizer();
+
+	describe('band distinctness', () => {
+		const edges = bandEdges(NUM_BARS, FFT / 2);
+		const widths = [];
+		for (let i = 0; i < NUM_BARS; i++) widths.push(edges[i + 1] - edges[i]);
+
+		it('gives every band at least one distinct bin', () => {
+			assert(
+				widths.every((w) => w >= 1),
+				widths.join(','),
+			);
+		});
+
+		it('peaks a sine on its own band', function () {
+			this.timeout(20000);
+			let failures = 0;
+			for (let bar = 0; bar < NUM_BARS; bar++) {
+				const midBin = (edges[bar] + edges[bar + 1] - 1) / 2;
+				const freq = midBin * HZ_PER_BIN;
+				const a = freshAnalyzer();
+				const last = run(
+					a,
+					(n) => 0.5 * Math.sin((2 * Math.PI * freq * n) / SR),
+					700,
+				);
+				const values = viz.barValues(last.frequencyBins, NUM_BARS);
+				const max = Math.max(...values);
+				// A pure on-bin tone leaks into adjacent bars through the Hann
+				// main lobe; the band's own bar must still read as a peak.
+				if (values[bar] < max * 0.95) failures++;
+			}
+			assert.strictEqual(failures, 0, `${failures} bands off-peak`);
+		});
+	});
+
+	describe('loud full-spectrum response', () => {
+		it('pushes bars to ≥ 70% without pinning', () => {
+			const a = freshAnalyzer();
+			const last = run(a, noise(1.0), 700);
+			const values = viz.barValues(last.frequencyBins, NUM_BARS);
+			const max = Math.max(...values);
+			const pinned = values.filter((v) => v >= 0.999).length;
+			assert(
+				max >= 0.7,
+				`loudest bar ${max.toFixed(2)} below 0.70 on full-spectrum noise`,
+			);
+			assert(
+				pinned <= NUM_BARS / 4,
+				`${pinned}/${NUM_BARS} bars pinned at 100%`,
+			);
+		});
+	});
+
+	describe('transient response', () => {
+		it('lifts a bar to ≥ 50% within two windows (~46ms)', () => {
+			const a = freshAnalyzer();
+			run(a, () => 0, SUB_CHUNK_MS * 10);
+			const last = run(
+				a,
+				(n) => 0.5 * Math.sin((2 * Math.PI * 440 * n) / SR),
+				SUB_CHUNK_MS * 2,
+			);
+			const values = viz.barValues(last.frequencyBins, NUM_BARS);
+			assert(
+				Math.max(...values) >= 0.5,
+				`peak bar ${Math.max(...values).toFixed(2)} after 46ms`,
+			);
+		});
+	});
+
+	describe('decay', () => {
+		it('settles on a quiet passage within 200ms', () => {
+			const a = freshAnalyzer();
+			const plateau = run(
+				a,
+				(n) => 0.5 * Math.sin((2 * Math.PI * 440 * n) / SR),
+				700,
+			);
+			const values = viz.barValues(plateau.frequencyBins, NUM_BARS);
+			const peakBar = values.indexOf(Math.max(...values));
+			// -20dB under log scaling lands at its own plateau, not near zero;
+			// measure convergence to the new level.
+			const q = freshAnalyzer();
+			const quietSettled = run(
+				q,
+				(n) => 0.05 * Math.sin((2 * Math.PI * 440 * n) / SR),
+				700,
+			);
+			const quietTarget = viz.barValues(quietSettled.frequencyBins, NUM_BARS)[
+				peakBar
+			];
+
+			const quiet = (n) => 0.05 * Math.sin((2 * Math.PI * 440 * n) / SR);
+			let steps = 0;
+			let last;
+			while (steps < 40) {
+				last = run(a, quiet, SUB_CHUNK_MS * 4);
+				steps += 4;
+				if (
+					viz.barValues(last.frequencyBins, NUM_BARS)[peakBar] <=
+					quietTarget * 1.1
+				) {
+					break;
+				}
+			}
+			assert(
+				steps * SUB_CHUNK_MS < 200,
+				`quiet decay took ${steps * SUB_CHUNK_MS}ms`,
+			);
+		});
+
+		it('falls below 10% of plateau within 200ms on silence', () => {
+			const a = freshAnalyzer();
+			const plateau = run(
+				a,
+				(n) => 0.5 * Math.sin((2 * Math.PI * 440 * n) / SR),
+				700,
+			);
+			const values = viz.barValues(plateau.frequencyBins, NUM_BARS);
+			const peakBar = values.indexOf(Math.max(...values));
+			const plateauPeak = values[peakBar];
+
+			let steps = 0;
+			let last;
+			while (steps < 40) {
+				last = run(a, () => 0, SUB_CHUNK_MS * 4);
+				steps += 4;
+				if (
+					viz.barValues(last.frequencyBins, NUM_BARS)[peakBar] <
+					plateauPeak * 0.1
+				) {
+					break;
+				}
+			}
+			assert(
+				steps * SUB_CHUNK_MS < 200,
+				`silence decay took ${steps * SUB_CHUNK_MS}ms`,
+			);
+		});
+	});
+
+	describe('amplitude ballistics', () => {
+		it('releases twice as fast as it attacks', () => {
+			const a = freshAnalyzer();
+			// One loud step from silence: attack covers `smoothing` of the gap
+			const rise = run(
+				a,
+				(n) => 0.5 * Math.sin((2 * Math.PI * 440 * n) / SR),
+				SUB_CHUNK_MS,
+			);
+			// Settle loud, then one quiet step: release covers 2× smoothing
+			const settled = run(
+				a,
+				(n) => 0.5 * Math.sin((2 * Math.PI * 440 * n) / SR),
+				700,
+			);
+			const fall = run(
+				a,
+				(n) => 0.05 * Math.sin((2 * Math.PI * 440 * n) / SR),
+				SUB_CHUNK_MS,
+			);
+			const riseGap = rise.amplitude / Math.max(1e-6, settled.amplitude);
+			// Release progress toward the quiet level, attack progress toward
+			// the loud level (both levels clamp through rms × 15)
+			const quietLevel = Math.min(1, (0.05 / Math.SQRT2) * 15);
+			const fallGap =
+				(settled.amplitude - fall.amplitude) /
+				Math.max(1e-6, settled.amplitude - quietLevel);
+			assert(
+				fallGap > riseGap * 1.5,
+				`release gap ${fallGap.toFixed(2)} not faster than attack ${riseGap.toFixed(2)}`,
+			);
+		});
+	});
+
+	describe('waveform window', () => {
+		it('spans the canvas with one sample per cell', () => {
+			const v = new Visualizer();
+			v.setMode('waveform');
+			const cell = { w: 10, h: 20 };
+			const w = 560; // 56 cells
+			// Feed far more samples than the window holds (peak normalizes to 1)
+			for (let i = 0; i < 200; i++) {
+				v.update({ frequencyBins: [], amplitude: 1 });
+			}
+			const ctx = mockCtx();
+			v.drawWaveform(ctx, w, 200, { accent: 'a', playing: 'p' }, cell);
+			assert.strictEqual(v.maxWaveformWidth, 56);
+			assert.strictEqual(ctx.points.length, 56);
+			assert.strictEqual(ctx.points[0][0], 0);
+			assert.strictEqual(ctx.points.at(-1)[0], w);
+			// Subsequent updates trim the buffer to the visible window
+			v.update({ frequencyBins: [], amplitude: 1 });
+			assert(v.waveformBuffer.length <= 56);
+		});
+	});
+
+	describe('cadence', () => {
+		it('emits once per sub-chunk with a bounded buffer', () => {
+			const a = freshAnalyzer();
+			let emits = 0;
+			a.on('analysis', () => emits++);
+			for (let i = 0; i < 43; i++) {
+				a.process(
+					subChunk(
+						(n) => 0.4 * Math.sin((2 * Math.PI * 440 * (i * 1024 + n)) / SR),
+					),
+				);
+			}
+			assert.strictEqual(emits, 43);
+			assert(a.buffer.length < FFT, `buffer ${a.buffer.length}`);
+		});
+	});
+});
