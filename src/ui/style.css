@@ -133,6 +133,47 @@ kbd {
 	margin: 0 0 1px;
 }
 
+/* Library panel: a sub-tab row of views is pinned above the list, so the
+ * panel's scroll-container role moves to the inner .panel-scroll wrapper
+ * (flex-sized inside the same bounded panel height — the document stays
+ * exactly one viewport tall). The scroll listeners and the wheel edge guard
+ * in controller.js resolve the wrapper for this panel. */
+.panel-library {
+	flex-direction: column;
+	overflow: hidden;
+}
+
+.panel-library.active {
+	display: flex;
+}
+
+.subtabs {
+	flex: none;
+	margin: 0 0 1px;
+	overflow: hidden;
+	user-select: none;
+}
+
+.subtab {
+	/* No margin: the bracket glyphs already delimit adjacent buttons, and
+	 * the narrower row keeps the view set on one line at 80 columns */
+	border: none;
+	padding: 0;
+	background-color: var(--bg);
+	color: var(--muted);
+}
+
+.subtab.active {
+	color: var(--accent);
+}
+
+.panel-scroll {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-x: hidden;
+	overflow-y: scroll;
+}
+
 /* Lists: every item is exactly one row (nowrap + clip) so the virtualized
  * window math in controller.js can assume fixed-height rows. The clip carries
  * an ellipsis so a long name reads as truncated; TermDOM draws that marker in

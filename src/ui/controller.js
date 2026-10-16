@@ -1,5 +1,6 @@
 import { appendFileSync } from 'node:fs';
 
+import { LIBRARY_VIEWS } from '../components/library.js';
 import { KEYS, SCREENS } from '../constants.js';
 import { AudioAnalyzer } from '../utils/audioAnalyzer.js';
 import { cellAspect, sampleCells, sniffImageMime } from '../utils/cellart.js';
@@ -15,6 +16,7 @@ const TABS = [
 	SCREENS.MAIN,
 	SCREENS.BROWSER,
 	SCREENS.PLAYLIST,
+	SCREENS.LIBRARY,
 	SCREENS.SETTINGS,
 	SCREENS.DEBUG,
 ];
@@ -24,7 +26,7 @@ const GLOBAL_SHORTCUTS = [
 	['Space', 'Play/Pause'],
 	['s', 'Stop'],
 	['n/p', 'Next/Prev'],
-	['1-5', 'Tabs'],
+	['1-6', 'Tabs'],
 	['q', 'Quit'],
 ];
 
@@ -49,6 +51,13 @@ const TAB_SHORTCUTS = {
 		['w', 'Save'],
 		['r/h', 'Rep/Shuf'],
 	],
+	[SCREENS.LIBRARY]: [
+		['[ / ]', 'View'],
+		['↑/↓', 'Select'],
+		['Enter', 'Open'],
+		['←', 'Up'],
+		['a', 'Add all'],
+	],
 	[SCREENS.SETTINGS]: [
 		['↑/↓', 'Select'],
 		['Enter', 'Change'],
@@ -59,7 +68,7 @@ const TAB_SHORTCUTS = {
 export function init(term, app, attachReady) {
 	const { document } = term;
 	const win = term.window;
-	const { player, playlist, browser, config } = app;
+	const { player, playlist, browser, config, library } = app;
 
 	const $ = (sel) => document.querySelector(sel);
 	const els = {
@@ -75,6 +84,11 @@ export function init(term, app, attachReady) {
 		browserList: $('#browserList'),
 		playlistInfo: $('#playlistInfo'),
 		playlistList: $('#playlistList'),
+		librarySubtabs: $('#librarySubtabs'),
+		libraryScroll: $('#libraryScroll'),
+		libraryPath: $('#libraryPath'),
+		libraryList: $('#libraryList'),
+		libraryEmpty: $('#libraryEmpty'),
 		settingsList: $('#settingsList'),
 		systemInfo: $('#systemInfo'),
 		debugList: $('#debugList'),
@@ -88,6 +102,16 @@ export function init(term, app, attachReady) {
 	// --- State ---------------------------------------------------------------
 	const state = {
 		activeTab: SCREENS.MAIN,
+		// Per-tab list cursors. The browser keeps its own (the Browser
+		// component owns selectedIndex and resets it on loadDirectory);
+		// every other list tab stores its cursor here.
+		cursors: {
+			[SCREENS.PLAYLIST]: 0,
+			[SCREENS.LIBRARY]: 0,
+			[SCREENS.SETTINGS]: 0,
+			[SCREENS.DEBUG]: 0,
+		},
+		libQuery: '',
 		currentSong: null,
 		currentTime: 0,
 		duration: 0,
@@ -136,8 +160,27 @@ export function init(term, app, attachReady) {
 		return (
 			state.activeTab === SCREENS.BROWSER ||
 			state.activeTab === SCREENS.PLAYLIST ||
+			state.activeTab === SCREENS.LIBRARY ||
 			state.activeTab === SCREENS.SETTINGS
 		);
+	}
+
+	// --- List cursors ----------------------------------------------------------
+	// The browser tab keeps the Browser component's own selectedIndex (it is
+	// reset by loadDirectory); every other list tab uses state.cursors.
+	// `tab` defaults to the active tab; pass one explicitly outside renders.
+	function cursor(tab = state.activeTab) {
+		return tab === SCREENS.BROWSER
+			? browser.selectedIndex
+			: (state.cursors[tab] ?? 0);
+	}
+
+	function setCursor(index, tab = state.activeTab) {
+		if (tab === SCREENS.BROWSER) {
+			browser.selectedIndex = index;
+		} else {
+			state.cursors[tab] = index;
+		}
 	}
 
 	function vizMode() {
@@ -171,6 +214,8 @@ export function init(term, app, attachReady) {
 					current: index === playlist.currentIndex,
 					mp3: true,
 				}));
+			case SCREENS.LIBRARY:
+				return libraryLevel().rows;
 			case SCREENS.SETTINGS:
 				return config.menu.map((entry) => ({ icon: '·', text: entry.name }));
 			case SCREENS.DEBUG:
@@ -190,7 +235,129 @@ export function init(term, app, attachReady) {
 	function navigate(delta) {
 		const length = listLength();
 		if (length === 0) return;
-		browser.selectedIndex = (browser.selectedIndex + delta + length) % length;
+		setCursor((cursor() + delta + length) % length);
+	}
+
+	// --- Library panel ----------------------------------------------------------
+	// Views, drill navigation and the search input; listing data comes from
+	// the Library stub until the scan/index backend lands (issues/023).
+	const lib = {
+		viewIndex: 0,
+		// Drilled levels: { label, rows } — the track list snapshots at
+		// descend time and the level remembers nothing else.
+		stack: [],
+	};
+	// Smart views: view key → Library method (the row label is the view's).
+	const LIB_SMART = {
+		mostplayed: 'mostPlayed',
+		recentadded: 'recentlyAdded',
+		recentplayed: 'recentlyPlayed',
+	};
+
+	function libView() {
+		return LIBRARY_VIEWS[lib.viewIndex];
+	}
+
+	function trackRows(tracks) {
+		return tracks.map((track) => ({
+			kind: 'track',
+			path: track.path,
+			icon: '♪',
+			mp3: true,
+			text: `${track.artist} - ${track.title}`,
+			current: playlist.current?.path === track.path,
+		}));
+	}
+
+	// Rows + breadcrumb label for the level currently on screen. Root level
+	// derives from the view (groups for the grouping views, tracks for the
+	// smart views and search); drilled levels replay their snapshot.
+	function libraryLevel() {
+		const view = libView();
+		if (lib.stack.length > 0) {
+			return lib.stack[lib.stack.length - 1];
+		}
+		if (LIB_SMART[view.key]) {
+			return {
+				label: view.label,
+				rows: trackRows(library[LIB_SMART[view.key]]()),
+			};
+		}
+		switch (view.key) {
+			case 'artists':
+			case 'albums':
+			case 'genres':
+			case 'years':
+				return {
+					label: view.label,
+					rows: library.groupBy(view.key).map((group) => ({
+						kind: 'group',
+						value: group.value,
+						icon: '▸',
+						text: `${group.value} (${group.count})`,
+					})),
+				};
+			case 'search':
+				return {
+					label: state.libQuery
+						? `Search: "${state.libQuery}"`
+						: 'Search (type to filter)',
+					rows: state.libQuery ? trackRows(library.search(state.libQuery)) : [],
+				};
+		}
+	}
+
+	function descendLib(row) {
+		const view = libView();
+		lib.stack.push({
+			label: `${view.label} › ${row.value}`,
+			rows: trackRows(library.tracksWhere(view.key, row.value)),
+		});
+		setCursor(0);
+	}
+
+	function ascendLib() {
+		if (lib.stack.length === 0) return;
+		lib.stack.pop();
+		setCursor(0);
+	}
+
+	function setLibView(index) {
+		lib.viewIndex = (index + LIBRARY_VIEWS.length) % LIBRARY_VIEWS.length;
+		lib.stack = [];
+		setCursor(0);
+		renderLibrary();
+	}
+
+	function openLibraryEntry() {
+		const row = libraryLevel().rows[cursor()];
+		if (!row) return;
+		if (row.kind === 'group') {
+			descendLib(row);
+		} else if (row.path) {
+			playlist.add(row.path);
+		}
+	}
+
+	function addAllLibrary() {
+		const rows = libraryLevel().rows.filter((row) => row.path);
+		playlist.addMultiple(rows.map((row) => row.path));
+		showMessage(`Added ${rows.length} tracks to playlist`);
+	}
+
+	function renderLibrary() {
+		const level = libraryLevel();
+		const viewKey = libView().key;
+		els.librarySubtabs.querySelectorAll('.subtab').forEach((sub) => {
+			sub.classList.toggle('active', sub.dataset.view === viewKey);
+		});
+		els.libraryPath.textContent = `Library › ${level.label}`;
+		els.libraryEmpty.textContent =
+			viewKey === 'search'
+				? 'Type to search the library.'
+				: 'Library is empty. (Scan backend pending — issues/023.)';
+		els.libraryEmpty.classList.toggle('hidden', level.rows.length > 0);
+		renderList(els.libraryList, level.rows);
 	}
 
 	// --- Rendering ---------------------------------------------------------------
@@ -209,8 +376,16 @@ export function init(term, app, attachReady) {
 	const EDGE = 2; // rows kept between the selection and the window edge
 	const listWindows = new Map(); // container -> { first, top, scroll, items, selRow }
 
-	function viewportRows() {
-		return Math.max(8, win.innerHeight - 6); // minus header, footer, margins
+	// Viewport budget in rows for a list container. The library panel spends
+	// its top rows on the pinned sub-tab bar; measured, not assumed, because
+	// the view labels can wrap on narrow terminals (px == rows in the engine).
+	function viewportRows(container) {
+		let chrome = 0;
+		if (container === els.libraryList) {
+			chrome =
+				Math.round(els.librarySubtabs.getBoundingClientRect().height) + 1;
+		}
+		return Math.max(8, win.innerHeight - 6 - chrome);
 	}
 
 	function listStateFor(container) {
@@ -232,6 +407,8 @@ export function init(term, app, attachReady) {
 				return els.settingsList;
 			case SCREENS.DEBUG:
 				return els.debugList;
+			case SCREENS.LIBRARY:
+				return els.libraryList;
 			default:
 				return null;
 		}
@@ -240,7 +417,7 @@ export function init(term, app, attachReady) {
 	// Rebuild the visible window into `container`. No scrollTop writes.
 	function paintWindow(container, items, first) {
 		const len = items.length;
-		const capacity = viewportRows();
+		const capacity = viewportRows(container);
 		const st = listStateFor(container);
 		const stop = Math.min(len, first + capacity + OVERSCAN);
 
@@ -252,7 +429,7 @@ export function init(term, app, attachReady) {
 		for (let i = first; i < stop; i++) {
 			const item = items[i];
 			const row = el('div', 'list-item');
-			if (i === browser.selectedIndex) {
+			if (i === cursor()) {
 				row.classList.add('selected');
 				selRow = row;
 			}
@@ -261,8 +438,8 @@ export function init(term, app, attachReady) {
 			row.appendChild(el('span', 'icon', item.icon || ''));
 			row.appendChild(el('span', 'text', item.text));
 			row.addEventListener('click', () => {
-				if (browser.selectedIndex === i) return;
-				browser.selectedIndex = i;
+				if (cursor() === i) return;
+				setCursor(i);
 				render();
 			});
 			container.appendChild(row);
@@ -293,8 +470,8 @@ export function init(term, app, attachReady) {
 	// Selection-driven render: keep the selection at least EDGE rows inside
 	// the window, then let the engine reveal the row in the panel scroller.
 	function renderList(container, items) {
-		const selected = browser.selectedIndex;
-		const capacity = viewportRows();
+		const selected = cursor();
+		const capacity = viewportRows(container);
 		const len = items.length;
 		const st = listStateFor(container);
 		const maxFirst = Math.max(0, len - capacity);
@@ -318,15 +495,18 @@ export function init(term, app, attachReady) {
 	// frame off the screen, and since 0.1.10 the document also goes hidden
 	// until the next keystroke. preventDefault opts out of the handoff, but
 	// it also skips the engine's own scroll, so swallow only the ticks
-	// nothing can move: either edge of the active panel, and anywhere the
-	// pointer is not over one. Same in 0.1.7 — this is not an upgrade
-	// regression, only a more obvious one.
+	// nothing can move: either edge of the active panel's scroller, and
+	// anywhere the pointer is not over a panel. The scroller is the panel
+	// itself — except the library panel, whose scroll-container role lives
+	// on the inner .panel-scroll wrapper (a non-scrolling panel would read
+	// top=0/max=0 here and swallow every tick).
 	document.addEventListener(
 		'wheel',
 		(event) => {
 			const panel = event.target.closest('.panel.active');
-			const top = panel ? panel.scrollTop : 0;
-			const max = panel ? panel.scrollHeight - panel.clientHeight : 0;
+			const scroller = panel?.querySelector('.panel-scroll') || panel;
+			const top = scroller ? scroller.scrollTop : 0;
+			const max = scroller ? scroller.scrollHeight - scroller.clientHeight : 0;
 			if (event.deltaY < 0 ? top <= 0 : top >= max) {
 				event.preventDefault();
 			}
@@ -375,11 +555,14 @@ export function init(term, app, attachReady) {
 	// Scroll-driven render. The engine applies the offset synchronously in the
 	// scrollTop setter and dispatches scroll after the paint, so scrollTop is
 	// final here — no microtask. Element scroll does not bubble (only the
-	// document's), hence one listener per panel; panels are static markup, so
-	// nothing rebinds on tab switch. Reads scrollTop only. Items come from the
-	// last paintWindow; data changes go through render() (renderList).
-	els.panels.forEach((panel) => {
-		panel.addEventListener('scroll', () => {
+	// document's), hence one listener per scroll container; panels and the
+	// library wrapper are static markup, so nothing rebinds on tab switch.
+	// Reads scrollTop only. Items come from the last paintWindow; data
+	// changes go through render() (renderList). The listener reads the list's
+	// parent as the scroller, which is the panel everywhere except library
+	// (there: the .panel-scroll wrapper — the element this listener is on).
+	[...els.panels, els.libraryScroll].forEach((scrollEl) => {
+		scrollEl.addEventListener('scroll', () => {
 			const container = activeListContainer();
 			if (!container) return;
 			const st = listWindows.get(container);
@@ -387,7 +570,7 @@ export function init(term, app, attachReady) {
 			const scroller = container.parentElement;
 			if (scroller.scrollTop === st.scroll) return;
 			st.scroll = scroller.scrollTop; // settle even without a repaint
-			const maxFirst = Math.max(0, st.items.length - viewportRows());
+			const maxFirst = Math.max(0, st.items.length - viewportRows(container));
 			const first = Math.max(
 				0,
 				Math.min(maxFirst, Math.floor(scroller.scrollTop - st.top) - OVERSCAN),
@@ -409,6 +592,9 @@ export function init(term, app, attachReady) {
 				break;
 			case SCREENS.PLAYLIST:
 				renderPlaylist();
+				break;
+			case SCREENS.LIBRARY:
+				renderLibrary();
 				break;
 			case SCREENS.SETTINGS:
 				renderSettings();
@@ -813,10 +999,7 @@ export function init(term, app, attachReady) {
 			],
 			['Messages', String(state.debugMessages.length)],
 		]);
-		const selected = browser.selectedIndex;
-		browser.selectedIndex = 0;
 		renderList(els.debugList, listItems());
-		browser.selectedIndex = selected;
 	}
 
 	// --- Tabs ---------------------------------------------------------------
@@ -830,15 +1013,17 @@ export function init(term, app, attachReady) {
 			panel.classList.toggle('active', panel.id === `panel-${name}`);
 		});
 		if (name === SCREENS.PLAYLIST) {
-			browser.selectedIndex =
-				playlist.currentIndex !== -1 ? playlist.currentIndex : 0;
+			setCursor(playlist.currentIndex !== -1 ? playlist.currentIndex : 0, name);
 		} else if (name === SCREENS.SETTINGS) {
-			browser.selectedIndex = 0;
+			setCursor(0, name);
 		} else if (name === SCREENS.BROWSER) {
 			browser.selectedIndex = Math.max(
 				0,
 				Math.min(browser.selectedIndex, browser.entries.length - 1),
 			);
+		} else if (name === SCREENS.LIBRARY) {
+			const max = libraryLevel().rows.length - 1;
+			setCursor(Math.max(0, Math.min(cursor(name), max)), name);
 		}
 		if (name === SCREENS.MAIN) {
 			if (player.isPlaying && !player.isPaused) startVisualizer();
@@ -852,6 +1037,15 @@ export function init(term, app, attachReady) {
 
 	els.tabs.forEach((tab) => {
 		tab.addEventListener('click', () => switchTab(tab.dataset.tab));
+	});
+
+	// Library sub-tab row: static buttons like the header tabs; click or
+	// the [ / ] keys switch views (renderLibrary keeps .active in step).
+	LIBRARY_VIEWS.forEach((view, index) => {
+		const sub = el('button', 'subtab', view.label);
+		sub.dataset.view = view.key;
+		sub.addEventListener('click', () => setLibView(index));
+		els.librarySubtabs.appendChild(sub);
 	});
 
 	// --- Visualizer ---------------------------------------------------------------
@@ -941,7 +1135,7 @@ export function init(term, app, attachReady) {
 	}
 
 	function playSelectedTrack() {
-		const index = browser.selectedIndex;
+		const index = cursor();
 		if (index >= 0 && index < playlist.length) {
 			playlist.select(index);
 			player.play();
@@ -949,20 +1143,20 @@ export function init(term, app, attachReady) {
 	}
 
 	function deleteSelectedTrack() {
-		const index = browser.selectedIndex;
+		const index = cursor();
 		if (index >= 0 && index < playlist.length) {
 			playlist.remove(index);
 		}
 	}
 
 	function moveTrack(delta) {
-		const index = browser.selectedIndex;
+		const index = cursor();
 		if (delta < 0 && index > 0) {
 			playlist.moveUp(index);
-			browser.selectedIndex = index - 1;
+			setCursor(index - 1);
 		} else if (delta > 0 && index >= 0 && index < playlist.length - 1) {
 			playlist.moveDown(index);
-			browser.selectedIndex = index + 1;
+			setCursor(index + 1);
 		}
 	}
 
@@ -1076,7 +1270,40 @@ export function init(term, app, attachReady) {
 			e.preventDefault();
 		}
 
-		if (key >= '1' && key <= '5') {
+		// Library search input mode: printable keys build the query instead of
+		// firing shortcuts ([ and ] still switch views; Backspace edits, Esc
+		// clears). Everything else — Enter, arrows, page keys — falls through
+		// to the normal handling below.
+		if (
+			state.activeTab === SCREENS.LIBRARY &&
+			lib.stack.length === 0 &&
+			libView().key === 'search'
+		) {
+			if (key === 'Backspace') {
+				state.libQuery = state.libQuery.slice(0, -1);
+				render();
+				return;
+			}
+			if (key === 'Escape') {
+				state.libQuery = '';
+				render();
+				return;
+			}
+			if (
+				key.length === 1 &&
+				!e.ctrlKey &&
+				!e.metaKey &&
+				!e.altKey &&
+				key !== '[' &&
+				key !== ']'
+			) {
+				state.libQuery += key;
+				render();
+				return;
+			}
+		}
+
+		if (key >= '1' && key <= '6') {
 			switchTab(TABS[Number(key) - 1]);
 			return;
 		}
@@ -1153,8 +1380,16 @@ export function init(term, app, attachReady) {
 				else if (key === 'h') playlist.toggleShuffle();
 				break;
 
+			case SCREENS.LIBRARY:
+				if (key === '[') setLibView(lib.viewIndex - 1);
+				else if (key === ']') setLibView(lib.viewIndex + 1);
+				else if (key === KEYS.SELECT) openLibraryEntry();
+				else if (key === KEYS.NAVIGATE_LEFT) ascendLib();
+				else if (key === 'a') addAllLibrary();
+				break;
+
 			case SCREENS.SETTINGS:
-				if (key === KEYS.SELECT) applySetting(browser.selectedIndex);
+				if (key === KEYS.SELECT) applySetting(cursor());
 				break;
 		}
 
@@ -1192,14 +1427,16 @@ export function init(term, app, attachReady) {
 
 	playlist.on('updated', () => {
 		if (state.activeTab === SCREENS.PLAYLIST) {
-			browser.selectedIndex =
-				playlist.currentIndex !== -1 ? playlist.currentIndex : 0;
+			setCursor(
+				playlist.currentIndex !== -1 ? playlist.currentIndex : 0,
+				SCREENS.PLAYLIST,
+			);
 		}
 		render();
 	});
 	playlist.on('trackChanged', () => {
 		if (state.activeTab === SCREENS.PLAYLIST) {
-			browser.selectedIndex = playlist.currentIndex;
+			setCursor(playlist.currentIndex, SCREENS.PLAYLIST);
 		}
 		render();
 	});

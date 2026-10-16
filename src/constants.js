@@ -20,6 +20,7 @@ export const SCREENS = {
 	MAIN: 'main',
 	BROWSER: 'browser',
 	PLAYLIST: 'playlist',
+	LIBRARY: 'library',
 	SETTINGS: 'settings',
 	DEBUG: 'debug',
 };

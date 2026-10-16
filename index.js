@@ -4,6 +4,7 @@ import './src/alsa-setup.js';
 import { Command } from 'commander';
 import { Browser } from './src/components/browser.js';
 import { Config } from './src/components/config.js';
+import { Library } from './src/components/library.js';
 import { Player } from './src/components/player.js';
 import { Playlist } from './src/components/playlist.js';
 import { startUI } from './src/ui/app.js';
@@ -40,8 +41,11 @@ if (options.playlist) {
 // Initialize browser with the media directory
 const browser = new Browser(mediaDirectory);
 
+// Initialize the media library (scan/index backend pending — issues/023)
+const library = new Library();
+
 // Initialize UI with all components
-const ui = await startUI({ player, playlist, browser, config });
+const ui = await startUI({ player, playlist, browser, config, library });
 
 // Handle IPC messages from parent process (if running via launcher)
 if (process.send) {
