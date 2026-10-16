@@ -25,11 +25,43 @@ export const SCREENS = {
 	DEBUG: 'debug',
 };
 
+// Everything the ffmpeg engine can decode and we accept from the
+// browser/playlist. Membership drives the `isAudio` flag everywhere.
+export const AUDIO_EXTENSIONS = new Set([
+	'mp3',
+	'flac',
+	'wav',
+	'ogg',
+	'oga',
+	'opus',
+	'm4a',
+	'm4b',
+	'aac',
+	'wma',
+	'aiff',
+	'aif',
+	'caf',
+	'ape',
+	'wv',
+	'tta',
+	'dsf',
+]);
+
+export function isAudioFile(name) {
+	const ext = path.extname(name).slice(1).toLowerCase();
+	return AUDIO_EXTENSIONS.has(ext);
+}
+
+// LEFT/RIGHT seek step in seconds during playback.
+export const SEEK_STEP = 5;
+
 export const DEFAULT_CONFIG = {
 	mediaDirectory: process.env.HOME || process.env.USERPROFILE || '.',
 	play_when_first_track_queued: true,
 	theme: 'default',
 	volume: 0.5,
+	// Audio backend. Only 'ffmpeg' exists (issues/021 adds 'webaudio').
+	audioEngine: 'ffmpeg',
 	visualizerMode: 'albumart', // bars, waveform, minimal, albumart
 	// Album art style: 'blocks' draws the bitmap on the cellgrid with the
 	// engine's native half blocks; the rest are luminance charsets drawn as

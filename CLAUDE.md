@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project Overview
 
-MixShell is a console-based music player (TUI) built with Node.js. It provides a text-based interface for playing MP3 files with features like album art display (ASCII), playlist management, and directory browsing.
+MixShell is a console-based music player (TUI) built with Node.js. It provides a text-based interface for playing audio files (MP3, FLAC, WAV, OGG, m4a, … via ffmpeg) with features like album art display (ASCII), playlist management, and directory browsing.
 
 ## Commands
 
@@ -54,11 +54,11 @@ All core components use EventEmitter for loose coupling and event-driven communi
 
 ### Key Components
 
-- **Player** (`src/components/player.js`): Handles MP3 decoding via `@suldashi/lame` and audio output via `speaker`. Manages playback state (play/pause/stop) and elapsed time tracking.
+- **Player** (`src/components/player.js`): Facade over the pluggable audio engine (`src/engines/`, `audioEngine` config key, factory in `src/engines/index.js`). The ffmpeg backend (`src/engines/ffmpeg.js`) spawns the `@ffmpeg-installer/ffmpeg` static binary (`-nostdin`, always outputs s16le/44100/2ch on stdout) and pipes `child → AudioDataExtractor (4096-byte analysis taps) → GainTransform (int16 gain, clamped) → speaker`. Position = PCM bytes pushed ÷ 176400 (no wall clock); seek kills + respawns with `-ss` before `-i`. Manages playback state (play/pause/stop/seek) and volume.
 
 - **Playlist** (`src/components/playlist.js`): Queue management with shuffle/repeat modes. Persists to JSON file. Emits events for track changes.
 
-- **Browser** (`src/components/browser.js`): Directory navigation for browsing and adding MP3s. Tracks navigation history.
+- **Browser** (`src/components/browser.js`): Directory navigation for browsing and adding audio files (extension allowlist in `src/constants.js`). Tracks navigation history.
 
 - **Library** (`src/components/library.js`): Media library UI surface — view set, grouping/search API shape. Currently a stub (all data methods return empty); the SQLite scan/index/play-log backend is pending (`issues/023`).
 
@@ -132,7 +132,7 @@ This project uses ES modules (`"type": "module"` in package.json). Use `import`/
 
 Key external libraries:
 - **@b9g/termdom** - Terminal UI (DOM API + CSS rendered to terminal)
-- **@suldashi/lame** - MP3 decoding
+- **@ffmpeg-installer/ffmpeg** - Static ffmpeg binary (all-format decode backend)
 - **speaker** - Audio output (platform-specific, may require native compilation)
 - **fs-jetpack** - Enhanced filesystem operations
 - **commander** - CLI argument parsing
@@ -143,7 +143,7 @@ Key external libraries:
 
 - The project uses a main branch pattern with development on `develop` branch
 - Audio playback requires speaker support - may not work in all terminal environments
-- Album art display is optional and requires image data embedded in MP3 files
+- Album art display is optional and requires embedded image data (read from tags via music-metadata)
 
 ### Theming
 

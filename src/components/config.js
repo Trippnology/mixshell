@@ -52,6 +52,12 @@ export class Config {
 				isSetting: true,
 			},
 			{
+				name: `Audio Engine: ${this.get('audioEngine')}`,
+				path: 'audio_engine',
+				isDirectory: false,
+				isSetting: true,
+			},
+			{
 				name: `Album Art Style: ${this.get('albumArtStyle')}`,
 				path: 'albumart_style',
 				isDirectory: false,

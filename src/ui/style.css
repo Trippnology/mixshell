@@ -208,11 +208,11 @@ kbd {
 	color: var(--sel-fg);
 }
 
-.list-item.mp3 {
+.list-item.audio {
 	color: var(--playing);
 }
 
-.list-item.selected.mp3 {
+.list-item.selected.audio {
 	color: var(--sel-fg);
 }
 

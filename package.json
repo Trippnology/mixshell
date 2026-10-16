@@ -28,7 +28,7 @@
 	"license": "MIT",
 	"dependencies": {
 		"@b9g/termdom": "0.2.1",
-		"@suldashi/lame": "1.2.5",
+		"@ffmpeg-installer/ffmpeg": "1.1.0",
 		"commander": "15.0.0",
 		"fft.js": "4.0.4",
 		"fs-jetpack": "5.1.0",
@@ -41,7 +41,11 @@
 		"mocha": "11.8.0"
 	},
 	"allowScripts": {
-		"@suldashi/lame@1.2.5": true,
+		"@ffmpeg-installer/linux-x64@4.1.0": true,
+		"@ffmpeg-installer/linux-arm64@4.1.0": true,
+		"@ffmpeg-installer/darwin-x64@4.1.0": true,
+		"@ffmpeg-installer/darwin-arm64@4.1.0": true,
+		"@ffmpeg-installer/win32-x64@4.1.0": true,
 		"speaker@0.5.5": true
 	}
 }

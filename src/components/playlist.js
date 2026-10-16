@@ -3,6 +3,8 @@ import path from 'node:path';
 
 import jetpack from 'fs-jetpack';
 
+import { isAudioFile } from '../constants.js';
+
 export class Playlist extends EventEmitter {
 	constructor() {
 		super();
@@ -29,7 +31,7 @@ export class Playlist extends EventEmitter {
 			name: track.name,
 			path: track.path,
 			isDirectory: false,
-			isMP3: true,
+			isAudio: true,
 			isPlaylistItem: true,
 			playlistIndex: index,
 		}));
@@ -56,6 +58,7 @@ export class Playlist extends EventEmitter {
 	}
 
 	add(filePath) {
+		if (!isAudioFile(filePath)) return;
 		if (this.tracks.findIndex((track) => track.path === filePath) === -1) {
 			this.tracks.push({
 				path: filePath,
@@ -75,7 +78,10 @@ export class Playlist extends EventEmitter {
 	addMultiple(filePaths) {
 		let added = false;
 		filePaths.forEach((filePath) => {
-			if (this.tracks.findIndex((track) => track.path === filePath) === -1) {
+			if (
+				isAudioFile(filePath) &&
+				this.tracks.findIndex((track) => track.path === filePath) === -1
+			) {
 				this.tracks.push({
 					path: filePath,
 					name: path.basename(filePath),

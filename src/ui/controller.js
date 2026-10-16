@@ -1,7 +1,7 @@
 import { appendFileSync } from 'node:fs';
 
 import { LIBRARY_VIEWS } from '../components/library.js';
-import { KEYS, SCREENS } from '../constants.js';
+import { KEYS, SCREENS, SEEK_STEP } from '../constants.js';
 import { AudioAnalyzer } from '../utils/audioAnalyzer.js';
 import { cellAspect, sampleCells, sniffImageMime } from '../utils/cellart.js';
 import { Visualizer } from './visualizer.js';
@@ -34,7 +34,7 @@ const TAB_SHORTCUTS = {
 	[SCREENS.MAIN]: [
 		['v', 'Visualizer'],
 		['↑/↓', 'Volume'],
-		['←/→', 'Tabs'],
+		['←/→', 'Seek ±5s'],
 	],
 	[SCREENS.BROWSER]: [
 		['↑/↓', 'Select'],
@@ -203,16 +203,16 @@ export function init(term, app, attachReady) {
 		switch (state.activeTab) {
 			case SCREENS.BROWSER:
 				return browser.entries.map((entry) => ({
-					icon: entry.isDirectory ? '▸' : entry.isMP3 ? '♪' : '·',
+					icon: entry.isDirectory ? '▸' : entry.isAudio ? '♪' : '·',
 					text: entry.isDirectory ? `${entry.name}/` : entry.name,
-					mp3: entry.isMP3,
+					audio: entry.isAudio,
 				}));
 			case SCREENS.PLAYLIST:
 				return playlist.menu.map((entry, index) => ({
 					icon: index === playlist.currentIndex ? '►' : '',
 					text: entry.name,
 					current: index === playlist.currentIndex,
-					mp3: true,
+					audio: true,
 				}));
 			case SCREENS.LIBRARY:
 				return libraryLevel().rows;
@@ -263,7 +263,7 @@ export function init(term, app, attachReady) {
 			kind: 'track',
 			path: track.path,
 			icon: '♪',
-			mp3: true,
+			audio: true,
 			text: `${track.artist} - ${track.title}`,
 			current: playlist.current?.path === track.path,
 		}));
@@ -434,7 +434,7 @@ export function init(term, app, attachReady) {
 				selRow = row;
 			}
 			if (item.current) row.classList.add('current');
-			if (item.mp3) row.classList.add('mp3');
+			if (item.audio) row.classList.add('audio');
 			row.appendChild(el('span', 'icon', item.icon || ''));
 			row.appendChild(el('span', 'text', item.text));
 			row.addEventListener('click', () => {
@@ -1128,10 +1128,10 @@ export function init(term, app, attachReady) {
 		}
 	}
 
-	function addAllMP3s() {
-		const mp3Files = browser.findMP3Files();
-		playlist.addMultiple(mp3Files.map((file) => file.path));
-		showMessage(`Added ${mp3Files.length} files to playlist`);
+	function addAllAudio() {
+		const audioFiles = browser.findAudioFiles();
+		playlist.addMultiple(audioFiles.map((file) => file.path));
+		showMessage(`Added ${audioFiles.length} files to playlist`);
 	}
 
 	function playSelectedTrack() {
@@ -1160,14 +1160,18 @@ export function init(term, app, attachReady) {
 		}
 	}
 
+	// Keyed on the selected config.menu entry's path, not the positional
+	// index — positional cases break silently when rows reorder.
 	function applySetting(index) {
-		switch (index) {
-			case 0:
+		const entry = config.menu[index];
+		if (!entry) return;
+		switch (entry.path) {
+			case 'default_dir':
 				config.set('mediaDirectory', browser.currentDirectory);
 				config.save();
 				showMessage('Default directory set to current directory');
 				break;
-			case 1: {
+			case 'theme': {
 				const themes = THEMES;
 				const currentTheme = config.get('theme') || 'default';
 				const newTheme =
@@ -1178,7 +1182,14 @@ export function init(term, app, attachReady) {
 				showMessage(`Theme: ${newTheme}`);
 				break;
 			}
-			case 2: {
+			case 'audio_engine': {
+				// One engine until 021 adds 'webaudio' — restore the cycle then.
+				config.set('audioEngine', 'ffmpeg');
+				config.save();
+				showMessage('Audio Engine: ffmpeg (restart to apply)');
+				break;
+			}
+			case 'albumart_style': {
 				const styles = [
 					'blocks',
 					'basic',
@@ -1198,7 +1209,7 @@ export function init(term, app, attachReady) {
 				showMessage(`Album Art Style: ${newStyle}`);
 				break;
 			}
-			case 3: {
+			case 'visualizer_quality': {
 				const qualities = ['low', 'medium', 'high'];
 				const current = config.get('visualizerQuality') || 'medium';
 				const newQuality =
@@ -1209,7 +1220,7 @@ export function init(term, app, attachReady) {
 				showMessage(`Visualizer Quality: ${newQuality}`);
 				break;
 			}
-			case 4: {
+			case 'visualizer_fps': {
 				const fpsOptions = [5, 7, 10, 15, 30];
 				const current = config.get('visualizerFPS') || 7;
 				const newFPS =
@@ -1222,7 +1233,7 @@ export function init(term, app, attachReady) {
 				showMessage(`Visualizer FPS: ${newFPS}`);
 				break;
 			}
-			case 5: {
+			case 'visualizer_smoothing': {
 				const smoothingOptions = [0.1, 0.3, 0.5, 0.7, 0.9];
 				const current = config.get('visualizerSmoothing') || 0.3;
 				const newSmoothing =
@@ -1235,7 +1246,7 @@ export function init(term, app, attachReady) {
 				showMessage(`Visualizer Smoothing: ${newSmoothing}`);
 				break;
 			}
-			case 6: {
+			case 'show_fps': {
 				const enabled = !config.get('showFPS');
 				config.set('showFPS', enabled);
 				config.save();
@@ -1350,12 +1361,12 @@ export function init(term, app, attachReady) {
 		switch (state.activeTab) {
 			case SCREENS.MAIN:
 				if (key === KEYS.NAVIGATE_LEFT || key === KEYS.NAVIGATE_RIGHT) {
-					const current = TABS.indexOf(state.activeTab);
-					const next =
-						key === KEYS.NAVIGATE_LEFT
-							? Math.max(0, current - 1)
-							: Math.min(TABS.length - 1, current + 1);
-					switchTab(TABS[next]);
+					// Seek-only during playback; idle = no-op. Tab switching
+					// stays on 1-6 and mouse.
+					if (player.isPlaying) {
+						const delta = key === KEYS.NAVIGATE_LEFT ? -SEEK_STEP : SEEK_STEP;
+						player.seek(player.position + delta);
+					}
 					return;
 				}
 				if (key === 'v') cycleVisualizerMode();
@@ -1364,7 +1375,7 @@ export function init(term, app, attachReady) {
 			case SCREENS.BROWSER:
 				if (key === KEYS.NAVIGATE_LEFT) browser.goBack();
 				else if (key === KEYS.SELECT) openBrowserEntry();
-				else if (key === 'a') addAllMP3s();
+				else if (key === 'a') addAllAudio();
 				break;
 
 			case SCREENS.PLAYLIST:

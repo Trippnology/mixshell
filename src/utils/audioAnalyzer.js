@@ -31,8 +31,9 @@ export class AudioAnalyzer extends EventEmitter {
 
 		this.smoothingFactor = this.config?.get('visualizerSmoothing') ?? 0.3;
 
-		// The decoder reports its PCM format ('format' event → setFormat)
-		// before the first data chunk; mpg123's default is signed int16.
+		// The engine reports its PCM format ('format' event → setFormat)
+		// before the first data chunk; the ffmpeg engine fixes s16le by
+		// construction, so this default is now a constant of our pipeline.
 		this.detectedFormat = 'int16';
 
 		this.processedChunks = 0;

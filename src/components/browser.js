@@ -2,6 +2,8 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { isAudioFile } from '../constants.js';
+
 export class Browser extends EventEmitter {
 	constructor(initialDirectory) {
 		super();
@@ -48,13 +50,13 @@ export class Browser extends EventEmitter {
 			this.entries = items.map((item) => {
 				const isDirectory = item.isDirectory();
 				const fullPath = path.join(dirPath, item.name);
-				const isMP3 = !isDirectory && item.name.toLowerCase().endsWith('.mp3');
+				const isAudio = !isDirectory && isAudioFile(item.name);
 
 				return {
 					name: item.name,
 					path: fullPath,
 					isDirectory,
-					isMP3,
+					isAudio,
 				};
 			});
 
@@ -71,7 +73,7 @@ export class Browser extends EventEmitter {
 					name: '..',
 					path: path.join(dirPath, '..'),
 					isDirectory: true,
-					isMP3: false,
+					isAudio: false,
 				});
 			}
 
@@ -159,7 +161,7 @@ export class Browser extends EventEmitter {
 		if (selected.isDirectory) {
 			this.loadDirectory(selected.path);
 			return { type: 'directory', path: selected.path };
-		} else if (selected.isMP3) {
+		} else if (selected.isAudio) {
 			this.emit('fileSelected', selected);
 			return { type: 'file', path: selected.path };
 		}
@@ -167,7 +169,7 @@ export class Browser extends EventEmitter {
 		return null;
 	}
 
-	findMP3Files() {
-		return this.entries.filter((entry) => entry.isMP3);
+	findAudioFiles() {
+		return this.entries.filter((entry) => entry.isAudio);
 	}
 }
