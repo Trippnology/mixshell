@@ -51,6 +51,12 @@ export class Config {
 				isDirectory: false,
 				isSetting: true,
 			},
+			{
+				name: `Album Art Style: ${this.get('albumArtStyle')}`,
+				path: 'albumart_style',
+				isDirectory: false,
+				isSetting: true,
+			},
 			// Phase 2.3: Visualizer quality setting
 			{
 				name: `Visualizer Quality: ${this.get('visualizerQuality')}`,
@@ -69,6 +75,12 @@ export class Config {
 			{
 				name: `Visualizer Smoothing: ${this.get('visualizerSmoothing')}`,
 				path: 'visualizer_smoothing',
+				isDirectory: false,
+				isSetting: true,
+			},
+			{
+				name: `FPS Counter: ${this.get('showFPS') ? 'ON' : 'OFF'}`,
+				path: 'show_fps',
 				isDirectory: false,
 				isSetting: true,
 			},

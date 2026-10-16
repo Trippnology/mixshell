@@ -4,8 +4,8 @@
 // LAME/MPG123 errors are captured and sent to the child process via IPC
 
 import { spawn } from 'node:child_process';
-import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = dirname(__filename);
@@ -36,7 +36,9 @@ child.stderr.on('data', (chunk) => {
 	const message = chunk.toString();
 
 	// Check if message matches filter patterns
-	const shouldSuppress = filterPatterns.some((pattern) => pattern.test(message));
+	const shouldSuppress = filterPatterns.some((pattern) =>
+		pattern.test(message),
+	);
 
 	if (shouldSuppress) {
 		// Send filtered message to child process via IPC
@@ -45,11 +47,6 @@ child.stderr.on('data', (chunk) => {
 		// Pass through non-matching messages
 		process.stderr.write(chunk);
 	}
-});
-
-// Forward messages from child process
-child.on('message', (msg) => {
-	// Handle any messages from child if needed
 });
 
 child.on('error', (err) => {

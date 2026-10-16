@@ -19,15 +19,19 @@ node index.js -p ./playlist.json
 
 # Run tests
 npm test
+
+# Lint / format (Biome)
+npm run lint
+npm run lint:fix
 ```
 
 ## Code Style
 
 - **Indentation**: Tabs (enforced by `.editorconfig`)
-- **Line endings**: CRLF (Windows)
-- **Formatter/Linter**: Biome (configured in `biome.json`)
-  - Run `biome check .` to lint
-  - Run `biome check --write .` to auto-fix issues
+- **Line endings**: LF (enforced by `.editorconfig`)
+- **Formatter/Linter**: Biome (configured in `biome.json`, pinned in `devDependencies`)
+  - Run `npm run lint` to lint
+  - Run `npm run lint:fix` to auto-fix issues
 - Some Biome rules are disabled:
   - `complexity/noForEach` - forEach is allowed
   - `style/noParameterAssign` - parameter reassignment is allowed
@@ -43,7 +47,8 @@ The application follows a strict initialization order in `index.js`:
 2. **Playlist** - Created with no dependencies
 3. **Player** - Requires Playlist and Config references
 4. **Browser** - Requires media directory path
-5. **UI** - Requires all above components (Player, Playlist, Browser, Config)
+5. **Library** - No dependencies yet (UI stub; scan/index backend pending, `issues/023`)
+6. **UI** - Requires all above components (Player, Playlist, Browser, Config, Library)
 
 All core components use EventEmitter for loose coupling and event-driven communication.
 
@@ -55,20 +60,69 @@ All core components use EventEmitter for loose coupling and event-driven communi
 
 - **Browser** (`src/components/browser.js`): Directory navigation for browsing and adding MP3s. Tracks navigation history.
 
-- **UI** (`src/components/ui.js`): Largest component (~20K lines). Manages terminal-kit interface, keyboard input, screen transitions, and ASCII album art rendering.
+- **Library** (`src/components/library.js`): Media library UI surface — view set, grouping/search API shape. Currently a stub (all data methods return empty); the SQLite scan/index/play-log backend is pending (`issues/023`).
+
+- **UI** (`src/ui/`): TermDOM-based interface (`@b9g/termdom`). `app.js` bootstraps (loads `index.html` + `style.css`, attaches terminal), `controller.js` holds all behavior (events, keys, panel rendering), `visualizer.js` renders bars/waveform/minimal modes to text rows. Header with tabs, panel content area, footer with global + tab-local shortcuts and playback status — all in normal flow (see TermDOM notes). Tabs switch via keys 1-6 or mouse click; the library panel carries a second, inner row of view tabs (Artists/Albums/Genres/Years/Most Played/Recently Added/Recently Played/Search) switched with `[`/`]` or click.
 
 - **Config** (`src/components/config.js`): Uses `fs-jetpack` for file operations. Persists user settings to `config.json`.
 
 ### Screens and Keyboard Shortcuts
 
 Defined in `src/constants.js`:
-- **Screens**: main, browser, playlist, settings, debug
-- **Keys**: SPACE (play/pause), n (next), p (previous), s (stop), q (quit), UP/DOWN (volume), LEFT/RIGHT (navigate), ENTER (select)
+- **Screens**: main, browser, playlist, library, settings, debug
+- **Keys**: SPACE (play/pause), n (next), p (previous), s (stop), q (quit), 1-6 (tabs), [ / ] (library views), UP/DOWN (volume or list nav), LEFT/RIGHT (navigate), ENTER (select), w (playlist save)
+
+### TermDOM notes
+
+Running on `@b9g/termdom` 0.2.1 (upgraded from 0.1.10 via 0.2.0; see `issues/completed/004` for the image-support ask 0.2.0 shipped and `issues/completed/018` → `issues/022` for the cell-measurement ask 0.2.1 shipped; engine facts below re-verified in the 0.2.1 bundle, 2026-10-15).
+
+- Key names are DOM-style: `' '`, `'Enter'`, `'ArrowUp'`, `'PageUp'`, `'Delete'`
+- Never `await term.attach()` before registering keydown listeners
+- The terminal's cell size is public API since 0.2.1: `await term.measureCell()` resolves `{width, height}` in terminal pixels or `null` (no terminal / no answer; it never returns the engine's 8×16 guess), and a `cellchange` event on the TermDOM announces every new measurement (first answer after `attach()`, font zoom). The controller holds the aspect in `state.cellRatio` (default 2), set from both, and re-fits art/viz on change — the old hidden probe `<img>` workaround is gone (`issues/completed/018`). Caveat: `measureCell()` returns `null` until the attach settles (`attaching` is not attached), so `app.js` passes the un-awaited `term.attach()` promise into the controller, which chains `measureCell()` on it.
+- 0.2.x scrolls on keys: Space, ArrowUp/Down, PageUp/Down, Home/End scroll the focused scroller (or the document) unless the keydown handler calls `preventDefault()` — every engine default behind those keys (scrolling, button activation, Ctrl+Z suspend) is gated on `!defaultPrevented`. The keydown guard at the top of the handler in `src/ui/controller.js` cancels exactly the keys we consume (plus Enter on focused buttons) and must stay: without it every play/volume/page press also scrolls the active panel. It deliberately skips ctrl/meta/alt combos so Ctrl-C (exit 130) and Ctrl+Z (suspend until `fg`; since 0.2.1 it stops the whole process group, so it also works under launchers like npm bins) keep their engine defaults.
+- Color: 0.2.x does not read `COLORTERM`; it asks the terminal, which Konsole/Alacritty/VS Code/Warp answer wrong (drop to 256 colors). `src/ui/app.js` replicates the old behavior with `colorDepth: 24` when `COLORTERM` says truecolor. Revisit if upstream detection improves.
+- `body { min-height: 100vh }` is load-bearing: the document must always be at least one viewport tall so the engine pushes the shell prompt into scrollback and owns the screen from row 0. With a shorter document the frame stays anchored below the prompt and the fixed footer paints past the screen bottom, scrolling the terminal and desyncing the renderer (tab-switch corruption). Bounded panels (`height: calc(100vh - 6px)`) keep the document exactly one viewport tall.
+- Fixed chrome (`position: fixed` header/footer) is fine once that holds; the engine repaints it every frame at viewport rows.
+- Lists are virtualized (`renderList`/`paintWindow` in `src/ui/controller.js`): only a window of `.list-item` rows is in the DOM, bracketed by two `.list-spacer` divs whose inline `height: Npx` (px == rows) keep the panel scroller at full list height so element `scrollTop` clamping and wheel chaining behave as with a full render. Invariants:
+  - `.list-item` must stay exactly one row (`white-space: nowrap; overflow: hidden` in `style.css`) — window math assumes fixed-height rows.
+  - Each active panel is the engine scroll container (bounded `height: calc(100vh - 6px)` + `overflow-y: scroll`); the document camera never moves, so the fixed footer can't desync. Exception: the library panel pins a sub-tab row above its list, so its scroll-container role lives on an inner `.panel-scroll` wrapper (flex-sized inside the same bounded panel height) — the wheel guard and scroll listeners resolve that wrapper (below), and `viewportRows()` measures the sub-tab row instead of assuming one line (the view labels wrap on narrow terminals).
+  - Selection-driven renders re-derive the window and reveal via the selected row's `scrollIntoView({ block: "nearest" })` — the engine walks to the panel scroller and clamps. The option is load-bearing: `scrollIntoView` honours `block`/`inline` and defaults to the spec's `block: "start"`, which top-aligns the row on every keypress and can push a *document* scroll into the `min-height` invariant above. `block: "nearest"` is the minimal reveal.
+  - Scroll-driven reslicing reads the scroller's `scrollTop` and never writes it. Each scroll container — every `.panel` plus the library `.panel-scroll` wrapper — carries a `scroll` listener (`src/ui/controller.js`) that re-derives `first` from `scrollTop - top` minus `OVERSCAN`. Three engine facts make this work (frame loop: `renderOnce` → `runScrollSteps`): the `scrollTop` setter writes the offset *synchronously* (so a read straight after any write — including `scrollIntoView`'s — is final); the `scroll` event is dispatched from the frame loop *after* the paint, so the handler needs no microtask; and element `scroll` does **not** bubble (only the document's does), which is why the listener is per-container rather than on `document`. Containers are static markup, so one listener each at `init()` cannot leak and tab switch needs no rebinding. `scroll` is not in TermDOM's passive-by-default list (that list is touch/wheel on window/document/documentElement/body only). It catches scrolls no wheel event announces — the reveal from `scrollIntoView`, a clamp after a list shrinks, any future programmatic scroll — which the old wheel+microtask listener missed and left as blank rows (`issues/completed/013` measured the two neutral against each other).
+  - `listWindows` carries a `scroll` baseline per container: the panel offset the current slice was derived from. It is settled in `paintWindow` and again after `renderList`'s `scrollIntoView`, and the listener no-ops when the panel has not moved since. Without it the reveal's own scroll event reads as user movement and repaints a second time, shifting the selection from `EDGE` to `OVERSCAN` rows off the window edge.
+  - A wheel tick no scroll container can consume chains out of the document to the terminal's own scrollback — TermDOM's `scrollByWheel` turns mouse reporting off and sets `document.visibilityState` to `"hidden"` until the next keystroke. The result is MixShell's frame being scrolled off the screen into the shell's history. The non-passive `wheel` guard in `src/ui/controller.js` (`preventDefault`s exactly the edge ticks — both edges of the active panel's scroller, plus anywhere the pointer is not over a panel) is load-bearing: without it, wheeling up past the top of a list hands the wheel to the terminal. It must stay non-passive (an explicit `{ passive: false }` overrides TermDOM's passive-by-default on `document`/`body`) and must never swallow a tick a scroller *can* consume, since `preventDefault` also skips the engine's own scroll. The scroller is the active panel itself — except for library, whose `.panel-scroll` wrapper must be resolved (`panel.querySelector('.panel-scroll')`); reading `scrollTop` off the non-scrolling panel yields top=0/max=0 and swallows every tick. `issues/015` asks upstream for a one-line opt-out.
+  - Per-container window state (`first`, `top`, `scroll`) lives in `listWindows`; `top` is the list's unscrolled offset inside its panel (`getBoundingClientRect` diff + `scrollTop`, minus the window's `first` — layout flushes on demand, reads after mutation are fresh).
+- Tabs are `<button>` elements inside the header (demo pattern); panels toggle via `.panel`/`.panel.active` display only — never rebuild chrome or swap panel nodes on tab switch
+- Keep footer rows and panel content bounded: `overflow: hidden` on `#footer div`; long lines overflow into clipping, not layout
 
 ### Utilities
 
-- `src/utils/img2ascii.js` - Converts album art images to ASCII for terminal display
+- `src/utils/cellart.js` - Pure helpers for the album-art pipeline: `cellAspect()` (pixel ratio → cell-space ratio, dividing height by the terminal's measured cell height÷width — never assume 2:1), `sampleCells()` (one-pixel-per-cell RGBA → charset cells, upstream #82's sampler) and `sniffImageMime()`. All album-art rendering — every `albumArtStyle`, including `blocks` — happens on `#artCanvas`'s `termdom-cellgrid` context in `src/ui/controller.js`: the decoded bitmap (via `createImageBitmap`) is drawn with the engine's native half blocks (`blocks`) or downsampled to one pixel per cell and painted as luminance-picked colored glyphs (charsets). The visualizer modes draw their text rows on the same canvas (`drawVizRows()`). There is no `<img>` in the art pipeline
 - `src/utils/id3.js` - ID3 metadata reading using `id3js` library
+
+### Art sizing
+
+`#artBox` (a plain `div` carrying border + 1px padding) wraps `#artCanvas`;
+`fitArtSize()` computes the content box from `win.innerWidth/innerHeight` (old
+`artSizeForWindow` chrome math) and sets the wrapper's inline size. Gotchas,
+all measured in the 0.2.0 engine, unmentioned in 0.2.1's release notes: the
+engine clamps `max-width`/`max-height`
+independently on replaced elements and `object-fit` letterboxes on its own
+cell-rounded natural sizes — both reasons the `<img>` path was replaced by
+cellgrid `drawImage` (the grid is sized to the bitmap's exact cell aspect, so
+half-block art fills it edge to edge); padding+border on a replaced element
+yield an unpredictable box (hence the plain-div wrapper); and the cellgrid
+context re-derives `cols`/`rows` a frame or more *after* the wrapper resizes,
+so every paint polls until the grid matches the fit (`renderArt`'s rAF loop)
+or glyphs land in the previous box's grid. The wrapper must never be
+stretched: `drawArt` scales the bitmap to the fitted size and centers it in
+the grid, but any *unknown* box excess (e.g. a `flex-grow` in the
+flex-column main panel) makes the grid unpredictable and the rAF match poll
+diverge — `.art` has no flex-grow; `applyArtSize` sets the size inline
+(width `cols+4` border+side padding, snug to the art; height
+`win.innerHeight - 13` + 2 border-only rows — the full leftover under the
+3-text+2-margin track meta, so box + meta sum to exactly the panel height).
+Art smaller than the box is letterboxed centered (`dy` offset in
+`drawArt`), never stretched to the grid; `fitViz` targets the full box.
 
 ## Module System
 
@@ -77,12 +131,12 @@ This project uses ES modules (`"type": "module"` in package.json). Use `import`/
 ## Dependencies
 
 Key external libraries:
-- **terminal-kit** - Terminal UI and input handling
+- **@b9g/termdom** - Terminal UI (DOM API + CSS rendered to terminal)
 - **@suldashi/lame** - MP3 decoding
 - **speaker** - Audio output (platform-specific, may require native compilation)
 - **fs-jetpack** - Enhanced filesystem operations
 - **commander** - CLI argument parsing
-- **image-to-ascii** - Album art to ASCII conversion
+- **jimp** - ~~Album art decoding~~ removed (0.2.0 native `<img>`/cellgrid rendering replaced it)
 - **id3js** - ID3 tag reading
 
 ## Development Notes
@@ -90,3 +144,36 @@ Key external libraries:
 - The project uses a main branch pattern with development on `develop` branch
 - Audio playback requires speaker support - may not work in all terminal environments
 - Album art display is optional and requires image data embedded in MP3 files
+
+### Theming
+
+Every colour in `src/ui/style.css` reads a semantic CSS variable from `:root`
+(`--fg`, `--bg`, `--accent`, `--muted`, `--playing`, `--sel-bg`, `--sel-fg`,
+`--border`) — no colour literals outside `:root` and theme blocks. A theme is
+one `body.theme-{name}` block assigning those vars; `default` is the classless
+`:root` values. To add a theme: write the block in `style.css`, then add the
+name to `THEMES` in `src/ui/controller.js` (drives both the body-class toggle
+in `applyTheme()` and the settings-panel cycle order). Gotchas: `terminal`
+theme uses CSS system colours (Canvas/CanvasText/GrayText/LinkText) resolved
+from the user's terminal palette — its selection uses Highlight/HighlightText,
+which the engine paints as inverse video, so `.list-item.selected span` must
+also carry the selection background (background-colour is not inherited and
+the engine derives inverse per element). `#000000` stores as 0 == engine
+"default fg" — use a theme bg hex for dark selection foregrounds.
+
+## Issues
+
+Local numbered backlog of feature requests, bugs, and improvement ideas.
+One Markdown file per issue.
+
+Filenames are `{NNN}-{slug}.md`: the next free integer zero-padded to 3 digits,
+plus a short kebab-case title — e.g. `001-broken-widgets.md`, `002-add-some-feature.md`.
+
+- `issues/{NNN}-{slug}.md` — active issue.
+- `issues/completed/{NNN}-{slug}.md` — done. Moved here on completion (preserve filename).
+- `issues/deferred/{NNN}-{slug}.md` — parked. Moved here with a `Status: deferred` note explaining what unblocks it.
+- `issues/EXAMPLE.md` — format template. Copy to `issues/{NNN}-{slug}.md` to start a new issue.
+
+The whole `issues/` tree is gitignored except `EXAMPLE.md` — issues are local
+working state, not shared history. Don't delete completed/deferred files; they
+record what was considered and how it was resolved.

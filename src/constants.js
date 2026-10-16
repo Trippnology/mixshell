@@ -1,25 +1,26 @@
-import path from 'path';
+import path from 'node:path';
 
 export const KEYS = {
-	PLAY_PAUSE: 'SPACE',
+	PLAY_PAUSE: ' ',
 	NEXT: 'n',
 	PREVIOUS: 'p',
 	STOP: 's',
 	QUIT: 'q',
-	VOLUME_UP: 'UP',
-	VOLUME_DOWN: 'DOWN',
-	PAGE_UP: 'PAGE_UP',
-	PAGE_DOWN: 'PAGE_DOWN',
-	NAVIGATE_LEFT: 'LEFT',
-	NAVIGATE_RIGHT: 'RIGHT',
-	SELECT: 'ENTER',
-	DELETE: 'DELETE',
+	VOLUME_UP: 'ArrowUp',
+	VOLUME_DOWN: 'ArrowDown',
+	PAGE_UP: 'PageUp',
+	PAGE_DOWN: 'PageDown',
+	NAVIGATE_LEFT: 'ArrowLeft',
+	NAVIGATE_RIGHT: 'ArrowRight',
+	SELECT: 'Enter',
+	DELETE: 'Delete',
 };
 
 export const SCREENS = {
 	MAIN: 'main',
 	BROWSER: 'browser',
 	PLAYLIST: 'playlist',
+	LIBRARY: 'library',
 	SETTINGS: 'settings',
 	DEBUG: 'debug',
 };
@@ -29,15 +30,34 @@ export const DEFAULT_CONFIG = {
 	play_when_first_track_queued: true,
 	theme: 'default',
 	volume: 0.5,
-	visualizerMode: 'albumart', // bars, waveform, circle, minimal, albumart
+	visualizerMode: 'albumart', // bars, waveform, minimal, albumart
+	// Album art style: 'blocks' draws the bitmap on the cellgrid with the
+	// engine's native half blocks; the rest are luminance charsets drawn as
+	// per-cell glyphs on the same canvas.
+	albumArtStyle: 'blocks',
 
 	// Phase 2.1: Performance settings for visualizer
 	visualizerQuality: 'medium', // 'low', 'medium', 'high' - controls FFT size and bar count
-	visualizerFPS: 7, // Frame rate: 5, 7, 10, 15, or 30 FPS
-	visualizerSmoothing: 0.15, // Smoothing factor: 0.1 (less smooth) to 0.9 (more smooth)
+	visualizerFPS: 15, // Frame rate: 5, 7, 10, 15, or 30 FPS
+	visualizerSmoothing: 0.3, // Smoothing factor: 0.1 (less smooth) to 0.9 (more smooth)
+	showFPS: false, // FPS counter overlay on the visualizer canvas
+};
+
+// Luminance ramps, dark to bright, for the charset art modes. Block
+// characters (░▒▓█) measure one cell on most Latin-configured terminals; if a
+// font reports them ambiguous-wide the art's column alignment will skew.
+// 'complex' is the classic 70-level density ramp plus 100% block.
+export const CHARSETS = {
+	binary: ' 10',
+	basic: ' .:-=+*#%@',
+	braille: ' ⠁⠒⠩⠷⡿',
+	braille_plus: ' ⠁⠒⠩⠷⡿░▒▓█',
+	medium: ` .·,-':;I=+"^/\\|_░*xoO0XH8#▒$@▓█`,
+	complex:
+		' .\'^":,;Il!i><~+_-?][}{1)(|/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$█',
 };
 
 export const CONFIG_FILE = path.join(
 	process.env.HOME || process.env.USERPROFILE || '.',
-	'.mixshell-config.json'
+	'.mixshell-config.json',
 );

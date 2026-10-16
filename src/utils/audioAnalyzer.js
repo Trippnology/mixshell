@@ -1,46 +1,53 @@
 import { EventEmitter } from 'node:events';
 import FFT from 'fft.js';
-import { appendFile } from 'node:fs';
-import { join } from 'node:path';
-import { cwd } from 'node:process';
 
-// Phase 2.2: Quality presets for different performance levels
+// Quality presets. The FFT size is the analysis window length: bass needs
+// long windows (a 40Hz note spans 25ms of samples), so even "low" uses 256
+// samples (~6ms). Larger windows give finer frequency resolution, coarser
+// temporal resolution.
 export const QUALITY_PRESETS = {
-	low: { fftSize: 32, maxBars: 16 },   // Fastest, least detail
-	medium: { fftSize: 64, maxBars: 32 }, // Balanced
-	high: { fftSize: 128, maxBars: 64 },  // Slowest, most detail
+	low: { fftSize: 256, maxBars: 16 },
+	medium: { fftSize: 1024, maxBars: 32 },
+	high: { fftSize: 2048, maxBars: 64 },
 };
 
-const DEFAULT_FFT_SIZE = 64; // 32 frequency bins
+const DEFAULT_FFT_SIZE = 1024; // 512 frequency bins
 
 export class AudioAnalyzer extends EventEmitter {
 	constructor(config) {
 		super();
 		this.config = config;
 
-		// Phase 2.2: Initialize with quality preset from config
 		this.fftSize = DEFAULT_FFT_SIZE;
 		this.numBins = this.fftSize / 2;
 		this.fft = new FFT(this.fftSize);
+		this.hann = makeHann(this.fftSize);
+		this.fftOutput = this.fft.createComplexArray();
 		this.buffer = [];
 		this.smoothedBins = new Array(this.numBins).fill(0);
 
 		this.amplitude = 0;
 		this.smoothedAmplitude = 0;
 
-		// Phase 2.2: Get smoothing factor from config
 		this.smoothingFactor = this.config?.get('visualizerSmoothing') ?? 0.3;
 
-		// Phase 1.1: Cache format detection to avoid repeated format checks
-		this.detectedFormat = null;
+		// The decoder reports its PCM format ('format' event → setFormat)
+		// before the first data chunk; mpg123's default is signed int16.
+		this.detectedFormat = 'int16';
 
 		this.processedChunks = 0;
 
-		// Phase 2.2: Apply quality settings on initialization
 		this.updateQualitySettings();
 	}
 
-	// Phase 2.2: Update quality settings based on config
+	// Definitive format from the decoder's 'format' event. Heuristic
+	// byte-sniffing misdetected: int16 samples of some sines read as valid
+	// float32 (e.g. 0x3E803E80 ≈ 0.25), turning whole tracks into noise.
+	setFormat(format) {
+		this.detectedFormat = format?.float ? 'float32' : 'int16';
+	}
+
+	// Update quality settings based on config
 	updateQualitySettings() {
 		const quality = this.config?.get('visualizerQuality') || 'medium';
 		const preset = QUALITY_PRESETS[quality] || QUALITY_PRESETS.medium;
@@ -50,6 +57,8 @@ export class AudioAnalyzer extends EventEmitter {
 			this.fftSize = preset.fftSize;
 			this.numBins = this.fftSize / 2;
 			this.fft = new FFT(this.fftSize);
+			this.hann = makeHann(this.fftSize);
+			this.fftOutput = this.fft.createComplexArray();
 			this.smoothedBins = new Array(this.numBins).fill(0);
 			this.buffer = []; // Clear buffer to prevent size mismatch
 		}
@@ -65,173 +74,112 @@ export class AudioAnalyzer extends EventEmitter {
 	process(chunk) {
 		this.processedChunks++;
 
-		// Convert Buffer to array of samples
-		// Phase 1.1: Cache format detection to avoid repeated checks (5-10ms per chunk)
-		const samples = [];
-
-		// Detect format only once and cache the result
-		if (!this.detectedFormat) {
-			let float32Count = 0;
-			let int16Count = 0;
-			// Test multiple samples to determine format more reliably
-			for (let i = 0; i < Math.min(100, chunk.length); i += 4) {
-				if (i + 4 <= chunk.length) {
-					const floatSample = chunk.readFloatLE(i);
-					const intSample = chunk.readInt16LE(i);
-
-					// Float32 samples are typically between -1 and 1
-					// Int16 samples are typically between -32768 and 32767
-					if (Math.abs(floatSample) <= 2.0 && isFinite(floatSample)) {
-						float32Count++;
-					}
-					if (Math.abs(intSample) > 100 || Math.abs(intSample) < 30000) {
-						int16Count++;
-					}
-				}
-			}
-
-			// Choose format based on which has more "valid" samples
-			this.detectedFormat = float32Count > int16Count ? 'float32' : 'int16';
-
-			// DEBUG: Log format detection
-			if (!this._formatDebugDone) {
-				this._formatDebugDone = true;
-				const logFile = join(cwd(), 'format-detection-debug.txt');
-				const debugInfo = {
-					chunkLength: chunk.length,
-					firstBytes: Array.from(chunk.slice(0, 20)),
-					float32Count: float32Count,
-					int16Count: int16Count,
-					detectedAs: this.detectedFormat,
-				};
-				appendFile(logFile, JSON.stringify(debugInfo, null, 2), () => {});
-			}
-		}
-
-		const useFloat32 = this.detectedFormat === 'float32';
-
-		if (useFloat32) {
-			// Read as Float32 (stereo interleaved)
-			for (let i = 0; i < chunk.length - 7; i += 8) { // 8 bytes for stereo (2 x 4-byte floats)
-				const leftSample = chunk.readFloatLE(i);
-				const rightSample = chunk.readFloatLE(i + 4);
-
-				// Use average of both channels, filtering out NaN/Infinity
-				const avgSample = (leftSample + rightSample) / 2;
-				if (isFinite(avgSample)) {
-					samples.push(avgSample);
-				}
-			}
-		} else {
-			// Read as Int16 (stereo interleaved)
-			for (let i = 0; i < chunk.length - 3; i += 4) { // 4 bytes for stereo (2 x 16-bit ints)
-				const leftSample = chunk.readInt16LE(i);
-				const rightSample = chunk.readInt16LE(i + 2);
-
-				// Normalize to [-1, 1] and use average
-				const leftNormalized = leftSample / 32768;
-				const rightNormalized = rightSample / 32768;
-				samples.push((leftNormalized + rightNormalized) / 2);
-			}
-		}
-
-		// Debug: log first chunk (only if debugging is needed)
-		// Commented out to prevent console spam
-		/*
-		if (this.processedChunks === 1) {
-			const firstFew = samples.slice(0, 5);
-			console.error('[AudioAnalyzer] First chunk:', chunk.length, 'bytes,', samples.length, 'samples, format:', useFloat32 ? 'Float32' : 'Int16', 'samples:', firstFew.map(s => s.toFixed(4)));
-		}
-		*/
+		const samples = this.readSamples(chunk);
+		if (samples.length === 0) return;
 
 		// Calculate amplitude (RMS)
 		this.calculateAmplitude(samples);
 
-		// Skip silent chunks to avoid wasting CPU on padding frames
-		const maxSample = Math.max(...samples.map(Math.abs));
+		// Silent chunks (quiet passages / decoder padding) decay smoothly to
+		// zero instead of freezing the last analysis on screen. Bins fall
+		// faster than amplitude: log10 compression in the renderer makes
+		// slow bin decay read as bars stuck above the baseline.
+		const maxSample = maxAbs(samples);
 		if (maxSample < 0.01) {
-			// Skip this chunk - it's silence or padding
+			for (let i = 0; i < this.numBins; i++) {
+				this.smoothedBins[i] *= 0.5;
+			}
+			this.smoothedAmplitude *= 0.8;
+			this.emitAnalysis();
 			return;
 		}
 
-		// DEBUG ONE TIME: Check what samples we extracted
-		if (!this._samplesDebugDone && samples.length > 0) {
-			this._samplesDebugDone = true;
-			const logFile = join(cwd(), 'samples-debug.txt');
-			const debugInfo = {
-				detectedFormat: this.detectedFormat,
-				samplesLength: samples.length,
-				samplesSample: samples.slice(0, 10),
-				samplesStats: {
-					min: Math.min(...samples),
-					max: Math.max(...samples),
-					avg: samples.reduce((a, b) => a + b, 0) / samples.length,
-					nonZeroCount: samples.filter(v => v !== 0).length,
-				},
-			};
-			appendFile(logFile, JSON.stringify(debugInfo, null, 2), () => {});
+		// Analyze every full window in the chunk — the decoder hands us ~0.4s
+		// per chunk, so consuming one window per call would analyse audio
+		// that is seconds stale and leave the buffer growing forever.
+		// The smoothing below integrates each window; we emit once per chunk
+		// with the freshest state.
+		for (
+			let offset = 0;
+			offset + this.fftSize <= samples.length;
+			offset += this.fftSize
+		) {
+			this.analyzeWindow(samples, offset);
+		}
+		// Carry the sub-window remainder across chunks
+		const start = samples.length - (samples.length % this.fftSize);
+		for (let i = start; i < samples.length; i++) {
+			this.buffer.push(samples[i]);
+		}
+		while (this.buffer.length >= this.fftSize) {
+			this.analyzeWindow(this.buffer, 0);
+			this.buffer.splice(0, this.fftSize);
+		}
+		this.emitAnalysis();
+	}
+
+	// One FFT over samples[offset, offset + fftSize): mean removal kills the
+	// DC offset, the Hann window controls spectral leakage.
+	analyzeWindow(samples, offset) {
+		const windowed = new Array(this.fftSize);
+		let mean = 0;
+		for (let i = 0; i < this.fftSize; i++) {
+			mean += samples[offset + i];
+		}
+		mean /= this.fftSize;
+		for (let i = 0; i < this.fftSize; i++) {
+			windowed[i] = (samples[offset + i] - mean) * this.hann[i];
 		}
 
-		// Accumulate samples for FFT processing
-		this.buffer.push(...samples);
+		this.fft.realTransform(this.fftOutput, windowed);
 
-		// Process FFT when we have enough samples
-		if (this.buffer.length >= this.fftSize) {
-			const fftData = this.buffer.splice(0, this.fftSize);
-
-			// Trim to exact FFT size
-			if (fftData.length > this.fftSize) {
-				fftData.length = this.fftSize;
-			}
-
-			// DEBUG ONE TIME: Check if we have actual audio data
-			if (!this._audioDebugDone) {
-				this._audioDebugDone = true;
-				const logFile = join(cwd(), 'audio-analyzer-debug.txt');
-				const debugInfo = {
-					fftSize: this.fftSize,
-					numBins: this.numBins,
-					bufferLength: this.buffer.length,
-					fftDataSample: fftData.slice(0, 10),
-					fftDataStats: {
-						min: Math.min(...fftData),
-						max: Math.max(...fftData),
-						avg: fftData.reduce((a, b) => a + b, 0) / fftData.length,
-						nonZeroCount: fftData.filter(v => v !== 0).length,
-					},
-					smoothingFactor: this.smoothingFactor,
-				};
-				appendFile(logFile, JSON.stringify(debugInfo, null, 2), () => {});
-			}
-
-			// Perform FFT
-			const out = this.fft.createComplexArray();
-			this.fft.realTransform(out, fftData);
-
-			// Extract magnitude of each frequency bin
-			const frequencyBins = [];
-			for (let i = 0; i < this.numBins; i++) {
-				const re = out[i * 2];
-				const im = out[i * 2 + 1];
-				const magnitude = Math.sqrt(re * re + im * im);
-				// Normalize magnitude: divide by fftSize to get proper scaling
-				frequencyBins.push(magnitude / this.fftSize);
-			}
-
-			// Smooth the frequency bins
-			for (let i = 0; i < this.numBins; i++) {
-				const smoothed = this.smoothedBins[i] * (1 - this.smoothingFactor) + frequencyBins[i] * this.smoothingFactor;
-				this.smoothedBins[i] = isFinite(smoothed) ? smoothed : 0;
-			}
-
-			// Emit analysis results
-			const analysisData = {
-				frequencyBins: [...this.smoothedBins],
-				amplitude: isFinite(this.smoothedAmplitude) ? this.smoothedAmplitude : 0,
-			};
-
-			this.emit('analysis', analysisData);
+		// Magnitude of each frequency bin, normalized so a full-scale sine
+		// reads ~0.5 regardless of fftSize. Ballistics are asymmetric —
+		// attack uses the configured smoothing, release runs at twice the
+		// rate — so bars punch up with the music but fall fast enough to
+		// track it (log10 compression in the renderer makes symmetric decay
+		// read as sluggish).
+		const release = Math.min(1, this.smoothingFactor * 2);
+		for (let i = 0; i < this.numBins; i++) {
+			const re = this.fftOutput[i * 2];
+			const im = this.fftOutput[i * 2 + 1];
+			const magnitude = Math.sqrt(re * re + im * im) / this.fftSize;
+			const factor =
+				magnitude > this.smoothedBins[i] ? this.smoothingFactor : release;
+			const smoothed = this.smoothedBins[i] * (1 - factor) + magnitude * factor;
+			this.smoothedBins[i] = Number.isFinite(smoothed) ? smoothed : 0;
 		}
+	}
+
+	emitAnalysis() {
+		this.emit('analysis', {
+			frequencyBins: [...this.smoothedBins],
+			amplitude: Number.isFinite(this.smoothedAmplitude)
+				? this.smoothedAmplitude
+				: 0,
+		});
+	}
+
+	// Convert a PCM chunk to mono samples in [-1, 1]. Stereo is averaged.
+	readSamples(chunk) {
+		const samples = [];
+		if (this.detectedFormat === 'float32') {
+			for (let i = 0; i + 8 <= chunk.length; i += 8) {
+				const leftSample = chunk.readFloatLE(i);
+				const rightSample = chunk.readFloatLE(i + 4);
+				const avgSample = (leftSample + rightSample) / 2;
+				if (Number.isFinite(avgSample)) {
+					samples.push(avgSample);
+				}
+			}
+		} else {
+			for (let i = 0; i + 4 <= chunk.length; i += 4) {
+				const leftSample = chunk.readInt16LE(i);
+				const rightSample = chunk.readInt16LE(i + 2);
+				samples.push((leftSample + rightSample) / 65536);
+			}
+		}
+		return samples;
 	}
 
 	calculateAmplitude(samples) {
@@ -240,7 +188,7 @@ export class AudioAnalyzer extends EventEmitter {
 		// Calculate RMS amplitude
 		let sum = 0;
 		for (const sample of samples) {
-			if (isFinite(sample)) {
+			if (Number.isFinite(sample)) {
 				sum += sample * sample;
 			}
 		}
@@ -250,8 +198,10 @@ export class AudioAnalyzer extends EventEmitter {
 		const normalizedAmplitude = Math.min(rms * 15, 1);
 
 		// Smooth the amplitude
-		const smoothed = this.smoothedAmplitude * (1 - this.smoothingFactor) + normalizedAmplitude * this.smoothingFactor;
-		this.smoothedAmplitude = isFinite(smoothed) ? smoothed : 0;
+		const smoothed =
+			this.smoothedAmplitude * (1 - this.smoothingFactor) +
+			normalizedAmplitude * this.smoothingFactor;
+		this.smoothedAmplitude = Number.isFinite(smoothed) ? smoothed : 0;
 	}
 
 	reset() {
@@ -259,7 +209,23 @@ export class AudioAnalyzer extends EventEmitter {
 		this.smoothedBins = new Array(this.numBins).fill(0);
 		this.amplitude = 0;
 		this.smoothedAmplitude = 0;
-		this.detectedFormat = null; // Reset format detection cache
+		this.detectedFormat = 'int16';
 		this.processedChunks = 0;
 	}
+}
+
+function makeHann(size) {
+	return Array.from(
+		{ length: size },
+		(_, n) => 0.5 * (1 - Math.cos((2 * Math.PI * n) / (size - 1))),
+	);
+}
+
+function maxAbs(samples) {
+	let max = 0;
+	for (let i = 0; i < samples.length; i++) {
+		const abs = Math.abs(samples[i]);
+		if (abs > max) max = abs;
+	}
+	return max;
 }

@@ -1,0 +1,382 @@
+/* Semantic palette — every colour in this sheet reads one of these vars.
+ * A theme is nothing but a set of assignments (see body.theme-terminal
+ * below); no per-rule colour overrides anywhere. */
+:root {
+	--fg: white;
+	--bg: #332532;
+	--accent: #f87a52;
+	--muted: gray;
+	--playing: #9ece6a;
+	--sel-bg: #f87a52;
+	--sel-fg: black;
+	--border: #f87a52;
+}
+
+* {
+	box-sizing: border-box;
+}
+
+/* Layout: fixed header + fixed footer, body padding reserves their space.
+ * body's min-height keeps the document at least one viewport tall so the
+ * engine takes over the screen from row 0 (prompt pushed to scrollback) and
+ * the fixed bars stay pinned; shorter content would leave the frame anchored
+ * below the prompt and the fixed footer would paint past the screen bottom.
+ * body's padding-top clears the 1px header. */
+body {
+	min-height: 100vh;
+	padding: 1px 0 3px;
+}
+
+#header {
+	position: fixed;
+	top: 0;
+	right: 0;
+	left: 0;
+	height: 1px;
+	display: flex;
+	flex-direction: row;
+	justify-content: space-between;
+	padding: 0 1ch;
+	background-color: var(--bg);
+	color: var(--fg);
+	/* Chrome is not selectable text (TermDOM user-select) */
+	user-select: none;
+}
+
+#brand {
+	margin-right: 2ch;
+	font-weight: bold;
+	color: var(--accent);
+}
+
+#headerInfo {
+	margin-left: auto;
+	color: var(--muted);
+}
+
+.tabbar {
+	/*display: flex;
+	justify-content: between;*/
+}
+
+.tab {
+	margin: 0 1ch 0 0;
+	border: none;
+	padding: 0;
+	background-color: var(--bg);
+	color: var(--muted);
+}
+
+.tab.active {
+	color: var(--accent);
+}
+
+#content {
+	/*margin: 1px 0 3px;*/
+	padding: 0 1ch;
+	overflow: hidden;
+	border: 1px solid var(--border);
+	border-radius: 3px;
+}
+
+#footer {
+	position: fixed;
+	bottom: 0;
+	left: 0;
+	right: 0;
+	height: 3px;
+	display: flex;
+	flex-direction: column;
+	padding: 0 1ch;
+	background-color: var(--bg);
+	color: var(--muted);
+	/* Chrome is not selectable text (TermDOM user-select) */
+	user-select: none;
+}
+
+/* Key hints: TermDOM's UA style is bold + underline; keys are accelerators,
+ * not links — keep the weight, drop the underline. */
+kbd {
+	text-decoration: none;
+}
+
+#footer div {
+	overflow: hidden;
+}
+
+#status {
+	color: var(--fg);
+}
+
+/* Panels: only the active one is visible (display toggle, no rebuild).
+ * Bounded height + overflow turns each panel into the engine's scroll
+ * container: wheel chains to it, scrollTop clamps against the spacers, and
+ * the document camera never moves (no footer desync). 100vh minus body
+ * padding (1+3) and #content border (2) keeps the document exactly one
+ * viewport tall — the min-height invariant in body's rule. */
+.panel {
+	display: none;
+	/*border: 1px solid var(--accent);
+	border-radius: 3px;*/
+	padding: 0 1ch;
+	overflow-x: hidden;
+	overflow-y: scroll;
+}
+
+.panel.active {
+	display: block;
+	height: calc(100vh - 6px);
+}
+
+.panel-title {
+	color: var(--accent);
+	margin: 0 0 1px;
+}
+
+/* Library panel: a sub-tab row of views is pinned above the list, so the
+ * panel's scroll-container role moves to the inner .panel-scroll wrapper
+ * (flex-sized inside the same bounded panel height — the document stays
+ * exactly one viewport tall). The scroll listeners and the wheel edge guard
+ * in controller.js resolve the wrapper for this panel. */
+.panel-library {
+	flex-direction: column;
+	overflow: hidden;
+}
+
+.panel-library.active {
+	display: flex;
+}
+
+.subtabs {
+	flex: none;
+	margin: 0 0 1px;
+	overflow: hidden;
+	user-select: none;
+}
+
+.subtab {
+	/* No margin: the bracket glyphs already delimit adjacent buttons, and
+	 * the narrower row keeps the view set on one line at 80 columns */
+	border: none;
+	padding: 0;
+	background-color: var(--bg);
+	color: var(--muted);
+}
+
+.subtab.active {
+	color: var(--accent);
+}
+
+.panel-scroll {
+	flex: 1 1 auto;
+	min-height: 0;
+	overflow-x: hidden;
+	overflow-y: scroll;
+}
+
+/* Lists: every item is exactly one row (nowrap + clip) so the virtualized
+ * window math in controller.js can assume fixed-height rows. The clip carries
+ * an ellipsis so a long name reads as truncated; TermDOM draws that marker in
+ * this element's own cell, so it follows the theme (--sel-fg on a selected
+ * row) with no extra colour. */
+.list-item {
+	padding: 0 1ch;
+	color: var(--fg);
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	/* A row is an interactive target, not prose: double/triple click must not
+	 * paint a text selection over it (TermDOM 0.1.9 word/paragraph select).
+	 * Copyable text (browser path, playlist info) lives in .panel-title. */
+	user-select: none;
+}
+
+/* .list-spacer: plain div, height set inline by the windowed renderer
+ * (px == terminal rows). No rule needed — see controller.js. */
+
+.list-item.selected,
+.list-item.selected span {
+	background-color: var(--sel-bg);
+	color: var(--sel-fg);
+}
+
+.list-item.current {
+	color: var(--playing);
+}
+
+.list-item.selected.current {
+	color: var(--sel-fg);
+}
+
+.list-item.mp3 {
+	color: var(--playing);
+}
+
+.list-item.selected.mp3 {
+	color: var(--sel-fg);
+}
+
+/* Main panel: ID would out-rank .panel/.panel.active, breaking tab hiding */
+.panel-main {
+	flex-direction: column;
+	align-items: center;
+}
+
+.panel-main.active {
+	display: flex;
+}
+
+/* Album art: a plain wrapper carries border + side padding (the engine's
+ * box model is unreliable on replaced elements); it holds one cellgrid
+ * <canvas> (album art) and one 2d <canvas> (visualizer), toggled via
+ * .hidden — never both visible, so each fills the box at 100%.
+ * The controller sets the wrapper's width/height inline: width snug around
+ * the art, height every row the panel has left under the track meta — no
+ * flex-grow, whose unknown stretched height would make the canvas grid
+ * unpredictable (the art is drawn centered at its fitted size instead).
+ * Cellgrid fillText defaults to the element's color. */
+.art {
+	color: var(--muted);
+	border: 1px solid var(--border);
+	border-radius: 3px;
+	padding: 0 1px;
+}
+
+.art canvas {
+	display: block;
+	width: 100%;
+	height: 100%;
+}
+
+/* Beats .art canvas's display: block — .hidden alone is less specific */
+.art canvas.hidden {
+	display: none;
+}
+
+.meta {
+	margin: 1px 0;
+	flex-grow: 0;
+}
+
+.meta-row {
+	display: flex;
+	gap: 1ch;
+}
+
+/* Two-column track info: column blocks give column 2 a fixed start */
+.meta-cols {
+	display: flex;
+	gap: 3ch;
+}
+
+.meta-col {
+	display: flex;
+	flex-direction: column;
+}
+
+.meta-pair {
+	display: flex;
+	gap: 1ch;
+}
+
+.meta-label {
+	/* 7ch: "Artist" (longest label) + 1ch space */
+	width: 7ch;
+	color: var(--muted);
+}
+
+.meta-value {
+	color: var(--fg);
+}
+
+.placeholder {
+	color: var(--muted);
+	margin: 1px 0;
+}
+
+/* Utilities */
+.hidden {
+	display: none;
+}
+
+/* Toast overlay */
+.toast {
+	position: fixed;
+	top: 2px;
+	left: 0;
+	right: 0;
+	display: none;
+	justify-content: center;
+}
+
+.toast.show {
+	display: flex;
+}
+
+.toast-msg {
+	border: 1px solid var(--border);
+	background-color: var(--bg);
+	color: var(--fg);
+	padding: 0 2ch;
+}
+
+/* Terminal theme: settings-panel option that swaps the palette for CSS
+ * system colours resolved from the user's terminal palette (TermDOM).
+ * Pure variable assignment — same channel as every other theme, so adding
+ * a theme means adding one block like this plus a controller cycle entry.
+ * Selection uses Highlight/HighlightText: the engine expresses a Highlight
+ * background as inverse video, and the terminal resolves inverse with its
+ * own foreground/background — a true palette-derived selection pair. The
+ * descendant background rule above is what makes it work: background-color
+ * is not inherited and the engine derives the inverse attribute per element
+ * from its own computed background, so the text spans must carry it too
+ * (otherwise the row inverts but the text runs paint un-flipped). */
+body.theme-terminal {
+	--fg: CanvasText;
+	--bg: Canvas;
+	--accent: LinkText;
+	--muted: GrayText;
+	--playing: CanvasText;
+	--sel-bg: Highlight;
+	--sel-fg: HighlightText;
+	--border: GrayText;
+}
+
+/* Nord (nordtheme.github.io) — the 3rd-party palettes below follow the same
+ * pure-variable pattern; adding a theme is one block plus a controller
+ * cycle entry. Note: #000000 stores as 0 == engine "default fg", so dark
+ * selection foregrounds use the theme's bg colour instead of pure black. */
+body.theme-nord {
+	--fg: #eceff4;
+	--bg: #2e3440;
+	--accent: #88c0d0;
+	--muted: #7b88a1;
+	--playing: #a3be8c;
+	--sel-bg: #88c0d0;
+	--sel-fg: #2e3440;
+	--border: #81a1c1;
+}
+
+/* Dracula (draculatheme.com) */
+body.theme-dracula {
+	--fg: #f8f8f2;
+	--bg: #282a36;
+	--accent: #bd93f9;
+	--muted: #6272a4;
+	--playing: #50fa7b;
+	--sel-bg: #bd93f9;
+	--sel-fg: #282a36;
+	--border: #44475a;
+}
+
+/* Gruvbox dark (github.com/morhetz/gruvbox) */
+body.theme-gruvbox {
+	--fg: #ebdbb2;
+	--bg: #282828;
+	--accent: #fe8019;
+	--muted: #928374;
+	--playing: #b8bb26;
+	--sel-bg: #ebdbb2;
+	--sel-fg: #282828;
+	--border: #504945;
+}

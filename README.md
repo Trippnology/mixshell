@@ -4,6 +4,11 @@ TODO: Write a project description
 
 ## Installation
 
+**Requires Node.js 22.12.0 or newer.** This floor is declared in `engines` and is
+set by `commander`, not by Node itself — npm warns on install below it rather than
+failing, so an older Node usually installs fine and then breaks at runtime with a
+module error instead.
+
 TODO: Describe the installation process
 
 ## Usage

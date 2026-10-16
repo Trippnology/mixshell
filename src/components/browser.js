@@ -1,6 +1,6 @@
-import { EventEmitter } from 'events';
-import fs from 'fs';
-import path from 'path';
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import path from 'node:path';
 
 export class Browser extends EventEmitter {
 	constructor(initialDirectory) {
@@ -18,10 +18,7 @@ export class Browser extends EventEmitter {
 	loadDirectory(dirPath, skipHistory = false) {
 		try {
 			// Check if the directory exists
-			if (
-				!fs.existsSync(dirPath) ||
-				!fs.statSync(dirPath).isDirectory()
-			) {
+			if (!fs.existsSync(dirPath) || !fs.statSync(dirPath).isDirectory()) {
 				this.emit('error', `Invalid directory: ${dirPath}`);
 				return false;
 			}
@@ -51,8 +48,7 @@ export class Browser extends EventEmitter {
 			this.entries = items.map((item) => {
 				const isDirectory = item.isDirectory();
 				const fullPath = path.join(dirPath, item.name);
-				const isMP3 =
-					!isDirectory && item.name.toLowerCase().endsWith('.mp3');
+				const isMP3 = !isDirectory && item.name.toLowerCase().endsWith('.mp3');
 
 				return {
 					name: item.name,
