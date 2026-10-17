@@ -54,6 +54,7 @@ export const TAB_SHORTCUTS = {
 		['a', 'Add all'],
 	],
 	[SCREENS.SETTINGS]: [
+		['[ / ]', 'View'],
 		['↑/↓', 'Select'],
 		['Enter', 'Change'],
 	],

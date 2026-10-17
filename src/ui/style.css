@@ -133,17 +133,17 @@ kbd {
 	margin: 0 0 1px;
 }
 
-/* Library panel: a sub-tab row of views is pinned above the list, so the
- * panel's scroll-container role moves to the inner .panel-scroll wrapper
- * (flex-sized inside the same bounded panel height — the document stays
- * exactly one viewport tall). The scroll listeners and the wheel edge guard
- * in controller.js resolve the wrapper for this panel. */
-.panel-library {
+/* Sub-screen panels (issues/024): a sub-tab row is pinned above the list,
+ * so the panel's scroll-container role moves to the inner .panel-scroll
+ * wrapper (flex-sized inside the same bounded panel height — the document
+ * stays exactly one viewport tall). The scroll listeners and the wheel edge
+ * guard in listView.js resolve the wrapper for these panels. */
+.panel-subtabs {
 	flex-direction: column;
 	overflow: hidden;
 }
 
-.panel-library.active {
+.panel-subtabs.active {
 	display: flex;
 }
 

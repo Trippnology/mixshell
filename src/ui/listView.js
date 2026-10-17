@@ -20,14 +20,15 @@ export function createListView({
 	const el = makeEl(document);
 	const listWindows = new Map(); // container -> { first, top, scroll, items, selRow }
 
-	// Viewport budget in rows for a list container. The library panel spends
-	// its top rows on the pinned sub-tab bar; measured, not assumed, because
-	// the view labels can wrap on narrow terminals (px == rows in the engine).
+	// Viewport budget in rows for a list container. Sub-screen panels
+	// (library, settings — issues/024) spend their top rows on the pinned
+	// sub-tab bar; measured, not assumed, because the view labels can wrap
+	// on narrow terminals (px == rows in the engine).
 	function viewportRows(container) {
 		let chrome = 0;
-		if (container === els.libraryList) {
-			chrome =
-				Math.round(els.librarySubtabs.getBoundingClientRect().height) + 1;
+		const subtabs = container.closest('.panel')?.querySelector('.subtabs');
+		if (subtabs) {
+			chrome = Math.round(subtabs.getBoundingClientRect().height) + 1;
 		}
 		return Math.max(8, win.innerHeight - 6 - chrome);
 	}
@@ -144,31 +145,37 @@ export function createListView({
 	// Scroll-driven render. The engine applies the offset synchronously in the
 	// scrollTop setter and dispatches scroll after the paint, so scrollTop is
 	// final here — no microtask. Element scroll does not bubble (only the
-	// document's), hence one listener per scroll container; panels and the
-	// library wrapper are static markup, so nothing rebinds on tab switch.
-	// Reads scrollTop only. Items come from the last paintWindow; data
-	// changes go through render(). The listener reads the list's parent as
-	// the scroller, which is the panel everywhere except library (there: the
-	// .panel-scroll wrapper — the element this listener is on).
-	[...els.panels, els.libraryScroll].forEach((scrollEl) => {
-		scrollEl.addEventListener('scroll', () => {
-			const container = activeContainer();
-			if (!container) return;
-			const st = listWindows.get(container);
-			if (!st?.items) return;
-			const scroller = container.parentElement;
-			if (scroller.scrollTop === st.scroll) return;
-			st.scroll = scroller.scrollTop; // settle even without a repaint
-			const maxFirst = Math.max(0, st.items.length - viewportRows(container));
-			const first = Math.max(
-				0,
-				Math.min(maxFirst, Math.floor(scroller.scrollTop - st.top) - OVERSCAN),
-			);
-			if (first !== st.first) {
-				paintWindow(container, st.items, first);
-			}
-		});
-	});
+	// document's), hence one listener per scroll container; panels and
+	// .panel-scroll wrappers (sub-screen panels — issues/024) are static
+	// markup, so nothing rebinds on tab switch. Reads scrollTop only. Items
+	// come from the last paintWindow; data changes go through render(). The
+	// listener reads the list's parent as the scroller, which is the panel
+	// everywhere except the sub-screen panels (there: the .panel-scroll
+	// wrapper — the element this listener is on).
+	[...els.panels, ...document.querySelectorAll('.panel-scroll')].forEach(
+		(scrollEl) => {
+			scrollEl.addEventListener('scroll', () => {
+				const container = activeContainer();
+				if (!container) return;
+				const st = listWindows.get(container);
+				if (!st?.items) return;
+				const scroller = container.parentElement;
+				if (scroller.scrollTop === st.scroll) return;
+				st.scroll = scroller.scrollTop; // settle even without a repaint
+				const maxFirst = Math.max(0, st.items.length - viewportRows(container));
+				const first = Math.max(
+					0,
+					Math.min(
+						maxFirst,
+						Math.floor(scroller.scrollTop - st.top) - OVERSCAN,
+					),
+				);
+				if (first !== st.first) {
+					paintWindow(container, st.items, first);
+				}
+			});
+		},
+	);
 
 	return { render };
 }

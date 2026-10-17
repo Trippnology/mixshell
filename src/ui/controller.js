@@ -21,6 +21,7 @@ import {
 import { makeEl } from './dom.js';
 import { createLibraryPanel } from './libraryPanel.js';
 import { createListView } from './listView.js';
+import { createSettingsPanel } from './settingsPanel.js';
 import { Visualizer } from './visualizer.js';
 
 export function init(term, app, attachReady) {
@@ -42,10 +43,11 @@ export function init(term, app, attachReady) {
 		playlistInfo: $('#playlistInfo'),
 		playlistList: $('#playlistList'),
 		librarySubtabs: $('#librarySubtabs'),
-		libraryScroll: $('#libraryScroll'),
 		libraryPath: $('#libraryPath'),
 		libraryList: $('#libraryList'),
 		libraryEmpty: $('#libraryEmpty'),
+		settingsSubtabs: $('#settingsSubtabs'),
+		settingsPath: $('#settingsPath'),
 		settingsList: $('#settingsList'),
 		systemInfo: $('#systemInfo'),
 		debugList: $('#debugList'),
@@ -161,7 +163,7 @@ export function init(term, app, attachReady) {
 			case SCREENS.LIBRARY:
 				return libraryPanel.rows();
 			case SCREENS.SETTINGS:
-				return config.menu.map((entry) => ({ icon: '·', text: entry.name }));
+				return settingsPanel.rows();
 			case SCREENS.DEBUG:
 				return [...state.debugMessages].reverse().map((entry) => ({
 					icon: '',
@@ -230,6 +232,18 @@ export function init(term, app, attachReady) {
 		renderList: listView.render,
 	});
 
+	// --- Settings panel -----------------------------------------------------------
+	// Sub-screen grouping of config rows lives in settingsPanel.js
+	// (issues/024); rows + labels come from Config's settingsViews.
+	const settingsPanel = createSettingsPanel({
+		config,
+		els,
+		el,
+		getCursor: () => cursor(),
+		setCursor,
+		renderList: listView.render,
+	});
+
 	// Terminal cell aspect (0.2.1 measureCell — issues/018 resolution):
 	// measureCell never returns the engine's 8×16 guess — it resolves null
 	// until the attach settles and when there is no answer, so the 2.0
@@ -281,7 +295,7 @@ export function init(term, app, attachReady) {
 				libraryPanel.render();
 				break;
 			case SCREENS.SETTINGS:
-				renderSettings();
+				settingsPanel.render();
 				break;
 			case SCREENS.DEBUG:
 				renderDebug();
@@ -395,10 +409,6 @@ export function init(term, app, attachReady) {
 			`Shuffle: ${playlist.shuffle ? 'ON' : 'OFF'} ` +
 			`Repeat: ${playlist.repeat ? 'ON' : 'OFF'}`;
 		listView.render(els.playlistList, listItems());
-	}
-
-	function renderSettings() {
-		listView.render(els.settingsList, listItems());
 	}
 
 	function renderDebug() {
@@ -589,12 +599,13 @@ export function init(term, app, attachReady) {
 		}
 	}
 
-	// Keyed on the selected config.menu entry's path, not the positional
-	// index — positional cases break silently when rows reorder.
-	function applySetting(index) {
-		const entry = config.menu[index];
-		if (!entry) return;
-		switch (entry.path) {
+	// Keyed on the selected settings row's path (settingsPanel resolves it
+	// through the active sub-screen), not the positional index — positional
+	// cases break silently when rows reorder.
+	function applySetting() {
+		const path = settingsPanel.selectedPath();
+		if (!path) return;
+		switch (path) {
 			case 'default_dir':
 				config.set('mediaDirectory', browser.currentDirectory);
 				config.save();
@@ -800,7 +811,9 @@ export function init(term, app, attachReady) {
 				break;
 
 			case SCREENS.SETTINGS:
-				if (key === KEYS.SELECT) applySetting(cursor());
+				if (key === '[') settingsPanel.cycleView(-1);
+				else if (key === ']') settingsPanel.cycleView(1);
+				else if (key === KEYS.SELECT) applySetting();
 				break;
 		}
 

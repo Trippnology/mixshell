@@ -48,30 +48,56 @@ export class Config {
 		return value;
 	}
 
-	// Settings-panel rows: [path, label]. Interpolated labels re-evaluate
-	// on each menu access, so cycled values show up on the next render.
-	get menu() {
+	// Settings sub-screens (issues/024): grouped rows per view. Rows are
+	// [path, name] pairs; interpolated labels re-evaluate on each access, so
+	// cycled values show up on the next render. Paths key the applySetting
+	// switch, not positions.
+	get settingsViews() {
 		return [
-			['default_dir', 'Set default directory'],
-			['theme', `Theme: ${this.get('theme')}`],
-			['audio_engine', `Audio Engine: ${this.get('audioEngine')}`],
-			['albumart_style', `Album Art Style: ${this.get('albumArtStyle')}`],
-			[
-				'visualizer_quality',
-				`Visualizer Quality: ${this.get('visualizerQuality')}`,
-			],
-			['visualizer_fps', `Visualizer FPS: ${this.get('visualizerFPS')}`],
-			[
-				'visualizer_smoothing',
-				`Visualizer Smoothing: ${this.get('visualizerSmoothing')}`,
-			],
-			['show_fps', `FPS Counter: ${this.get('showFPS') ? 'ON' : 'OFF'}`],
-			['library_rescan', 'Rescan Library Now'],
-			['library_dirs', `Library Dirs: ${this.get('libraryDirs').length}`],
-			[
-				'library_scan_start',
-				`Scan on Start: ${this.get('libraryScanOnStart') ? 'ON' : 'OFF'}`,
-			],
-		].map(([path, name]) => ({ path, name }));
+			{
+				key: 'general',
+				label: 'General',
+				rows: [
+					['default_dir', 'Set default directory'],
+					['audio_engine', `Audio Engine: ${this.get('audioEngine')}`],
+				],
+			},
+			{
+				key: 'ui',
+				label: 'UI',
+				rows: [
+					['theme', `Theme: ${this.get('theme')}`],
+					['albumart_style', `Album Art Style: ${this.get('albumArtStyle')}`],
+				],
+			},
+			{
+				key: 'visualizer',
+				label: 'Visualiser',
+				rows: [
+					[
+						'visualizer_quality',
+						`Visualizer Quality: ${this.get('visualizerQuality')}`,
+					],
+					['visualizer_fps', `Visualizer FPS: ${this.get('visualizerFPS')}`],
+					[
+						'visualizer_smoothing',
+						`Visualizer Smoothing: ${this.get('visualizerSmoothing')}`,
+					],
+					['show_fps', `FPS Counter: ${this.get('showFPS') ? 'ON' : 'OFF'}`],
+				],
+			},
+			{
+				key: 'library',
+				label: 'Library',
+				rows: [
+					['library_rescan', 'Rescan Library Now'],
+					[
+						'library_scan_start',
+						`Scan on Start: ${this.get('libraryScanOnStart') ? 'ON' : 'OFF'}`,
+					],
+					['library_dirs', `Library Dirs: ${this.get('libraryDirs').length}`],
+				],
+			},
+		];
 	}
 }

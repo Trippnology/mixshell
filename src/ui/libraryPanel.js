@@ -1,4 +1,5 @@
 import { LIB_SMART, LIBRARY_VIEWS } from '../components/library.js';
+import { createSubtabs } from './subtabs.js';
 
 // Library panel: views, drill navigation and the search input; listing
 // data comes from the Library component's SQLite backend (issues/023).
@@ -13,7 +14,6 @@ export function createLibraryPanel({
 	renderList,
 }) {
 	const lib = {
-		viewIndex: 0,
 		// Drilled levels: { label, rows, cursor } — the track list snapshots
 		// at descend time; cursor is the position to restore when this level
 		// becomes visible again. rootCursor plays that role for the view root
@@ -23,8 +23,9 @@ export function createLibraryPanel({
 	};
 	let libQuery = '';
 
+	// The active view lives entirely in the subtabs factory; this re-reads it.
 	function libView() {
-		return LIBRARY_VIEWS[lib.viewIndex];
+		return LIBRARY_VIEWS[subtabs.active()];
 	}
 
 	function trackRows(tracks) {
@@ -99,14 +100,6 @@ export function createLibraryPanel({
 		setCursor(parent ? parent.cursor : lib.rootCursor);
 	}
 
-	function setLibView(index) {
-		lib.viewIndex = (index + LIBRARY_VIEWS.length) % LIBRARY_VIEWS.length;
-		lib.stack = [];
-		lib.rootCursor = 0;
-		setCursor(0);
-		render();
-	}
-
 	function openEntry() {
 		const row = libraryLevel().rows[getCursor()];
 		if (!row) return;
@@ -126,9 +119,7 @@ export function createLibraryPanel({
 	function render() {
 		const level = libraryLevel();
 		const viewKey = libView().key;
-		els.librarySubtabs.querySelectorAll('.subtab').forEach((sub) => {
-			sub.classList.toggle('active', sub.dataset.view === viewKey);
-		});
+		subtabs.render();
 		els.libraryPath.textContent = `Library › ${level.label}`;
 		els.libraryEmpty.textContent =
 			viewKey === 'search'
@@ -142,13 +133,19 @@ export function createLibraryPanel({
 		renderList(els.libraryList, level.rows);
 	}
 
-	// Library sub-tab row: static buttons like the header tabs; click or
-	// the [ / ] keys switch views (render keeps .active in step).
-	LIBRARY_VIEWS.forEach((view, index) => {
-		const sub = el('button', 'subtab', view.label);
-		sub.dataset.view = view.key;
-		sub.addEventListener('click', () => setLibView(index));
-		els.librarySubtabs.appendChild(sub);
+	// Library sub-tab row (shared factory, issues/024): click or the [ / ]
+	// keys switch views; render() keeps .active in step. Every switch —
+	// click or key — drops the drill stack and parks the cursor.
+	const subtabs = createSubtabs({
+		views: LIBRARY_VIEWS,
+		el,
+		mount: els.librarySubtabs,
+		onChange: () => {
+			lib.stack = [];
+			lib.rootCursor = 0;
+			setCursor(0);
+			render();
+		},
 	});
 
 	// Search input mode: printable keys build the query instead of firing
@@ -188,7 +185,7 @@ export function createLibraryPanel({
 		rows: () => libraryLevel().rows,
 		isSearchRoot,
 		searchKey,
-		cycleView: (delta) => setLibView(lib.viewIndex + delta),
+		cycleView: (delta) => subtabs.cycle(delta),
 		ascend,
 		openEntry,
 		addAll,
