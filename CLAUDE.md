@@ -11,11 +11,11 @@ MixShell is a console-based music player (TUI) built with Node.js. It provides a
 ```bash
 # Run the application
 npm start
-node index.js
+node src/index.js
 
 # Run with specific media directory or playlist
-node index.js -d /path/to/music
-node index.js -p ./playlist.json
+node src/index.js -d /path/to/music
+node src/index.js -p ./playlist.json
 
 # Run tests
 npm test
@@ -41,7 +41,7 @@ npm run lint:fix
 
 ### Component Initialization Flow
 
-The application follows a strict initialization order in `index.js`:
+The application follows a strict initialization order in `src/index.js`:
 
 1. **Config** - Loaded first, provides defaults for other components
 2. **Playlist** - Created with no dependencies

@@ -1,13 +1,13 @@
 #!/usr/bin/env node
 
-import './src/alsa-setup.js';
+import './alsa-setup.js';
 import { Command } from 'commander';
-import { Browser } from './src/components/browser.js';
-import { Config } from './src/components/config.js';
-import { Library } from './src/components/library.js';
-import { Player } from './src/components/player.js';
-import { Playlist } from './src/components/playlist.js';
-import { startUI } from './src/ui/app.js';
+import { Browser } from './components/browser.js';
+import { Config } from './components/config.js';
+import { Library } from './components/library.js';
+import { Player } from './components/player.js';
+import { Playlist } from './components/playlist.js';
+import { startUI } from './ui/app.js';
 
 // Initialize the program
 const program = new Command();
