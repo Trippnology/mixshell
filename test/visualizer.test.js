@@ -285,6 +285,11 @@ describe('visualizer pipeline', () => {
 			assert.strictEqual(colsTouched.size, cols);
 			assert(Math.min(...colsTouched) === 0, 'leftmost column drawn');
 			assert(Math.max(...colsTouched) === cols - 1, 'rightmost column drawn');
+			// Full-scale samples must stay inside the grid (amp = mid - 1)
+			assert(
+				grid.fills.every((f) => f.y >= 0 && f.y + f.h <= grid.rows),
+				'paint outside the grid',
+			);
 			// Subsequent updates trim the buffer to the visible window
 			v.update({ frequencyBins: [], amplitude: 1 });
 			assert(v.waveformBuffer.length <= cols);

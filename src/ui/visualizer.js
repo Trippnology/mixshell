@@ -162,7 +162,7 @@ export class Visualizer {
 	// so the body reads solid.
 	drawWaveformCells(grid, colors) {
 		grid.clearRect(0, 0, grid.cols, grid.rows);
-		if (this.waveformBuffer.length === 0) {
+		if (this.waveformBuffer.length === 0 || grid.rows < 3) {
 			return;
 		}
 
@@ -171,7 +171,9 @@ export class Visualizer {
 		// converges an update later than the draw.
 		const buffer = this.waveformBuffer.slice(-this.maxWaveformWidth);
 		const mid = Math.floor(grid.rows / 2);
-		const amp = mid; // keep one clear row above and below at full scale
+		// amp = mid - 1: a full-scale column spans mid-amp..mid+amp, and
+		// amp = mid would paint one row past the grid (rows+1 tall body).
+		const amp = mid - 1;
 		const n = buffer.length;
 		for (let i = 0; i < n; i++) {
 			const col = grid.cols - n + i;
