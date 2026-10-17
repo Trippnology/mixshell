@@ -64,7 +64,7 @@ All core components use EventEmitter for loose coupling and event-driven communi
 
 - **UI** (`src/ui/`): TermDOM-based interface (`@b9g/termdom`). `app.js` bootstraps (loads `index.html` + `style.css`, attaches terminal); `controller.js` orchestrates (events, keys, panel rendering, tab/cursor state); `listView.js` owns windowed lists (windowing, per-container scroll listeners, wheel edge guard); `artPane.js` owns the art/viz canvas pipeline (cellgrid, art fit + paint, viz frames, FPS overlay); `libraryPanel.js` owns the library view stack, drill navigation and search input; `ui/constants.js` holds UI data (TABS, VIZ_MODES, VIZ_BARS, shortcuts, THEMES, ART_STYLES, OVERSCAN/EDGE); `visualizer.js` renders the viz modes; `dom.js` exposes `makeEl(document)`. Header with tabs, panel content area, footer with global + tab-local shortcuts and playback status — all in normal flow (see TermDOM notes). Tabs switch via keys 1-6 or mouse click; the library panel carries a second, inner row of view tabs (Artists/Albums/Genres/Years/Most Played/Recently Added/Recently Played/Search) switched with `[`/`]` or click.
 
-- **Config** (`src/components/config.js`): Uses `fs-jetpack` for file operations. Persists user settings to `config.json`.
+- **Config** (`src/components/config.js`): Uses `node:fs` + JSON for file operations. Persists user settings to `config.json`.
 
 ### Screens and Keyboard Shortcuts
 
@@ -139,8 +139,8 @@ Key external libraries:
 - **@b9g/termdom** - Terminal UI (DOM API + CSS rendered to terminal)
 - **@ffmpeg-installer/ffmpeg** - Static ffmpeg binary (all-format decode backend)
 - **speaker** - Audio output (platform-specific, may require native compilation)
-- **fs-jetpack** - Enhanced filesystem operations
 - **commander** - CLI argument parsing
+- **fs-jetpack** - ~~Enhanced filesystem operations~~ removed (node:fs + JSON covers it)
 - **jimp** - ~~Album art decoding~~ removed (0.2.0 native `<img>`/cellgrid rendering replaced it)
 - **id3js** - ID3 tag reading
 

@@ -1,7 +1,6 @@
 import { EventEmitter } from 'node:events';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-
-import jetpack from 'fs-jetpack';
 
 import { isAudioFile } from '../constants.js';
 
@@ -27,20 +26,13 @@ export class Playlist extends EventEmitter {
 	}
 
 	get menu() {
-		return this.tracks.map((track, index) => ({
-			name: track.name,
-			path: track.path,
-			isDirectory: false,
-			isAudio: true,
-			isPlaylistItem: true,
-			playlistIndex: index,
-		}));
+		return this.tracks.map((track) => ({ name: track.name }));
 	}
 
 	load(filePath) {
 		try {
-			if (jetpack.exists(filePath)) {
-				const data = jetpack.read(filePath, 'json');
+			if (existsSync(filePath)) {
+				const data = JSON.parse(readFileSync(filePath, 'utf8'));
 				this.tracks = data.tracks || [];
 				this.emit('updated');
 			}
@@ -51,7 +43,10 @@ export class Playlist extends EventEmitter {
 
 	save(filePath) {
 		try {
-			jetpack.write(filePath, { tracks: this.tracks });
+			writeFileSync(
+				filePath,
+				`${JSON.stringify({ tracks: this.tracks }, null, 2)}\n`,
+			);
 		} catch (error) {
 			console.error('Error saving playlist:', error);
 		}

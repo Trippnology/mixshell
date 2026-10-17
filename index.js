@@ -47,19 +47,6 @@ const library = new Library();
 // Initialize UI with all components
 const ui = await startUI({ player, playlist, browser, config, library });
 
-// Handle IPC messages from parent process (if running via launcher)
-if (process.send) {
-	ui.log('IPC channel active - stderr messages will be filtered');
-
-	process.on('message', (msg) => {
-		if (msg.type === 'stderr-filtered') {
-			ui.log(msg.message);
-		}
-	});
-} else {
-	ui.log('No IPC channel - running in direct mode (stderr filtering disabled)');
-}
-
 // Handle process exit
 process.on('SIGINT', () => {
 	ui.cleanup();

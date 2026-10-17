@@ -11,8 +11,7 @@
 		"node": ">=22.12.0"
 	},
 	"scripts": {
-		"start": "node start.js",
-		"start:direct": "node index.js",
+		"start": "node index.js",
 		"test": "mocha",
 		"lint": "biome check .",
 		"lint:fix": "biome check --write ."
@@ -31,7 +30,6 @@
 		"@ffmpeg-installer/ffmpeg": "1.1.0",
 		"commander": "15.0.0",
 		"fft.js": "4.0.4",
-		"fs-jetpack": "5.1.0",
 		"music-metadata": "11.14.0",
 		"speaker": "0.5.5"
 	},

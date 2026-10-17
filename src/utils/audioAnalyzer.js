@@ -27,7 +27,6 @@ export class AudioAnalyzer extends EventEmitter {
 		this.buffer = [];
 		this.smoothedBins = new Array(this.numBins).fill(0);
 
-		this.amplitude = 0;
 		this.smoothedAmplitude = 0;
 
 		this.smoothingFactor = this.config?.get('visualizerSmoothing') ?? 0.3;
@@ -42,8 +41,6 @@ export class AudioAnalyzer extends EventEmitter {
 		// before the first data chunk; the ffmpeg engine fixes s16le by
 		// construction, so this default is now a constant of our pipeline.
 		this.detectedFormat = 'int16';
-
-		this.processedChunks = 0;
 
 		this.updateQualitySettings();
 	}
@@ -100,8 +97,6 @@ export class AudioAnalyzer extends EventEmitter {
 	 * @param {Buffer} chunk - PCM audio data from decoder
 	 */
 	process(chunk) {
-		this.processedChunks++;
-
 		const samples = this.readSamples(chunk);
 		if (samples.length === 0) return;
 
@@ -248,10 +243,8 @@ export class AudioAnalyzer extends EventEmitter {
 	reset() {
 		this.buffer = [];
 		this.smoothedBins = new Array(this.numBins).fill(0);
-		this.amplitude = 0;
 		this.smoothedAmplitude = 0;
 		this.detectedFormat = 'int16';
-		this.processedChunks = 0;
 	}
 }
 

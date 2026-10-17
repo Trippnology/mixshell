@@ -114,42 +114,6 @@ export class Browser extends EventEmitter {
 		return !relative.startsWith('..');
 	}
 
-	selectEntry(index) {
-		if (index >= 0 && index < this.entries.length) {
-			this.selectedIndex = index;
-			this.emit('selectionChanged', this.entries[index]);
-			return this.entries[index];
-		}
-		return null;
-	}
-
-	selectNext() {
-		return this.selectEntry(
-			this.selectedIndex < this.entries.length - 1
-				? this.selectedIndex + 1
-				: this.selectedIndex,
-		);
-	}
-
-	selectPrevious() {
-		return this.selectEntry(
-			this.selectedIndex > 0 ? this.selectedIndex - 1 : 0,
-		);
-	}
-
-	selectPageDown(pageSize) {
-		const newIndex = Math.min(
-			this.selectedIndex + pageSize,
-			this.entries.length - 1,
-		);
-		return this.selectEntry(newIndex);
-	}
-
-	selectPageUp(pageSize) {
-		const newIndex = Math.max(this.selectedIndex - pageSize, 0);
-		return this.selectEntry(newIndex);
-	}
-
 	getSelected() {
 		return this.entries[this.selectedIndex] || null;
 	}

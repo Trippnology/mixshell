@@ -261,12 +261,10 @@ export function init(term, app, attachReady) {
 		});
 
 	// Terminal resize: the art/viz box is budgeted from win.innerWidth/
-	// innerHeight, so re-render main to refit it (drawViz refits itself via
-	// the window-key check; renderArt refits via applyArtSize).
-	win.addEventListener('resize', () => {
-		if (state.activeTab === SCREENS.MAIN) renderMain();
-	});
-
+	// innerHeight, so re-render to refit it (drawViz refits itself via the
+	// window-key check; renderArt refits via applyArtSize). The body
+	// ResizeObserver below covers this — body is min-height: 100vh, so it
+	// resizes with the terminal.
 	function render() {
 		renderStatus();
 		switch (state.activeTab) {

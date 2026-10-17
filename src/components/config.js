@@ -1,4 +1,5 @@
-import jetpack from 'fs-jetpack';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
+
 import { CONFIG_FILE, DEFAULT_CONFIG } from '../constants.js';
 
 export class Config {
@@ -8,8 +9,8 @@ export class Config {
 
 	load() {
 		try {
-			if (jetpack.exists(CONFIG_FILE)) {
-				const configData = jetpack.read(CONFIG_FILE, 'json');
+			if (existsSync(CONFIG_FILE)) {
+				const configData = JSON.parse(readFileSync(CONFIG_FILE, 'utf8'));
 				this.data = { ...DEFAULT_CONFIG, ...configData };
 			} else {
 				this.save(); // Create default config file if it doesn't exist
@@ -22,7 +23,7 @@ export class Config {
 
 	save() {
 		try {
-			jetpack.write(CONFIG_FILE, this.data);
+			writeFileSync(CONFIG_FILE, `${JSON.stringify(this.data, null, 2)}\n`);
 		} catch (error) {
 			console.error('Error saving config:', error);
 		}
@@ -47,59 +48,24 @@ export class Config {
 		return value;
 	}
 
+	// Settings-panel rows: [path, label]. Interpolated labels re-evaluate
+	// on each menu access, so cycled values show up on the next render.
 	get menu() {
 		return [
-			{
-				name: 'Set default directory',
-				path: 'default_dir',
-				isDirectory: false,
-				isSetting: true,
-			},
-			{
-				name: `Theme: ${this.get('theme')}`,
-				path: 'theme',
-				isDirectory: false,
-				isSetting: true,
-			},
-			{
-				name: `Audio Engine: ${this.get('audioEngine')}`,
-				path: 'audio_engine',
-				isDirectory: false,
-				isSetting: true,
-			},
-			{
-				name: `Album Art Style: ${this.get('albumArtStyle')}`,
-				path: 'albumart_style',
-				isDirectory: false,
-				isSetting: true,
-			},
-			// Phase 2.3: Visualizer quality setting
-			{
-				name: `Visualizer Quality: ${this.get('visualizerQuality')}`,
-				path: 'visualizer_quality',
-				isDirectory: false,
-				isSetting: true,
-			},
-			// Phase 2.3: Visualizer FPS setting
-			{
-				name: `Visualizer FPS: ${this.get('visualizerFPS')}`,
-				path: 'visualizer_fps',
-				isDirectory: false,
-				isSetting: true,
-			},
-			// Phase 2.3: Visualizer smoothing setting
-			{
-				name: `Visualizer Smoothing: ${this.get('visualizerSmoothing')}`,
-				path: 'visualizer_smoothing',
-				isDirectory: false,
-				isSetting: true,
-			},
-			{
-				name: `FPS Counter: ${this.get('showFPS') ? 'ON' : 'OFF'}`,
-				path: 'show_fps',
-				isDirectory: false,
-				isSetting: true,
-			},
-		];
+			['default_dir', 'Set default directory'],
+			['theme', `Theme: ${this.get('theme')}`],
+			['audio_engine', `Audio Engine: ${this.get('audioEngine')}`],
+			['albumart_style', `Album Art Style: ${this.get('albumArtStyle')}`],
+			[
+				'visualizer_quality',
+				`Visualizer Quality: ${this.get('visualizerQuality')}`,
+			],
+			['visualizer_fps', `Visualizer FPS: ${this.get('visualizerFPS')}`],
+			[
+				'visualizer_smoothing',
+				`Visualizer Smoothing: ${this.get('visualizerSmoothing')}`,
+			],
+			['show_fps', `FPS Counter: ${this.get('showFPS') ? 'ON' : 'OFF'}`],
+		].map(([path, name]) => ({ path, name }));
 	}
 }
