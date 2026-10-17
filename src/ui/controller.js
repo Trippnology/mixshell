@@ -1,75 +1,27 @@
-import { appendFileSync } from 'node:fs';
-
-import { LIBRARY_VIEWS } from '../components/library.js';
-import { KEYS, SCREENS, SEEK_STEP } from '../constants.js';
+import {
+	FPS_OPTIONS,
+	KEYS,
+	SCREENS,
+	SEEK_STEP,
+	SMOOTHING_OPTIONS,
+} from '../constants.js';
 import { AudioAnalyzer } from '../utils/audioAnalyzer.js';
-import { cellAspect, sampleCells, sniffImageMime } from '../utils/cellart.js';
+import { DBG } from '../utils/debug.js';
+import { formatTime } from '../utils/format.js';
+import { createArtPane } from './artPane.js';
+import {
+	ART_STYLES,
+	GLOBAL_SHORTCUTS,
+	TAB_SHORTCUTS,
+	TABS,
+	THEMES,
+	VIZ_BARS,
+	VIZ_MODES,
+} from './constants.js';
+import { makeEl } from './dom.js';
+import { createLibraryPanel } from './libraryPanel.js';
+import { createListView } from './listView.js';
 import { Visualizer } from './visualizer.js';
-
-const DBG = (msg) => {
-	if (process.env.MIXSHELL_DEBUG_FILE) {
-		appendFileSync(process.env.MIXSHELL_DEBUG_FILE, `${Date.now()} ${msg}\n`);
-	}
-};
-
-const TABS = [
-	SCREENS.MAIN,
-	SCREENS.BROWSER,
-	SCREENS.PLAYLIST,
-	SCREENS.LIBRARY,
-	SCREENS.SETTINGS,
-	SCREENS.DEBUG,
-];
-const VIZ_MODES = ['bars', 'waveform', 'minimal', 'albumart'];
-
-// Visualizer quality vocabulary. Analysis half (fftSize per level) lives
-// in the analyzer's QUALITY_PRESETS; the render half is here: bar count
-// per level (the keys are the quality levels), passed to
-// visualizer.setMaxBars().
-const VIZ_BARS = { low: 16, medium: 32, high: 64 };
-
-const GLOBAL_SHORTCUTS = [
-	['Space', 'Play/Pause'],
-	['s', 'Stop'],
-	['n/p', 'Next/Prev'],
-	['1-6', 'Tabs'],
-	['q', 'Quit'],
-];
-
-const TAB_SHORTCUTS = {
-	[SCREENS.MAIN]: [
-		['v', 'Visualizer'],
-		['↑/↓', 'Volume'],
-		['←/→', 'Seek ±5s'],
-	],
-	[SCREENS.BROWSER]: [
-		['↑/↓', 'Select'],
-		['Enter', 'Open'],
-		['←', 'Back'],
-		['a', 'Add all'],
-	],
-	[SCREENS.PLAYLIST]: [
-		['↑/↓', 'Select'],
-		['Enter', 'Play'],
-		['Del', 'Remove'],
-		['u/d', 'Move'],
-		['c', 'Clear'],
-		['w', 'Save'],
-		['r/h', 'Rep/Shuf'],
-	],
-	[SCREENS.LIBRARY]: [
-		['[ / ]', 'View'],
-		['↑/↓', 'Select'],
-		['Enter', 'Open'],
-		['←', 'Up'],
-		['a', 'Add all'],
-	],
-	[SCREENS.SETTINGS]: [
-		['↑/↓', 'Select'],
-		['Enter', 'Change'],
-	],
-	[SCREENS.DEBUG]: [],
-};
 
 export function init(term, app, attachReady) {
 	const { document } = term;
@@ -116,7 +68,6 @@ export function init(term, app, attachReady) {
 			[SCREENS.SETTINGS]: 0,
 			[SCREENS.DEBUG]: 0,
 		},
-		libQuery: '',
 		currentSong: null,
 		currentTime: 0,
 		duration: 0,
@@ -124,23 +75,21 @@ export function init(term, app, attachReady) {
 		toastTimer: null,
 		vizInterval: null,
 		vizHandler: null,
-		artToken: 0,
-		cellRatio: 2,
-		vizKey: null,
-		vizFrames: [],
-		vizDrawMs: 0,
 	};
-
-	// Cellgrid context and the offscreen 2d sampler canvas, created lazily —
-	// both live as long as the document.
-	let artGrid = null;
-	let artSampler = null;
 
 	const analyzer = new AudioAnalyzer(config);
 	player.setAnalyzer(analyzer);
 	const visualizer = new Visualizer();
 	visualizer.setMode(vizMode());
 	syncVizNeeds();
+	const artPane = createArtPane({
+		els,
+		win,
+		document,
+		config,
+		visualizer,
+		log,
+	});
 
 	function log(message) {
 		state.debugMessages.push({ timestamp: new Date(), message });
@@ -153,12 +102,7 @@ export function init(term, app, attachReady) {
 	}
 
 	// --- Helpers ---------------------------------------------------------------
-	function el(tag, cls, text) {
-		const node = document.createElement(tag);
-		if (cls) node.className = cls;
-		if (text != null) node.textContent = text;
-		return node;
-	}
+	const el = makeEl(document);
 
 	function isListTab() {
 		return (
@@ -192,10 +136,6 @@ export function init(term, app, attachReady) {
 		return VIZ_MODES.includes(mode) ? mode : 'albumart';
 	}
 
-	// Theme: one class per palette (default is classless) — blocks in
-	// style.css; list must match the cycle order in applySetting().
-	const THEMES = ['default', 'terminal', 'nord', 'dracula', 'gruvbox'];
-
 	function applyTheme() {
 		const theme = config.get('theme') || 'default';
 		for (const name of THEMES) {
@@ -219,7 +159,7 @@ export function init(term, app, attachReady) {
 					audio: true,
 				}));
 			case SCREENS.LIBRARY:
-				return libraryLevel().rows;
+				return libraryPanel.rows();
 			case SCREENS.SETTINGS:
 				return config.menu.map((entry) => ({ icon: '·', text: entry.name }));
 			case SCREENS.DEBUG:
@@ -242,165 +182,14 @@ export function init(term, app, attachReady) {
 		setCursor((cursor() + delta + length) % length);
 	}
 
-	// --- Library panel ----------------------------------------------------------
-	// Views, drill navigation and the search input; listing data comes from
-	// the Library stub until the scan/index backend lands (issues/023).
-	const lib = {
-		viewIndex: 0,
-		// Drilled levels: { label, rows } — the track list snapshots at
-		// descend time and the level remembers nothing else.
-		stack: [],
-	};
-	// Smart views: view key → Library method (the row label is the view's).
-	const LIB_SMART = {
-		mostplayed: 'mostPlayed',
-		recentadded: 'recentlyAdded',
-		recentplayed: 'recentlyPlayed',
-	};
-
-	function libView() {
-		return LIBRARY_VIEWS[lib.viewIndex];
-	}
-
-	function trackRows(tracks) {
-		return tracks.map((track) => ({
-			kind: 'track',
-			path: track.path,
-			icon: '♪',
-			audio: true,
-			text: `${track.artist} - ${track.title}`,
-			current: playlist.current?.path === track.path,
-		}));
-	}
-
-	// Rows + breadcrumb label for the level currently on screen. Root level
-	// derives from the view (groups for the grouping views, tracks for the
-	// smart views and search); drilled levels replay their snapshot.
-	function libraryLevel() {
-		const view = libView();
-		if (lib.stack.length > 0) {
-			return lib.stack[lib.stack.length - 1];
-		}
-		if (LIB_SMART[view.key]) {
-			return {
-				label: view.label,
-				rows: trackRows(library[LIB_SMART[view.key]]()),
-			};
-		}
-		switch (view.key) {
-			case 'artists':
-			case 'albums':
-			case 'genres':
-			case 'years':
-				return {
-					label: view.label,
-					rows: library.groupBy(view.key).map((group) => ({
-						kind: 'group',
-						value: group.value,
-						icon: '▸',
-						text: `${group.value} (${group.count})`,
-					})),
-				};
-			case 'search':
-				return {
-					label: state.libQuery
-						? `Search: "${state.libQuery}"`
-						: 'Search (type to filter)',
-					rows: state.libQuery ? trackRows(library.search(state.libQuery)) : [],
-				};
-		}
-	}
-
-	function descendLib(row) {
-		const view = libView();
-		lib.stack.push({
-			label: `${view.label} › ${row.value}`,
-			rows: trackRows(library.tracksWhere(view.key, row.value)),
-		});
-		setCursor(0);
-	}
-
-	function ascendLib() {
-		if (lib.stack.length === 0) return;
-		lib.stack.pop();
-		setCursor(0);
-	}
-
-	function setLibView(index) {
-		lib.viewIndex = (index + LIBRARY_VIEWS.length) % LIBRARY_VIEWS.length;
-		lib.stack = [];
-		setCursor(0);
-		renderLibrary();
-	}
-
-	function openLibraryEntry() {
-		const row = libraryLevel().rows[cursor()];
-		if (!row) return;
-		if (row.kind === 'group') {
-			descendLib(row);
-		} else if (row.path) {
-			playlist.add(row.path);
-		}
-	}
-
-	function addAllLibrary() {
-		const rows = libraryLevel().rows.filter((row) => row.path);
-		playlist.addMultiple(rows.map((row) => row.path));
-		showMessage(`Added ${rows.length} tracks to playlist`);
-	}
-
-	function renderLibrary() {
-		const level = libraryLevel();
-		const viewKey = libView().key;
-		els.librarySubtabs.querySelectorAll('.subtab').forEach((sub) => {
-			sub.classList.toggle('active', sub.dataset.view === viewKey);
-		});
-		els.libraryPath.textContent = `Library › ${level.label}`;
-		els.libraryEmpty.textContent =
-			viewKey === 'search'
-				? 'Type to search the library.'
-				: 'Library is empty. (Scan backend pending — issues/023.)';
-		els.libraryEmpty.classList.toggle('hidden', level.rows.length > 0);
-		renderList(els.libraryList, level.rows);
-	}
-
 	// --- Rendering ---------------------------------------------------------------
 	// Panels are static markup toggled via display (demo pattern); renderers
 	// only update their contents. Shortcut rows and header info are plain text
 	// and change only on tab switch / visualizer mode change.
 
 	// --- Windowed lists ---------------------------------------------------------
-	// Only a slice of rows lives in the DOM; two spacers (px height == rows)
-	// keep the active panel (the engine scroll container) at the full list
-	// height so element scrollTop clamping and wheel chaining behave as with
-	// a fully rendered list. Selection renders re-derive the window and
-	// reveal via scrollIntoView; each panel's scroll listener re-derives the
-	// window from the panel's scrollTop and never writes it (no loop).
-	const OVERSCAN = 5;
-	const EDGE = 2; // rows kept between the selection and the window edge
-	const listWindows = new Map(); // container -> { first, top, scroll, items, selRow }
-
-	// Viewport budget in rows for a list container. The library panel spends
-	// its top rows on the pinned sub-tab bar; measured, not assumed, because
-	// the view labels can wrap on narrow terminals (px == rows in the engine).
-	function viewportRows(container) {
-		let chrome = 0;
-		if (container === els.libraryList) {
-			chrome =
-				Math.round(els.librarySubtabs.getBoundingClientRect().height) + 1;
-		}
-		return Math.max(8, win.innerHeight - 6 - chrome);
-	}
-
-	function listStateFor(container) {
-		let st = listWindows.get(container);
-		if (!st) {
-			st = { first: 0, top: 0, scroll: 0, items: null, selRow: null };
-			listWindows.set(container, st);
-		}
-		return st;
-	}
-
+	// Windowing, the scroll listeners and the wheel edge guard live in
+	// listView.js; this switch resolves the active list container.
 	function activeListContainer() {
 		switch (state.activeTab) {
 			case SCREENS.BROWSER:
@@ -418,105 +207,28 @@ export function init(term, app, attachReady) {
 		}
 	}
 
-	// Rebuild the visible window into `container`. No scrollTop writes.
-	function paintWindow(container, items, first) {
-		const len = items.length;
-		const capacity = viewportRows(container);
-		const st = listStateFor(container);
-		const stop = Math.min(len, first + capacity + OVERSCAN);
+	const listView = createListView({
+		document,
+		win,
+		els,
+		getCursor: () => cursor(),
+		setCursor,
+		onSelectionChange: () => render(),
+		activeContainer: activeListContainer,
+	});
 
-		const topSpacer = el('div', 'list-spacer');
-		topSpacer.style.height = `${first}px`;
-		container.replaceChildren(topSpacer);
-		let firstRow = null;
-		let selRow = null;
-		for (let i = first; i < stop; i++) {
-			const item = items[i];
-			const row = el('div', 'list-item');
-			if (i === cursor()) {
-				row.classList.add('selected');
-				selRow = row;
-			}
-			if (item.current) row.classList.add('current');
-			if (item.audio) row.classList.add('audio');
-			row.appendChild(el('span', 'icon', item.icon || ''));
-			row.appendChild(el('span', 'text', item.text));
-			row.addEventListener('click', () => {
-				if (cursor() === i) return;
-				setCursor(i);
-				render();
-			});
-			container.appendChild(row);
-			if (!firstRow) firstRow = row;
-		}
-		const bottomSpacer = el('div', 'list-spacer');
-		bottomSpacer.style.height = `${Math.max(0, len - stop)}px`;
-		container.appendChild(bottomSpacer);
-
-		st.first = first;
-		st.items = items; // scroll reslicing reuses this (no per-event re-map)
-		st.selRow = selRow;
-		// Layout flushes on demand in TermDOM, so this reads fresh geometry.
-		// The selected row sits at list offset `selected` regardless of the
-		// window (topSpacer stands in for the rows above), so list offset ==
-		// item index; `top` anchors the list inside its scrolling panel.
-		const scroller = container.parentElement;
-		const anchor = firstRow || topSpacer.nextSibling || container;
-		st.top =
-			anchor.getBoundingClientRect().top -
-			scroller.getBoundingClientRect().top +
-			scroller.scrollTop -
-			first;
-		// Baseline the scroll listener measures movement from.
-		st.scroll = scroller.scrollTop;
-	}
-
-	// Selection-driven render: keep the selection at least EDGE rows inside
-	// the window, then let the engine reveal the row in the panel scroller.
-	function renderList(container, items) {
-		const selected = cursor();
-		const capacity = viewportRows(container);
-		const len = items.length;
-		const st = listStateFor(container);
-		const maxFirst = Math.max(0, len - capacity);
-		let first = Math.min(st.first, maxFirst);
-		if (len > capacity) {
-			if (selected < first + EDGE) {
-				first = Math.max(0, selected - EDGE);
-			} else if (selected > first + capacity - 1 - EDGE) {
-				first = Math.min(maxFirst, selected - capacity + 1 + EDGE);
-			}
-		}
-		paintWindow(container, items, first);
-		st.selRow?.scrollIntoView({ block: 'nearest' });
-		// The reveal scrolls; re-settle so it isn't read as user movement.
-		st.scroll = container.parentElement.scrollTop;
-	}
-
-	// Wheel edge guard: a tick no scroll container can consume chains out of
-	// the document to the terminal's own scrollback (TermDOM scrollByWheel),
-	// which turns mouse reporting off — the terminal then scrolls MixShell's
-	// frame off the screen, and since 0.1.10 the document also goes hidden
-	// until the next keystroke. preventDefault opts out of the handoff, but
-	// it also skips the engine's own scroll, so swallow only the ticks
-	// nothing can move: either edge of the active panel's scroller, and
-	// anywhere the pointer is not over a panel. The scroller is the panel
-	// itself — except the library panel, whose scroll-container role lives
-	// on the inner .panel-scroll wrapper (a non-scrolling panel would read
-	// top=0/max=0 here and swallow every tick).
-	document.addEventListener(
-		'wheel',
-		(event) => {
-			const panel = event.target.closest('.panel.active');
-			const scroller = panel?.querySelector('.panel-scroll') || panel;
-			const top = scroller ? scroller.scrollTop : 0;
-			const max = scroller ? scroller.scrollHeight - scroller.clientHeight : 0;
-			if (event.deltaY < 0 ? top <= 0 : top >= max) {
-				event.preventDefault();
-			}
-		},
-		{ passive: false },
-	);
+	// --- Library panel ----------------------------------------------------------
+	// View stack, drill navigation and search input live in libraryPanel.js.
+	const libraryPanel = createLibraryPanel({
+		library,
+		playlist,
+		els,
+		el,
+		getCursor: () => cursor(),
+		setCursor,
+		showMessage,
+		renderList: listView.render,
+	});
 
 	// Terminal cell aspect (0.2.1 measureCell — issues/018 resolution):
 	// measureCell never returns the engine's 8×16 guess — it resolves null
@@ -528,8 +240,7 @@ export function init(term, app, attachReady) {
 		log(
 			`Cell ${px.width}×${px.height} px → ratio ${ratio.toFixed(3)} (${source})`,
 		);
-		state.cellRatio = ratio;
-		state.vizKey = null; // viz refits against the new ratio on next draw
+		artPane.setCellRatio(ratio);
 		if (state.activeTab === SCREENS.MAIN) renderMain();
 	}
 
@@ -556,35 +267,6 @@ export function init(term, app, attachReady) {
 		if (state.activeTab === SCREENS.MAIN) renderMain();
 	});
 
-	// Scroll-driven render. The engine applies the offset synchronously in the
-	// scrollTop setter and dispatches scroll after the paint, so scrollTop is
-	// final here — no microtask. Element scroll does not bubble (only the
-	// document's), hence one listener per scroll container; panels and the
-	// library wrapper are static markup, so nothing rebinds on tab switch.
-	// Reads scrollTop only. Items come from the last paintWindow; data
-	// changes go through render() (renderList). The listener reads the list's
-	// parent as the scroller, which is the panel everywhere except library
-	// (there: the .panel-scroll wrapper — the element this listener is on).
-	[...els.panels, els.libraryScroll].forEach((scrollEl) => {
-		scrollEl.addEventListener('scroll', () => {
-			const container = activeListContainer();
-			if (!container) return;
-			const st = listWindows.get(container);
-			if (!st?.items) return;
-			const scroller = container.parentElement;
-			if (scroller.scrollTop === st.scroll) return;
-			st.scroll = scroller.scrollTop; // settle even without a repaint
-			const maxFirst = Math.max(0, st.items.length - viewportRows(container));
-			const first = Math.max(
-				0,
-				Math.min(maxFirst, Math.floor(scroller.scrollTop - st.top) - OVERSCAN),
-			);
-			if (first !== st.first) {
-				paintWindow(container, st.items, first);
-			}
-		});
-	});
-
 	function render() {
 		renderStatus();
 		switch (state.activeTab) {
@@ -598,7 +280,7 @@ export function init(term, app, attachReady) {
 				renderPlaylist();
 				break;
 			case SCREENS.LIBRARY:
-				renderLibrary();
+				libraryPanel.render();
 				break;
 			case SCREENS.SETTINGS:
 				renderSettings();
@@ -678,226 +360,6 @@ export function init(term, app, attachReady) {
 		container.appendChild(wrap);
 	}
 
-	// --- Album art / visualizer canvas ------------------------------------------
-	// #artCanvas carries the termdom-cellgrid context shared by album art
-	// ('blocks' via drawImage — native half blocks — charset art as per-cell
-	// fillText) and every visualizer mode (bars/waveform/minimal): cellgrid
-	// fills are direct cell writes, while a 2d fillRect rasterizes a
-	// full-canvas mask per rect. Album art and the viz are mutually
-	// exclusive modes, so one canvas serves both.
-	function getArtGrid() {
-		if (!artGrid) {
-			artGrid = els.artCanvas.getContext('termdom-cellgrid');
-		}
-		return artGrid;
-	}
-
-	function showCanvas() {
-		els.artBox.classList.remove('hidden');
-		els.artCanvas.classList.remove('hidden');
-	}
-
-	function hideArt() {
-		state.artToken++;
-		els.artBox.classList.add('hidden');
-		els.artCanvas.classList.add('hidden');
-	}
-
-	// Fit an art aspect (w × h in cell space) into the main panel: 80% of
-	// the usable width, capped by the full box height. The box itself fills
-	// every row the panel has left under the track meta: panel height
-	// (100vh - 6 = body padding 1+3 + #content border 2), meta block (3
-	// text rows + margin 1+1), art border (2). Measured from the window,
-	// not the DOM — reading the panel mid-layout is unstable. The art is
-	// drawn centered in the box at the fitted size, so the box can be
-	// taller than the art without stretching it (drawArt letterboxes;
-	// flex-grow must stay off the wrapper — an unknown stretched height
-	// makes the canvas grid unpredictable and distorts).
-	// The width snaps to one of a few candidates below the maximum: single
-	// rounding of rows is up to ±0.5 rows of error, worth 20-50% distortion
-	// when the grid is only a few rows tall (narrow windows), so the pair
-	// with the least aspect error wins. A candidate that exceeds the box
-	// height is refit from the clamped rows instead.
-	function fitArtSize(w, h) {
-		const availW = Math.max(4, Math.floor((win.innerWidth - 8) * 0.8) - 4);
-		const boxRows = Math.max(2, win.innerHeight - 13);
-		let best = null;
-		for (let cols = availW; cols >= Math.max(1, availW - 3); cols--) {
-			let rows = Math.round((cols * h) / w);
-			let fitCols = cols;
-			if (rows > boxRows) {
-				rows = boxRows;
-				fitCols = Math.max(1, Math.round((rows * w) / h));
-			}
-			rows = Math.max(1, rows);
-			const err = Math.abs(fitCols / rows - w / h) / (w / h);
-			if (best === null || err < best.err) {
-				best = { cols: fitCols, rows, err };
-			}
-		}
-		return { cols: best.cols, rows: best.rows, boxRows };
-	}
-
-	// Size the wrapper: width snug around the art (border + side padding),
-	// height the full leftover under the track meta (border only — .art has
-	// no vertical padding). Returns the art fit plus the box grid the
-	// canvas settles at: cols × boxRows.
-	function applyArtSize(w, h) {
-		const { cols, rows, boxRows } = fitArtSize(w, h);
-		els.artBox.style.width = `${cols + 4}px`;
-		els.artBox.style.height = `${boxRows + 2}px`;
-		return { cols, rows, boxRows };
-	}
-
-	// Refit the wrapper to the window. The wrapper is the box the art
-	// canvas fills (4:1 for the viz); the engine's cellgrid follows it.
-	function fitVizBox() {
-		const key = `${win.innerWidth}x${win.innerHeight}`;
-		if (state.vizKey === key) return;
-		state.vizKey = key;
-		applyArtSize(56, 14);
-	}
-
-	// Colors resolve from the CSS vars each draw, so theme cycling recolors
-	// the viz without extra wiring. System-color themes (terminal) return
-	// names like "LinkText", which the engine's canvas color parser accepts.
-	function vizColor(name, fallback) {
-		const value = win
-			.getComputedStyle(document.body)
-			.getPropertyValue(name)
-			.trim();
-		return value || fallback;
-	}
-
-	function vizColors() {
-		return {
-			accent: vizColor('--accent', '#f87a52'),
-			playing: vizColor('--playing', '#9ece6a'),
-			muted: vizColor('--muted', 'gray'),
-		};
-	}
-
-	function drawViz() {
-		// Every viz mode draws on the art canvas's cellgrid: cellgrid fills
-		// are direct cell writes, while a 2d fillRect rasterizes a
-		// full-canvas mask — 32+ bars at 1440p starved the event loop
-		// (audio included). Album art and the viz are mutually exclusive
-		// modes, so the grid is free.
-		const grid = getArtGrid();
-		if (!grid) return;
-		showCanvas();
-		fitVizBox();
-		const colors = vizColors();
-		const t0 = performance.now();
-		visualizer.drawCells(grid, colors);
-		const drawMs = performance.now() - t0;
-
-		// Rolling 1s window of draw timestamps = achieved fps; draw cost is
-		// an EMA so single slow frames don't flicker the readout.
-		state.vizFrames.push(t0);
-		while (state.vizFrames.length && t0 - state.vizFrames[0] >= 1000) {
-			state.vizFrames.shift();
-		}
-		if (config.get('showFPS')) {
-			state.vizDrawMs = state.vizDrawMs * 0.9 + drawMs * 0.1;
-			const label = `${state.vizFrames.length} fps ${state.vizDrawMs.toFixed(1)} ms`;
-			grid.fillStyle = colors.muted;
-			grid.fillText(label, grid.cols - label.length - 1, 0);
-		}
-	}
-
-	function decodeArtBitmap(song) {
-		if (song.artBitmap) return Promise.resolve(song.artBitmap);
-		const bytes = song.images[0].data;
-		const blob = new Blob([bytes], { type: sniffImageMime(bytes) });
-		return win.createImageBitmap(blob).then((bitmap) => {
-			song.artBitmap = bitmap;
-			return bitmap;
-		});
-	}
-
-	// Draw the bitmap at the fitted cols × rows, centered vertically at
-	// `dy` inside the (possibly taller) box grid — never stretched to the
-	// grid, or the letterbox rows become image distortion.
-	function drawArt(bitmap, style, cols, rows, dy) {
-		const ctx = getArtGrid();
-		if (cols < 1 || rows < 1) return;
-		ctx.clearRect(0, 0, ctx.cols, ctx.rows);
-
-		if (style === 'blocks') {
-			// The fit already matches the bitmap's cell aspect; the engine
-			// draws it as native half blocks, two pixels a cell.
-			ctx.drawImage(bitmap, 0, dy, cols, rows);
-			return;
-		}
-
-		// Upstream #82 sampler: one pixel per cell — drawImage averages the
-		// bitmap pixels each pixel covers — then luminance picks the charset
-		// glyph and the pixel color paints it.
-		if (!artSampler) artSampler = document.createElement('canvas');
-		artSampler.width = cols;
-		artSampler.height = rows;
-		const sctx = artSampler.getContext('2d');
-		sctx.drawImage(bitmap, 0, 0, cols, rows);
-		const cells = sampleCells(sctx.getImageData(0, 0, cols, rows), style);
-		for (let y = 0; y < rows; y++) {
-			for (let x = 0; x < cols; x++) {
-				const cell = cells[y][x];
-				if (cell.color) {
-					ctx.fillStyle = cell.color;
-					ctx.fillText(cell.ch, x, y + dy);
-				}
-			}
-		}
-	}
-
-	function renderArt() {
-		const song = state.currentSong;
-		if (!song?.images?.length) {
-			hideArt();
-			return;
-		}
-		showCanvas();
-		const ctx = getArtGrid();
-		ctx.clearRect(0, 0, ctx.cols, ctx.rows);
-		const token = ++state.artToken;
-		const style = config.get('albumArtStyle') || 'blocks';
-		decodeArtBitmap(song).then(
-			(bitmap) => {
-				if (token !== state.artToken) return;
-				// Bitmap pixels map to cells at the terminal's measured cell
-				// aspect (measureCell/cellchange; 2:1 until the terminal's
-				// cell-size answer lands — or forever if it never does).
-				const aspect = cellAspect(bitmap.width, bitmap.height, state.cellRatio);
-				const { cols, rows, boxRows } = applyArtSize(
-					aspect.width,
-					aspect.height,
-				);
-				const dy = (boxRows - rows) >> 1;
-				// The engine relayouts the replaced canvas a frame or more after
-				// the wrapper resizes; wait for the grid to match the box before
-				// painting or the glyphs land in the previous box's grid.
-				let tries = 0;
-				const paint = () => {
-					if (token !== state.artToken) return;
-					const ctx = getArtGrid();
-					if ((ctx.cols !== cols || ctx.rows !== boxRows) && ++tries < 30) {
-						win.requestAnimationFrame(paint);
-						return;
-					}
-					drawArt(bitmap, style, cols, rows, dy);
-				};
-				win.requestAnimationFrame(paint);
-			},
-			(err) => {
-				if (token !== state.artToken) return;
-				const reason = err?.message || String(err);
-				log(`Album art decode failed: ${reason}`);
-				DBG(`album art error: ${reason}`);
-			},
-		);
-	}
-
 	function renderMain() {
 		const mode = vizMode();
 		const playing = player.isPlaying && !player.isPaused;
@@ -918,18 +380,15 @@ export function init(term, app, attachReady) {
 		}
 
 		if (mode !== 'albumart' && playing) {
-			state.artToken++;
-			drawViz();
-		} else if (state.currentSong?.images?.length) {
-			renderArt();
+			artPane.drawViz();
 		} else {
-			hideArt();
+			artPane.renderArt(state.currentSong);
 		}
 	}
 
 	function renderBrowser() {
 		els.browserPath.textContent = `Dir: ${browser.currentDirectory}`;
-		renderList(els.browserList, listItems());
+		listView.render(els.browserList, listItems());
 	}
 
 	function renderPlaylist() {
@@ -937,11 +396,11 @@ export function init(term, app, attachReady) {
 			`Playlist (${playlist.tracks.length} tracks) ` +
 			`Shuffle: ${playlist.shuffle ? 'ON' : 'OFF'} ` +
 			`Repeat: ${playlist.repeat ? 'ON' : 'OFF'}`;
-		renderList(els.playlistList, listItems());
+		listView.render(els.playlistList, listItems());
 	}
 
 	function renderSettings() {
-		renderList(els.settingsList, listItems());
+		listView.render(els.settingsList, listItems());
 	}
 
 	function renderDebug() {
@@ -954,7 +413,7 @@ export function init(term, app, attachReady) {
 			],
 			['Messages', String(state.debugMessages.length)],
 		]);
-		renderList(els.debugList, listItems());
+		listView.render(els.debugList, listItems());
 	}
 
 	// --- Tabs ---------------------------------------------------------------
@@ -977,7 +436,7 @@ export function init(term, app, attachReady) {
 				Math.min(browser.selectedIndex, browser.entries.length - 1),
 			);
 		} else if (name === SCREENS.LIBRARY) {
-			const max = libraryLevel().rows.length - 1;
+			const max = libraryPanel.rows().length - 1;
 			setCursor(Math.max(0, Math.min(cursor(name), max)), name);
 		}
 		if (name === SCREENS.MAIN) {
@@ -992,15 +451,6 @@ export function init(term, app, attachReady) {
 
 	els.tabs.forEach((tab) => {
 		tab.addEventListener('click', () => switchTab(tab.dataset.tab));
-	});
-
-	// Library sub-tab row: static buttons like the header tabs; click or
-	// the [ / ] keys switch views (renderLibrary keeps .active in step).
-	LIBRARY_VIEWS.forEach((view, index) => {
-		const sub = el('button', 'subtab', view.label);
-		sub.dataset.view = view.key;
-		sub.addEventListener('click', () => setLibView(index));
-		els.librarySubtabs.appendChild(sub);
 	});
 
 	// --- Visualizer ---------------------------------------------------------------
@@ -1031,7 +481,7 @@ export function init(term, app, attachReady) {
 					!player.isPaused
 				) {
 					if (vizMode() !== 'albumart') {
-						drawViz();
+						artPane.drawViz();
 					}
 				}
 			},
@@ -1081,7 +531,7 @@ export function init(term, app, attachReady) {
 	// --- Actions ---------------------------------------------------------------
 	function quit() {
 		stopVisualizer();
-		state.artToken++;
+		artPane.hide();
 		state.currentSong?.artBitmap?.close?.();
 		player.stop();
 		config.save();
@@ -1139,14 +589,9 @@ export function init(term, app, attachReady) {
 				showMessage('Default directory set to current directory');
 				break;
 			case 'theme': {
-				const themes = THEMES;
-				const currentTheme = config.get('theme') || 'default';
-				const newTheme =
-					themes[(themes.indexOf(currentTheme) + 1) % themes.length];
-				config.set('theme', newTheme);
-				config.save();
+				const v = config.cycle('theme', THEMES);
 				applyTheme();
-				showMessage(`Theme: ${newTheme}`);
+				showMessage(`Theme: ${v}`);
 				break;
 			}
 			case 'audio_engine': {
@@ -1157,61 +602,32 @@ export function init(term, app, attachReady) {
 				break;
 			}
 			case 'albumart_style': {
-				const styles = [
-					'blocks',
-					'basic',
-					'binary',
-					'braille',
-					'braille_plus',
-					'medium',
-					'complex',
-				];
-				const current = config.get('albumArtStyle') || 'blocks';
-				const newStyle = styles[(styles.indexOf(current) + 1) % styles.length];
-				config.set('albumArtStyle', newStyle);
-				config.save();
+				const v = config.cycle('albumArtStyle', ART_STYLES);
 				if (vizMode() === 'albumart' && state.currentSong?.images?.length) {
-					renderArt();
+					artPane.renderArt(state.currentSong);
 				}
-				showMessage(`Album Art Style: ${newStyle}`);
+				showMessage(`Album Art Style: ${v}`);
 				break;
 			}
 			case 'visualizer_quality': {
-				const levels = Object.keys(VIZ_BARS);
-				const current = config.get('visualizerQuality') || 'medium';
-				const newQuality =
-					levels[(levels.indexOf(current) + 1) % levels.length];
-				config.set('visualizerQuality', newQuality);
-				config.save();
+				const v = config.cycle('visualizerQuality', Object.keys(VIZ_BARS));
 				analyzer.updateQualitySettings();
 				syncVizNeeds();
-				showMessage(`Visualizer Quality: ${newQuality}`);
+				showMessage(`Visualizer Quality: ${v}`);
 				break;
 			}
 			case 'visualizer_fps': {
-				const fpsOptions = [5, 7, 10, 15, 30, 60];
-				const current = config.get('visualizerFPS') || 30;
-				const newFPS =
-					fpsOptions[(fpsOptions.indexOf(current) + 1) % fpsOptions.length];
-				config.set('visualizerFPS', newFPS);
-				config.save();
+				const v = config.cycle('visualizerFPS', FPS_OPTIONS);
 				if (player.isPlaying && !player.isPaused) {
 					startVisualizer();
 				}
-				showMessage(`Visualizer FPS: ${newFPS}`);
+				showMessage(`Visualizer FPS: ${v}`);
 				break;
 			}
 			case 'visualizer_smoothing': {
-				const smoothingOptions = [0.1, 0.3, 0.5, 0.7, 0.9];
-				const current = config.get('visualizerSmoothing') || 0.3;
-				const newSmoothing =
-					smoothingOptions[
-						(smoothingOptions.indexOf(current) + 1) % smoothingOptions.length
-					];
-				config.set('visualizerSmoothing', newSmoothing);
-				config.save();
+				const v = config.cycle('visualizerSmoothing', SMOOTHING_OPTIONS);
 				analyzer.updateQualitySettings();
-				showMessage(`Visualizer Smoothing: ${newSmoothing}`);
+				showMessage(`Visualizer Smoothing: ${v}`);
 				break;
 			}
 			case 'show_fps': {
@@ -1253,30 +669,8 @@ export function init(term, app, attachReady) {
 		// firing shortcuts ([ and ] still switch views; Backspace edits, Esc
 		// clears). Everything else — Enter, arrows, page keys — falls through
 		// to the normal handling below.
-		if (
-			state.activeTab === SCREENS.LIBRARY &&
-			lib.stack.length === 0 &&
-			libView().key === 'search'
-		) {
-			if (key === 'Backspace') {
-				state.libQuery = state.libQuery.slice(0, -1);
-				render();
-				return;
-			}
-			if (key === 'Escape') {
-				state.libQuery = '';
-				render();
-				return;
-			}
-			if (
-				key.length === 1 &&
-				!e.ctrlKey &&
-				!e.metaKey &&
-				!e.altKey &&
-				key !== '[' &&
-				key !== ']'
-			) {
-				state.libQuery += key;
+		if (state.activeTab === SCREENS.LIBRARY && libraryPanel.isSearchRoot()) {
+			if (libraryPanel.searchKey(e)) {
 				render();
 				return;
 			}
@@ -1360,11 +754,11 @@ export function init(term, app, attachReady) {
 				break;
 
 			case SCREENS.LIBRARY:
-				if (key === '[') setLibView(lib.viewIndex - 1);
-				else if (key === ']') setLibView(lib.viewIndex + 1);
-				else if (key === KEYS.SELECT) openLibraryEntry();
-				else if (key === KEYS.NAVIGATE_LEFT) ascendLib();
-				else if (key === 'a') addAllLibrary();
+				if (key === '[') libraryPanel.cycleView(-1);
+				else if (key === ']') libraryPanel.cycleView(1);
+				else if (key === KEYS.SELECT) libraryPanel.openEntry();
+				else if (key === KEYS.NAVIGATE_LEFT) libraryPanel.ascend();
+				else if (key === 'a') libraryPanel.addAll();
 				break;
 
 			case SCREENS.SETTINGS:
@@ -1460,10 +854,4 @@ export function init(term, app, attachReady) {
 	render();
 
 	return { log, showMessage, cleanup: quit };
-}
-
-function formatTime(seconds) {
-	const mins = Math.floor(seconds / 60);
-	const secs = Math.floor(seconds % 60);
-	return `${mins}:${secs.toString().padStart(2, '0')}`;
 }

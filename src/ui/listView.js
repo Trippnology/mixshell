@@ -1,0 +1,174 @@
+import { EDGE, OVERSCAN } from './constants.js';
+import { makeEl } from './dom.js';
+
+// Windowed lists: only a slice of rows lives in the DOM; two spacers
+// (px height == rows) keep the active panel (the engine scroll container)
+// at the full list height so element scrollTop clamping and wheel chaining
+// behave as with a fully rendered list. Selection renders re-derive the
+// window and reveal via scrollIntoView; each panel's scroll listener
+// re-derives the window from the panel's scrollTop and never writes it
+// (no loop).
+export function createListView({
+	document,
+	win,
+	els,
+	getCursor,
+	setCursor,
+	onSelectionChange,
+	activeContainer,
+}) {
+	const el = makeEl(document);
+	const listWindows = new Map(); // container -> { first, top, scroll, items, selRow }
+
+	// Viewport budget in rows for a list container. The library panel spends
+	// its top rows on the pinned sub-tab bar; measured, not assumed, because
+	// the view labels can wrap on narrow terminals (px == rows in the engine).
+	function viewportRows(container) {
+		let chrome = 0;
+		if (container === els.libraryList) {
+			chrome =
+				Math.round(els.librarySubtabs.getBoundingClientRect().height) + 1;
+		}
+		return Math.max(8, win.innerHeight - 6 - chrome);
+	}
+
+	function listStateFor(container) {
+		let st = listWindows.get(container);
+		if (!st) {
+			st = { first: 0, top: 0, scroll: 0, items: null, selRow: null };
+			listWindows.set(container, st);
+		}
+		return st;
+	}
+
+	// Rebuild the visible window into `container`. No scrollTop writes.
+	function paintWindow(container, items, first) {
+		const len = items.length;
+		const capacity = viewportRows(container);
+		const st = listStateFor(container);
+		const stop = Math.min(len, first + capacity + OVERSCAN);
+
+		const topSpacer = el('div', 'list-spacer');
+		topSpacer.style.height = `${first}px`;
+		container.replaceChildren(topSpacer);
+		let firstRow = null;
+		let selRow = null;
+		for (let i = first; i < stop; i++) {
+			const item = items[i];
+			const row = el('div', 'list-item');
+			if (i === getCursor()) {
+				row.classList.add('selected');
+				selRow = row;
+			}
+			if (item.current) row.classList.add('current');
+			if (item.audio) row.classList.add('audio');
+			row.appendChild(el('span', 'icon', item.icon || ''));
+			row.appendChild(el('span', 'text', item.text));
+			row.addEventListener('click', () => {
+				if (getCursor() === i) return;
+				setCursor(i);
+				onSelectionChange();
+			});
+			container.appendChild(row);
+			if (!firstRow) firstRow = row;
+		}
+		const bottomSpacer = el('div', 'list-spacer');
+		bottomSpacer.style.height = `${Math.max(0, len - stop)}px`;
+		container.appendChild(bottomSpacer);
+
+		st.first = first;
+		st.items = items; // scroll reslicing reuses this (no per-event re-map)
+		st.selRow = selRow;
+		// Layout flushes on demand in TermDOM, so this reads fresh geometry.
+		// The selected row sits at list offset `selected` regardless of the
+		// window (topSpacer stands in for the rows above), so list offset ==
+		// item index; `top` anchors the list inside its scrolling panel.
+		const scroller = container.parentElement;
+		const anchor = firstRow || topSpacer.nextSibling || container;
+		st.top =
+			anchor.getBoundingClientRect().top -
+			scroller.getBoundingClientRect().top +
+			scroller.scrollTop -
+			first;
+		// Baseline the scroll listener measures movement from.
+		st.scroll = scroller.scrollTop;
+	}
+
+	// Selection-driven render: keep the selection at least EDGE rows inside
+	// the window, then let the engine reveal the row in the panel scroller.
+	function render(container, items) {
+		const selected = getCursor();
+		const capacity = viewportRows(container);
+		const len = items.length;
+		const st = listStateFor(container);
+		const maxFirst = Math.max(0, len - capacity);
+		let first = Math.min(st.first, maxFirst);
+		if (len > capacity) {
+			if (selected < first + EDGE) {
+				first = Math.max(0, selected - EDGE);
+			} else if (selected > first + capacity - 1 - EDGE) {
+				first = Math.min(maxFirst, selected - capacity + 1 + EDGE);
+			}
+		}
+		paintWindow(container, items, first);
+		st.selRow?.scrollIntoView({ block: 'nearest' });
+		// The reveal scrolls; re-settle so it isn't read as user movement.
+		st.scroll = container.parentElement.scrollTop;
+	}
+
+	// Wheel edge guard: a tick no scroll container can consume chains out of
+	// the document to the terminal's own scrollback (TermDOM scrollByWheel),
+	// which turns mouse reporting off — the terminal then scrolls MixShell's
+	// frame off the screen, and since 0.1.10 the document also goes hidden
+	// until the next keystroke. preventDefault opts out of the handoff, but
+	// it also skips the engine's own scroll, so swallow only the ticks
+	// nothing can move: either edge of the active panel's scroller, and
+	// anywhere the pointer is not over a panel. The scroller is the panel
+	// itself — except the library panel, whose scroll-container role lives
+	// on the inner .panel-scroll wrapper (a non-scrolling panel would read
+	// top=0/max=0 here and swallow every tick).
+	document.addEventListener(
+		'wheel',
+		(event) => {
+			const panel = event.target.closest('.panel.active');
+			const scroller = panel?.querySelector('.panel-scroll') || panel;
+			const top = scroller ? scroller.scrollTop : 0;
+			const max = scroller ? scroller.scrollHeight - scroller.clientHeight : 0;
+			if (event.deltaY < 0 ? top <= 0 : top >= max) {
+				event.preventDefault();
+			}
+		},
+		{ passive: false },
+	);
+
+	// Scroll-driven render. The engine applies the offset synchronously in the
+	// scrollTop setter and dispatches scroll after the paint, so scrollTop is
+	// final here — no microtask. Element scroll does not bubble (only the
+	// document's), hence one listener per scroll container; panels and the
+	// library wrapper are static markup, so nothing rebinds on tab switch.
+	// Reads scrollTop only. Items come from the last paintWindow; data
+	// changes go through render(). The listener reads the list's parent as
+	// the scroller, which is the panel everywhere except library (there: the
+	// .panel-scroll wrapper — the element this listener is on).
+	[...els.panels, els.libraryScroll].forEach((scrollEl) => {
+		scrollEl.addEventListener('scroll', () => {
+			const container = activeContainer();
+			if (!container) return;
+			const st = listWindows.get(container);
+			if (!st?.items) return;
+			const scroller = container.parentElement;
+			if (scroller.scrollTop === st.scroll) return;
+			st.scroll = scroller.scrollTop; // settle even without a repaint
+			const maxFirst = Math.max(0, st.items.length - viewportRows(container));
+			const first = Math.max(
+				0,
+				Math.min(maxFirst, Math.floor(scroller.scrollTop - st.top) - OVERSCAN),
+			);
+			if (first !== st.first) {
+				paintWindow(container, st.items, first);
+			}
+		});
+	});
+
+	return { render };
+}

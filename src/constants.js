@@ -55,6 +55,10 @@ export function isAudioFile(name) {
 // LEFT/RIGHT seek step in seconds during playback.
 export const SEEK_STEP = 5;
 
+// Settings-panel cycle options.
+export const FPS_OPTIONS = [5, 7, 10, 15, 30, 60];
+export const SMOOTHING_OPTIONS = [0.1, 0.3, 0.5, 0.7, 0.9];
+
 export const DEFAULT_CONFIG = {
 	mediaDirectory: process.env.HOME || process.env.USERPROFILE || '.',
 	play_when_first_track_queued: true,

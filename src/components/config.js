@@ -37,6 +37,16 @@ export class Config {
 		return value;
 	}
 
+	// Cycle a setting through its option list (wraps), persist, return the
+	// new value. Unknown/missing current lands on options[0].
+	cycle(key, options) {
+		const index = options.indexOf(this.get(key));
+		const value = options[(index + 1) % options.length];
+		this.set(key, value);
+		this.save();
+		return value;
+	}
+
 	get menu() {
 		return [
 			{

@@ -14,6 +14,13 @@ export const LIBRARY_VIEWS = [
 	{ key: 'search', label: 'Search' },
 ];
 
+// Smart views: view key → Library method (the row label is the view's).
+export const LIB_SMART = {
+	mostplayed: 'mostPlayed',
+	recentadded: 'recentlyAdded',
+	recentplayed: 'recentlyPlayed',
+};
+
 export class Library {
 	// [{ value, count }] grouped by 'artists' | 'albums' | 'genres' | 'years'
 	groupBy() {

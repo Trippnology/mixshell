@@ -1,0 +1,78 @@
+import { SCREENS } from '../constants.js';
+
+export const TABS = [
+	SCREENS.MAIN,
+	SCREENS.BROWSER,
+	SCREENS.PLAYLIST,
+	SCREENS.LIBRARY,
+	SCREENS.SETTINGS,
+	SCREENS.DEBUG,
+];
+export const VIZ_MODES = ['bars', 'waveform', 'minimal', 'albumart'];
+
+// Visualizer quality vocabulary. Analysis half (fftSize per level) lives
+// in the analyzer's QUALITY_PRESETS; the render half is here: bar count
+// per level (the keys are the quality levels), passed to
+// visualizer.setMaxBars().
+export const VIZ_BARS = { low: 16, medium: 32, high: 64 };
+
+export const GLOBAL_SHORTCUTS = [
+	['Space', 'Play/Pause'],
+	['s', 'Stop'],
+	['n/p', 'Next/Prev'],
+	['1-6', 'Tabs'],
+	['q', 'Quit'],
+];
+
+export const TAB_SHORTCUTS = {
+	[SCREENS.MAIN]: [
+		['v', 'Visualizer'],
+		['↑/↓', 'Volume'],
+		['←/→', 'Seek ±5s'],
+	],
+	[SCREENS.BROWSER]: [
+		['↑/↓', 'Select'],
+		['Enter', 'Open'],
+		['←', 'Back'],
+		['a', 'Add all'],
+	],
+	[SCREENS.PLAYLIST]: [
+		['↑/↓', 'Select'],
+		['Enter', 'Play'],
+		['Del', 'Remove'],
+		['u/d', 'Move'],
+		['c', 'Clear'],
+		['w', 'Save'],
+		['r/h', 'Rep/Shuf'],
+	],
+	[SCREENS.LIBRARY]: [
+		['[ / ]', 'View'],
+		['↑/↓', 'Select'],
+		['Enter', 'Open'],
+		['←', 'Up'],
+		['a', 'Add all'],
+	],
+	[SCREENS.SETTINGS]: [
+		['↑/↓', 'Select'],
+		['Enter', 'Change'],
+	],
+	[SCREENS.DEBUG]: [],
+};
+
+// Theme: one class per palette (default is classless) — blocks in
+// style.css; list must match the cycle order in applySetting().
+export const THEMES = ['default', 'terminal', 'nord', 'dracula', 'gruvbox'];
+
+// Album art style cycle order for the settings panel (applySetting).
+export const ART_STYLES = [
+	'blocks',
+	'basic',
+	'binary',
+	'braille',
+	'braille_plus',
+	'medium',
+	'complex',
+];
+
+export const OVERSCAN = 5;
+export const EDGE = 2; // rows kept between the selection and the window edge

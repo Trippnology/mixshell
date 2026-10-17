@@ -307,8 +307,14 @@ describe('visualizer pipeline', () => {
 				playing: '#9ece6a',
 				muted: 'gray',
 			});
-			assert(grid.fills.every((f) => f.y === 10), 'not on the mid row');
-			assert(grid.fills.some((f) => f.color === 'gray'), 'no track');
+			assert(
+				grid.fills.every((f) => f.y === 10),
+				'not on the mid row',
+			);
+			assert(
+				grid.fills.some((f) => f.color === 'gray'),
+				'no track',
+			);
 			const level = grid.fills.filter((f) => f.color !== 'gray');
 			const right = Math.max(...level.map((f) => f.x + f.w));
 			assert(right <= 59, 'level past track end');
@@ -329,7 +335,10 @@ describe('visualizer pipeline', () => {
 			assert(grid.fills.length > 0, 'no fills');
 			const covered = new Set();
 			for (const f of grid.fills) {
-				assert(Number.isInteger(f.x) && Number.isInteger(f.y), 'fractional cell');
+				assert(
+					Number.isInteger(f.x) && Number.isInteger(f.y),
+					'fractional cell',
+				);
 				assert(f.x >= 0 && f.x + f.w <= cols, 'x out of grid');
 				assert(f.y >= 0 && f.y + f.h <= rows, 'y out of grid');
 				for (let c = f.x; c < f.x + f.w; c++) covered.add(c);
