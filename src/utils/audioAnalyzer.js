@@ -4,11 +4,12 @@ import FFT from 'fft.js';
 // Quality presets. The FFT size is the analysis window length: bass needs
 // long windows (a 40Hz note spans 25ms of samples), so even "low" uses 256
 // samples (~6ms). Larger windows give finer frequency resolution, coarser
-// temporal resolution.
+// temporal resolution. Render detail (bar counts) lives on the visualizer
+// side — this module knows nothing about bars.
 export const QUALITY_PRESETS = {
-	low: { fftSize: 256, maxBars: 16 },
-	medium: { fftSize: 1024, maxBars: 32 },
-	high: { fftSize: 2048, maxBars: 64 },
+	low: { fftSize: 256 },
+	medium: { fftSize: 1024 },
+	high: { fftSize: 2048 },
 };
 
 const DEFAULT_FFT_SIZE = 1024; // 512 frequency bins
@@ -31,6 +32,12 @@ export class AudioAnalyzer extends EventEmitter {
 
 		this.smoothingFactor = this.config?.get('visualizerSmoothing') ?? 0.3;
 
+		// Spectrum off = amplitude-only mode feeding (waveform, minimal):
+		// the FFT is skipped and the payload carries empty bins. The flag
+		// is mode-agnostic on purpose — the controller decides who needs
+		// bins; this module knows nothing about modes.
+		this.spectrumEnabled = true;
+
 		// The engine reports its PCM format ('format' event → setFormat)
 		// before the first data chunk; the ffmpeg engine fixes s16le by
 		// construction, so this default is now a constant of our pipeline.
@@ -46,6 +53,10 @@ export class AudioAnalyzer extends EventEmitter {
 	// float32 (e.g. 0x3E803E80 ≈ 0.25), turning whole tracks into noise.
 	setFormat(format) {
 		this.detectedFormat = format?.float ? 'float32' : 'int16';
+	}
+
+	setSpectrumEnabled(enabled) {
+		this.spectrumEnabled = !!enabled;
 	}
 
 	// Update quality settings based on config
@@ -66,6 +77,22 @@ export class AudioAnalyzer extends EventEmitter {
 
 		// Update smoothing factor
 		this.smoothingFactor = this.config?.get('visualizerSmoothing') ?? 0.3;
+
+		// Time-normalized ballistics. The EMA steps once per completed
+		// window and windows/sec = 44100 / fftSize (engine output is fixed
+		// s16le stereo at 44100), so an unadjusted factor makes High's bars
+		// 8x slower in wall-clock terms than Low's (44100/256 ≈ 172
+		// windows/s vs 44100/2048 ≈ 21.5). Geometric compensation —
+		// f_eff = 1 - (1 - f)^scale with scale = fftSize/1024 — pins the
+		// time constant to the medium preset the smoothing setting was
+		// calibrated at: stepRate * ln(1 - f_eff) is then constant across
+		// fftSizes.
+		const scale = this.fftSize / 1024;
+		this.attackFactor = 1 - (1 - this.smoothingFactor) ** scale;
+		this.releaseFactor = Math.min(
+			1,
+			1 - (1 - Math.min(1, this.smoothingFactor * 2)) ** scale,
+		);
 	}
 
 	/**
@@ -87,34 +114,38 @@ export class AudioAnalyzer extends EventEmitter {
 		// slow bin decay read as bars stuck above the baseline.
 		const maxSample = maxAbs(samples);
 		if (maxSample < 0.01) {
-			for (let i = 0; i < this.numBins; i++) {
-				this.smoothedBins[i] *= 0.5;
+			if (this.spectrumEnabled) {
+				for (let i = 0; i < this.numBins; i++) {
+					this.smoothedBins[i] *= 0.5;
+				}
 			}
 			this.smoothedAmplitude *= 0.8;
 			this.emitAnalysis();
 			return;
 		}
 
-		// Analyze every full window in the chunk — the decoder hands us ~0.4s
-		// per chunk, so consuming one window per call would analyse audio
-		// that is seconds stale and leave the buffer growing forever.
-		// The smoothing below integrates each window; we emit once per chunk
-		// with the freshest state.
-		for (
-			let offset = 0;
-			offset + this.fftSize <= samples.length;
-			offset += this.fftSize
-		) {
-			this.analyzeWindow(samples, offset);
-		}
-		// Carry the sub-window remainder across chunks
-		const start = samples.length - (samples.length % this.fftSize);
-		for (let i = start; i < samples.length; i++) {
-			this.buffer.push(samples[i]);
-		}
-		while (this.buffer.length >= this.fftSize) {
-			this.analyzeWindow(this.buffer, 0);
-			this.buffer.splice(0, this.fftSize);
+		if (this.spectrumEnabled) {
+			// Analyze every full window in the chunk — the decoder hands us
+			// ~0.4s per chunk, so consuming one window per call would
+			// analyse audio that is seconds stale and leave the buffer
+			// growing forever. The smoothing below integrates each window;
+			// we emit once per chunk with the freshest state.
+			for (
+				let offset = 0;
+				offset + this.fftSize <= samples.length;
+				offset += this.fftSize
+			) {
+				this.analyzeWindow(samples, offset);
+			}
+			// Carry the sub-window remainder across chunks
+			const start = samples.length - (samples.length % this.fftSize);
+			for (let i = start; i < samples.length; i++) {
+				this.buffer.push(samples[i]);
+			}
+			while (this.buffer.length >= this.fftSize) {
+				this.analyzeWindow(this.buffer, 0);
+				this.buffer.splice(0, this.fftSize);
+			}
 		}
 		this.emitAnalysis();
 	}
@@ -139,14 +170,16 @@ export class AudioAnalyzer extends EventEmitter {
 		// attack uses the configured smoothing, release runs at twice the
 		// rate — so bars punch up with the music but fall fast enough to
 		// track it (log10 compression in the renderer makes symmetric decay
-		// read as sluggish).
-		const release = Math.min(1, this.smoothingFactor * 2);
+		// read as sluggish). Both factors are time-normalized per
+		// fftSize in updateQualitySettings.
 		for (let i = 0; i < this.numBins; i++) {
 			const re = this.fftOutput[i * 2];
 			const im = this.fftOutput[i * 2 + 1];
 			const magnitude = Math.sqrt(re * re + im * im) / this.fftSize;
 			const factor =
-				magnitude > this.smoothedBins[i] ? this.smoothingFactor : release;
+				magnitude > this.smoothedBins[i]
+					? this.attackFactor
+					: this.releaseFactor;
 			const smoothed = this.smoothedBins[i] * (1 - factor) + magnitude * factor;
 			this.smoothedBins[i] = Number.isFinite(smoothed) ? smoothed : 0;
 		}
@@ -154,7 +187,7 @@ export class AudioAnalyzer extends EventEmitter {
 
 	emitAnalysis() {
 		this.emit('analysis', {
-			frequencyBins: [...this.smoothedBins],
+			frequencyBins: this.spectrumEnabled ? [...this.smoothedBins] : [],
 			amplitude: Number.isFinite(this.smoothedAmplitude)
 				? this.smoothedAmplitude
 				: 0,

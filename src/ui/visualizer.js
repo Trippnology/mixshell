@@ -1,15 +1,20 @@
-// Visualizer: analysis state + 2D-canvas renderers. The engine samples the
-// canvas bitmap to cells x 2 half-rows and paints truecolor half blocks, so
-// drawing happens at sub-cell resolution; `cell` (px per cell) is passed in
-// so shapes stay aligned to the terminal grid.
+// Visualizer: analysis state + renderers. All modes draw on the termdom
+// cellgrid context — direct per-cell writes, whole-cell coords. The 2d
+// bitmap context was removed: every fillRect there rasterizes a
+// full-canvas mask (O(bitmap px) per rect — 32 bars at 1440p ≈ 180ms and
+// audio starvation). Colors arrive as the theme's CSS values; the
+// terminal theme's system names degrade gradients to a single band.
 export class Visualizer {
 	constructor() {
 		this.mode = 'bars'; // bars, waveform, minimal, albumart
 		this.data = { frequencyBins: [], amplitude: 0 };
 		this.waveformBuffer = [];
-		// cells; drawWaveform re-derives this from the canvas every frame
+		// cells; drawWaveformCells re-derives this from the grid every frame
 		this.maxWaveformWidth = 80;
 		this.peak = 0.0001;
+		// Render-detail cap from the controller (quality → bar count).
+		// 0 = uncapped: fill the width at the standard stride.
+		this.maxBars = 0;
 	}
 
 	setMode(mode) {
@@ -17,6 +22,10 @@ export class Visualizer {
 		if (mode !== 'waveform') {
 			this.waveformBuffer = [];
 		}
+	}
+
+	setMaxBars(n) {
+		this.maxBars = n;
 	}
 
 	update(data) {
@@ -31,23 +40,20 @@ export class Visualizer {
 	}
 
 	/**
-	 * Render the current mode onto a 2D context.
-	 * @param {CanvasRenderingContext2D} ctx
-	 * @param {number} w canvas width in px
-	 * @param {number} h canvas height in px
+	 * Render the current mode onto the cellgrid.
+	 * @param {CanvasCellGridContext} grid cols/rows in cells, fillRect in cells
 	 * @param {{accent: string, playing: string, muted: string}} colors
-	 * @param {{w: number, h: number}} cell cell size in px
 	 */
-	draw(ctx, w, h, colors, cell) {
+	drawCells(grid, colors) {
 		switch (this.mode) {
 			case 'bars':
-				this.drawBars(ctx, w, h, colors, cell);
+				this.drawBarsCells(grid, colors);
 				break;
 			case 'waveform':
-				this.drawWaveform(ctx, w, h, colors, cell);
+				this.drawWaveformCells(grid, colors);
 				break;
 			case 'minimal':
-				this.drawMinimal(ctx, w, h, colors, cell);
+				this.drawMinimalCells(grid, colors);
 				break;
 		}
 	}
@@ -86,95 +92,183 @@ export class Visualizer {
 		return values;
 	}
 
-	drawBars(ctx, w, h, colors, cell) {
+	// Bars on the cellgrid context. Every fill is a direct cell write and
+	// every coordinate is whole cells, so bars land exactly on the
+	// terminal grid — crisp edges, uniform gaps, and O(covered cells) per
+	// frame instead of O(bitmap) per rect. The 2d path's vertical
+	// gradient quantizes to horizontal bands (flat colours only on the
+	// grid), accent at the bottom rising to playing at the top.
+	drawBarsCells(grid, colors) {
 		const { frequencyBins } = this.data;
 		if (!frequencyBins || frequencyBins.length === 0) {
 			return;
 		}
 
-		// Bars are 2 cells wide with a 1 cell gap
-		const numBars = Math.max(1, Math.floor((w + cell.w) / (3 * cell.w)));
-		const maxRows = Math.max(1, Math.floor(h / cell.h) - 1);
+		const cols = grid.cols;
+		const rows = grid.rows;
+		if (cols < 4 || rows < 2) {
+			return;
+		}
 
-		const barHeights = this.barValues(frequencyBins, numBars).map((v) =>
+		// Fit the width at the standard stride (2-cell bar + 1-cell gap),
+		// then apply the render-detail cap. A capped count stretches: the
+		// stride grows so the bars still fill the full width — fewer,
+		// wider bars, quantized to whole cells.
+		const fitBars = Math.max(1, Math.floor((cols + 1) / 3));
+		const numBars = Math.max(1, Math.min(this.maxBars || fitBars, fitBars));
+		const stride = cols / numBars;
+		const barWidth = Math.max(1, Math.floor((stride * 2) / 3));
+		const maxRows = rows - 1;
+
+		const heights = this.barValues(frequencyBins, numBars).map((v) =>
 			Math.round(v * maxRows),
 		);
+		const bands = gradientBands(
+			colors.accent,
+			colors.playing,
+			Math.min(rows, 12),
+		);
+		// Band k spans rows [bandBounds[k][0], bandBounds[k][1]); clip
+		// against each bar's top inside the loop.
+		const bandBounds = bands.map((_, k) => [
+			Math.round(rows - ((k + 1) * rows) / bands.length),
+			Math.round(rows - (k * rows) / bands.length),
+		]);
 
-		const gradient = ctx.createLinearGradient(0, h, 0, 0);
-		gradient.addColorStop(0, colors.accent);
-		gradient.addColorStop(1, colors.playing);
-		ctx.fillStyle = gradient;
+		grid.clearRect(0, 0, cols, rows);
 		for (let i = 0; i < numBars; i++) {
-			const barHeight = barHeights[i] * cell.h;
+			const barHeight = heights[i];
 			if (barHeight <= 0) continue;
-			ctx.fillRect(i * 3 * cell.w, h - barHeight, 2 * cell.w, barHeight);
+			const x = Math.round(i * stride);
+			// The last bar absorbs the rounding remainder so the row fills
+			// edge to edge — no dead margin on the right.
+			const width = i === numBars - 1 ? cols - x : barWidth;
+			const top = rows - barHeight;
+			for (let k = 0; k < bands.length; k++) {
+				const [bandTop, bottom] = bandBounds[k];
+				const y = Math.max(top, bandTop);
+				if (bottom <= y) continue;
+				grid.fillStyle = bands[k];
+				grid.fillRect(x, y, width, bottom - y);
+			}
 		}
 	}
 
-	drawWaveform(ctx, w, h, colors, cell) {
+	// Scrolling symmetric waveform on the grid, right aligned: short
+	// buffers grow in from the right edge. One sample per cell — pushed per
+	// analysis event — so horizontal distance is time at a fixed cadence.
+	// The 2d version's filled polygon + stroke become body columns (accent)
+	// with a playing-colour cap at each extremum; the grid has no alpha,
+	// so the body reads solid.
+	drawWaveformCells(grid, colors) {
+		grid.clearRect(0, 0, grid.cols, grid.rows);
 		if (this.waveformBuffer.length === 0) {
 			return;
 		}
 
-		// Scrolling symmetric waveform of recent amplitude samples, right
-		// aligned: short buffers grow in from the right edge. The window is
-		// the canvas width in cells — one sample per cell, pushed per
-		// analysis event, so horizontal distance is time at a fixed cadence
-		// rather than a fixed 80-sample span squeezed to any width.
-		this.maxWaveformWidth = Math.max(2, Math.floor(w / cell.w));
+		this.maxWaveformWidth = grid.cols;
 		// Slice guards the first paint after a shrink: the update-side trim
 		// converges an update later than the draw.
 		const buffer = this.waveformBuffer.slice(-this.maxWaveformWidth);
-		const mid = h / 2;
-		const amp = h / 2 - cell.h / 2;
+		const mid = Math.floor(grid.rows / 2);
+		const amp = mid; // keep one clear row above and below at full scale
 		const n = buffer.length;
-		const points = [];
 		for (let i = 0; i < n; i++) {
-			const x =
-				((this.maxWaveformWidth - n + i) / (this.maxWaveformWidth - 1)) * w;
+			const col = grid.cols - n + i;
 			const value = Math.min(1, Math.abs(buffer[i]) / this.peak);
-			points.push([x, mid - value * amp]);
+			const half = Math.round(value * amp);
+			// Caps first: at half=0 the body overpaints both mid caps, so a
+			// near-silent sample still reads as one accent cell.
+			grid.fillStyle = colors.playing;
+			grid.fillRect(col, mid - half, 1, 1);
+			grid.fillRect(col, mid + half, 1, 1);
+			grid.fillStyle = colors.accent;
+			grid.fillRect(col, mid - half, 1, half * 2 + 1);
 		}
-
-		ctx.beginPath();
-		ctx.moveTo(points[0][0], points[0][1]);
-		for (let i = 1; i < points.length; i++) {
-			ctx.lineTo(points[i][0], points[i][1]);
-		}
-		ctx.lineTo(w, mid);
-		ctx.lineTo(points[0][0], mid);
-		ctx.closePath();
-		ctx.globalAlpha = 0.3;
-		ctx.fillStyle = colors.accent;
-		ctx.fill();
-
-		ctx.beginPath();
-		ctx.moveTo(points[0][0], points[0][1]);
-		for (let i = 1; i < points.length; i++) {
-			ctx.lineTo(points[i][0], points[i][1]);
-		}
-		ctx.globalAlpha = 1;
-		ctx.strokeStyle = colors.playing;
-		ctx.lineWidth = Math.max(1, cell.h / 4);
-		ctx.stroke();
 	}
 
-	drawMinimal(ctx, w, h, colors, cell) {
-		const barHeight = Math.max(2, Math.round(cell.h));
-		const y = Math.round(h / 2 - barHeight / 2);
-		const pad = cell.w;
-		const trackWidth = w - pad * 2;
+	// Minimal: one progress-style row, mid-screen. Track in muted, level in
+	// the accent→playing gradient quantized to horizontal bands (flat
+	// colours only on the grid).
+	drawMinimalCells(grid, colors) {
+		grid.clearRect(0, 0, grid.cols, grid.rows);
+		const row = Math.floor(grid.rows / 2);
+		const pad = 1;
+		const trackWidth = grid.cols - pad * 2;
+		if (trackWidth < 1) {
+			return;
+		}
 
-		ctx.globalAlpha = 0.25;
-		ctx.fillStyle = colors.muted;
-		ctx.fillRect(pad, y, trackWidth, barHeight);
-		ctx.globalAlpha = 1;
+		grid.fillStyle = colors.muted;
+		grid.fillRect(pad, row, trackWidth, 1);
 
 		const value = Math.min(1, Math.abs(this.data.amplitude || 0) / this.peak);
-		const gradient = ctx.createLinearGradient(pad, 0, pad + trackWidth, 0);
-		gradient.addColorStop(0, colors.accent);
-		gradient.addColorStop(1, colors.playing);
-		ctx.fillStyle = gradient;
-		ctx.fillRect(pad, y, Math.round(trackWidth * value), barHeight);
+		const level = Math.round(trackWidth * value);
+		if (level <= 0) {
+			return;
+		}
+		const bands = gradientBands(
+			colors.accent,
+			colors.playing,
+			Math.min(trackWidth, 12),
+		);
+		for (let k = 0; k < bands.length; k++) {
+			const left = pad + Math.round((k * trackWidth) / bands.length);
+			const right = pad + Math.round(((k + 1) * trackWidth) / bands.length);
+			if (left >= pad + level) break;
+			grid.fillStyle = bands[k];
+			grid.fillRect(left, row, Math.min(right, pad + level) - left, 1);
+		}
 	}
+}
+
+// --- Grid gradient helpers ----------------------------------------------------
+
+// Parse the colour forms the computed styles produce: hex and rgb().
+// Returns [r, g, b] or null (system colour names from the terminal theme
+// can't be interpolated — callers fall back to a single band).
+function parseColor(value) {
+	const s = String(value).trim().toLowerCase();
+	let m = s.match(/^#([0-9a-f]{3})$/);
+	if (m) {
+		return [0, 1, 2].map((i) => parseInt(m[1][i] + m[1][i], 16));
+	}
+	m = s.match(/^#([0-9a-f]{6})$/);
+	if (m) {
+		return [0, 2, 4].map((i) => parseInt(m[1].slice(i, i + 2), 16));
+	}
+	m = s.match(
+		/^rgba?\(\s*(\d+)\s*[, ]\s*(\d+)\s*[, ]\s*(\d+)(?:\s*[,/]\s*[\d.]+)?\s*\)$/,
+	);
+	if (m) {
+		return [Number(m[1]), Number(m[2]), Number(m[3])];
+	}
+	return null;
+}
+
+function toHex([r, g, b]) {
+	const c = (v) => Math.round(v).toString(16).padStart(2, '0');
+	return `#${c(r)}${c(g)}${c(b)}`;
+}
+
+// K colours from accent (bottom) to playing (top). Falls back to a single
+// band when either endpoint is a colour we can't interpolate.
+function gradientBands(accent, playing, k) {
+	const a = parseColor(accent);
+	const b = parseColor(playing);
+	if (a === null || b === null) {
+		return [a ? toHex(a) : b ? toHex(b) : accent];
+	}
+	const bands = [];
+	for (let i = 0; i < k; i++) {
+		const t = k === 1 ? 0 : i / (k - 1);
+		bands.push(
+			toHex([
+				a[0] + (b[0] - a[0]) * t,
+				a[1] + (b[1] - a[1]) * t,
+				a[2] + (b[2] - a[2]) * t,
+			]),
+		);
+	}
+	return bands;
 }

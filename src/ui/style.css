@@ -227,14 +227,15 @@ kbd {
 }
 
 /* Album art: a plain wrapper carries border + side padding (the engine's
- * box model is unreliable on replaced elements); it holds one cellgrid
- * <canvas> (album art) and one 2d <canvas> (visualizer), toggled via
- * .hidden — never both visible, so each fills the box at 100%.
- * The controller sets the wrapper's width/height inline: width snug around
- * the art, height every row the panel has left under the track meta — no
- * flex-grow, whose unknown stretched height would make the canvas grid
- * unpredictable (the art is drawn centered at its fitted size instead).
- * Cellgrid fillText defaults to the element's color. */
+ * box model is unreliable on replaced elements); it holds the cellgrid
+ * <canvas> shared by album art (blocks/charsets) and every visualizer
+ * mode (bars/waveform/minimal) — the modes are mutually exclusive, so one
+ * canvas serves both. The controller sets the wrapper's width/height
+ * inline: width snug around the art, height every row the panel has left
+ * under the track meta — no flex-grow, whose unknown stretched height
+ * would make the canvas grid unpredictable (the art is drawn centered at
+ * its fitted size instead). Cellgrid fillText defaults to the element's
+ * color. */
 .art {
 	color: var(--muted);
 	border: 1px solid var(--border);

@@ -22,6 +22,12 @@ const TABS = [
 ];
 const VIZ_MODES = ['bars', 'waveform', 'minimal', 'albumart'];
 
+// Visualizer quality vocabulary. Analysis half (fftSize per level) lives
+// in the analyzer's QUALITY_PRESETS; the render half is here: bar count
+// per level (the keys are the quality levels), passed to
+// visualizer.setMaxBars().
+const VIZ_BARS = { low: 16, medium: 32, high: 64 };
+
 const GLOBAL_SHORTCUTS = [
 	['Space', 'Play/Pause'],
 	['s', 'Stop'],
@@ -77,7 +83,6 @@ export function init(term, app, attachReady) {
 		headerInfo: $('#headerInfo'),
 		artBox: $('#artBox'),
 		artCanvas: $('#artCanvas'),
-		vizCanvas: $('#vizCanvas'),
 		trackMeta: $('#trackMeta'),
 		noTrack: $('#noTrack'),
 		browserPath: $('#browserPath'),
@@ -121,7 +126,6 @@ export function init(term, app, attachReady) {
 		vizHandler: null,
 		artToken: 0,
 		cellRatio: 2,
-		vizCells: null,
 		vizKey: null,
 		vizFrames: [],
 		vizDrawMs: 0,
@@ -131,12 +135,12 @@ export function init(term, app, attachReady) {
 	// both live as long as the document.
 	let artGrid = null;
 	let artSampler = null;
-	let viz2d = null;
 
 	const analyzer = new AudioAnalyzer(config);
 	player.setAnalyzer(analyzer);
 	const visualizer = new Visualizer();
 	visualizer.setMode(vizMode());
+	syncVizNeeds();
 
 	function log(message) {
 		state.debugMessages.push({ timestamp: new Date(), message });
@@ -674,12 +678,13 @@ export function init(term, app, attachReady) {
 		container.appendChild(wrap);
 	}
 
-	// --- Album art / visualizer canvases ---------------------------------------
-	// #artCanvas carries the termdom-cellgrid context for album art ('blocks'
-	// via drawImage — native half blocks — and charset art as per-cell
-	// fillText). #vizCanvas carries the 2d context for the visualizer modes;
-	// the engine samples its bitmap to half blocks. A canvas keeps its first
-	// context type for life, hence two elements; exactly one is visible.
+	// --- Album art / visualizer canvas ------------------------------------------
+	// #artCanvas carries the termdom-cellgrid context shared by album art
+	// ('blocks' via drawImage — native half blocks — charset art as per-cell
+	// fillText) and every visualizer mode (bars/waveform/minimal): cellgrid
+	// fills are direct cell writes, while a 2d fillRect rasterizes a
+	// full-canvas mask per rect. Album art and the viz are mutually
+	// exclusive modes, so one canvas serves both.
 	function getArtGrid() {
 		if (!artGrid) {
 			artGrid = els.artCanvas.getContext('termdom-cellgrid');
@@ -687,30 +692,15 @@ export function init(term, app, attachReady) {
 		return artGrid;
 	}
 
-	function getViz2d() {
-		if (!viz2d) {
-			viz2d = els.vizCanvas.getContext('2d');
-		}
-		return viz2d;
-	}
-
 	function showCanvas() {
 		els.artBox.classList.remove('hidden');
 		els.artCanvas.classList.remove('hidden');
-		els.vizCanvas.classList.add('hidden');
-	}
-
-	function showViz() {
-		els.artBox.classList.remove('hidden');
-		els.vizCanvas.classList.remove('hidden');
-		els.artCanvas.classList.add('hidden');
 	}
 
 	function hideArt() {
 		state.artToken++;
 		els.artBox.classList.add('hidden');
 		els.artCanvas.classList.add('hidden');
-		els.vizCanvas.classList.add('hidden');
 	}
 
 	// Fit an art aspect (w × h in cell space) into the main panel: 80% of
@@ -759,29 +749,13 @@ export function init(term, app, attachReady) {
 		return { cols, rows, boxRows };
 	}
 
-	// Viz bitmap density: px per half-row. The engine samples the bitmap down
-	// to cols × rows*2 half blocks regardless, so this only sets draw
-	// resolution — 4 keeps the pure-JS rasterizer cheap at 15+ fps.
-	const VIZ_DENSITY = 4;
-
-	// Refit the wrapper and the bitmap to the window. The bitmap aspect must
-	// match the box aspect in real terminal pixels (measured cell) or the
-	// half-block sampling letterboxes/distorts, same as art sizing.
-	function fitViz() {
-		const { cols, boxRows } = applyArtSize(56, 14);
-		state.vizCells = { cols, rows: boxRows };
-		const ratio = state.cellRatio;
-		const height = boxRows * 2 * VIZ_DENSITY;
-		const width = Math.max(
-			VIZ_DENSITY,
-			Math.round((height * cols) / (boxRows * ratio)),
-		);
-		if (els.vizCanvas.width !== width) {
-			els.vizCanvas.width = width;
-		}
-		if (els.vizCanvas.height !== height) {
-			els.vizCanvas.height = height;
-		}
+	// Refit the wrapper to the window. The wrapper is the box the art
+	// canvas fills (4:1 for the viz); the engine's cellgrid follows it.
+	function fitVizBox() {
+		const key = `${win.innerWidth}x${win.innerHeight}`;
+		if (state.vizKey === key) return;
+		state.vizKey = key;
+		applyArtSize(56, 14);
 	}
 
 	// Colors resolve from the CSS vars each draw, so theme cycling recolors
@@ -795,33 +769,27 @@ export function init(term, app, attachReady) {
 		return value || fallback;
 	}
 
-	function drawViz() {
-		const ctx = getViz2d();
-		if (!ctx) return;
-		const key = `${win.innerWidth}x${win.innerHeight}`;
-		if (!state.vizCells || state.vizKey !== key) {
-			state.vizKey = key;
-			fitViz();
-		}
-		const { cols, rows } = state.vizCells;
-		const cell = {
-			w: els.vizCanvas.width / cols,
-			h: els.vizCanvas.height / rows,
-		};
-		const colors = {
+	function vizColors() {
+		return {
 			accent: vizColor('--accent', '#f87a52'),
 			playing: vizColor('--playing', '#9ece6a'),
 			muted: vizColor('--muted', 'gray'),
 		};
-		ctx.clearRect(0, 0, els.vizCanvas.width, els.vizCanvas.height);
+	}
+
+	function drawViz() {
+		// Every viz mode draws on the art canvas's cellgrid: cellgrid fills
+		// are direct cell writes, while a 2d fillRect rasterizes a
+		// full-canvas mask — 32+ bars at 1440p starved the event loop
+		// (audio included). Album art and the viz are mutually exclusive
+		// modes, so the grid is free.
+		const grid = getArtGrid();
+		if (!grid) return;
+		showCanvas();
+		fitVizBox();
+		const colors = vizColors();
 		const t0 = performance.now();
-		visualizer.draw(
-			ctx,
-			els.vizCanvas.width,
-			els.vizCanvas.height,
-			colors,
-			cell,
-		);
+		visualizer.drawCells(grid, colors);
 		const drawMs = performance.now() - t0;
 
 		// Rolling 1s window of draw timestamps = achieved fps; draw cost is
@@ -832,22 +800,10 @@ export function init(term, app, attachReady) {
 		}
 		if (config.get('showFPS')) {
 			state.vizDrawMs = state.vizDrawMs * 0.9 + drawMs * 0.1;
-			drawFPSOverlay(ctx, colors, cell);
+			const label = `${state.vizFrames.length} fps ${state.vizDrawMs.toFixed(1)} ms`;
+			grid.fillStyle = colors.muted;
+			grid.fillText(label, grid.cols - label.length - 1, 0);
 		}
-	}
-
-	function drawFPSOverlay(ctx, colors, cell) {
-		ctx.font = `${Math.max(8, Math.round(cell.h * 0.9))}px monospace`;
-		ctx.textAlign = 'right';
-		ctx.textBaseline = 'top';
-		ctx.fillStyle = colors.muted;
-		ctx.fillText(
-			`${state.vizFrames.length} fps ${state.vizDrawMs.toFixed(1)} ms`,
-			els.vizCanvas.width - cell.w,
-			Math.round(cell.h * 0.2),
-		);
-		ctx.textAlign = 'start';
-		ctx.textBaseline = 'alphabetic';
 	}
 
 	function decodeArtBitmap(song) {
@@ -963,7 +919,6 @@ export function init(term, app, attachReady) {
 
 		if (mode !== 'albumart' && playing) {
 			state.artToken++;
-			showViz();
 			drawViz();
 		} else if (state.currentSong?.images?.length) {
 			renderArt();
@@ -1049,6 +1004,17 @@ export function init(term, app, attachReady) {
 	});
 
 	// --- Visualizer ---------------------------------------------------------------
+
+	// Map config onto the viz stack: which modes need the spectrum, and the
+	// render-detail bar cap for the current quality level. Future modes opt
+	// into the spectrum by editing the mode check here; the analyzer stays
+	// mode-agnostic.
+	function syncVizNeeds() {
+		analyzer.setSpectrumEnabled(vizMode() === 'bars');
+		const quality = config.get('visualizerQuality');
+		visualizer.setMaxBars(VIZ_BARS[quality] || VIZ_BARS.medium);
+	}
+
 	function startVisualizer() {
 		stopVisualizer();
 		if (vizMode() === 'albumart') return;
@@ -1089,6 +1055,7 @@ export function init(term, app, attachReady) {
 			VIZ_MODES[(VIZ_MODES.indexOf(vizMode()) + 1) % VIZ_MODES.length];
 		config.set('visualizerMode', nextMode);
 		visualizer.setMode(nextMode);
+		syncVizNeeds();
 		log(`Visualizer mode: ${nextMode}`);
 		if (player.isPlaying && !player.isPaused) {
 			startVisualizer();
@@ -1210,13 +1177,14 @@ export function init(term, app, attachReady) {
 				break;
 			}
 			case 'visualizer_quality': {
-				const qualities = ['low', 'medium', 'high'];
+				const levels = Object.keys(VIZ_BARS);
 				const current = config.get('visualizerQuality') || 'medium';
 				const newQuality =
-					qualities[(qualities.indexOf(current) + 1) % qualities.length];
+					levels[(levels.indexOf(current) + 1) % levels.length];
 				config.set('visualizerQuality', newQuality);
 				config.save();
 				analyzer.updateQualitySettings();
+				syncVizNeeds();
 				showMessage(`Visualizer Quality: ${newQuality}`);
 				break;
 			}

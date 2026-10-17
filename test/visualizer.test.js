@@ -78,28 +78,18 @@ function bandEdges(numBars, numBins) {
 	return edges;
 }
 
-// Minimal 2D-context mock recording path points
-function mockCtx() {
-	const ctx = {
-		points: [],
-		beginPath() {
-			ctx.points = [];
-		},
-		moveTo(x, y) {
-			ctx.points.push([x, y]);
-		},
-		lineTo(x, y) {
-			ctx.points.push([x, y]);
-		},
-		closePath() {},
-		fill() {},
-		stroke() {},
-		fillRect() {},
-		createLinearGradient() {
-			return { addColorStop() {} };
+// Cellgrid mock recording every fill
+function mockGrid(cols, rows) {
+	return {
+		cols,
+		rows,
+		fillStyle: '',
+		fills: [],
+		clearRect() {},
+		fillRect(x, y, w, h) {
+			this.fills.push({ color: this.fillStyle, x, y, w, h });
 		},
 	};
-	return ctx;
 }
 
 describe('visualizer pipeline', () => {
@@ -280,24 +270,85 @@ describe('visualizer pipeline', () => {
 	});
 
 	describe('waveform window', () => {
-		it('spans the canvas with one sample per cell', () => {
+		it('spans the grid with one sample per cell', () => {
 			const v = new Visualizer();
 			v.setMode('waveform');
-			const cell = { w: 10, h: 20 };
-			const w = 560; // 56 cells
+			const cols = 56;
+			const grid = mockGrid(cols, 20);
 			// Feed far more samples than the window holds (peak normalizes to 1)
 			for (let i = 0; i < 200; i++) {
 				v.update({ frequencyBins: [], amplitude: 1 });
 			}
-			const ctx = mockCtx();
-			v.drawWaveform(ctx, w, 200, { accent: 'a', playing: 'p' }, cell);
-			assert.strictEqual(v.maxWaveformWidth, 56);
-			assert.strictEqual(ctx.points.length, 56);
-			assert.strictEqual(ctx.points[0][0], 0);
-			assert.strictEqual(ctx.points.at(-1)[0], w);
+			v.drawWaveformCells(grid, { accent: 'a', playing: 'p' });
+			assert.strictEqual(v.maxWaveformWidth, cols);
+			const colsTouched = new Set(grid.fills.map((f) => f.x));
+			assert.strictEqual(colsTouched.size, cols);
+			assert(Math.min(...colsTouched) === 0, 'leftmost column drawn');
+			assert(Math.max(...colsTouched) === cols - 1, 'rightmost column drawn');
 			// Subsequent updates trim the buffer to the visible window
 			v.update({ frequencyBins: [], amplitude: 1 });
-			assert(v.waveformBuffer.length <= 56);
+			assert(v.waveformBuffer.length <= cols);
+		});
+	});
+
+	describe('minimal level row', () => {
+		it('paints track + level on one mid row', () => {
+			const v = new Visualizer();
+			v.setMode('minimal');
+			v.data = { frequencyBins: [], amplitude: 0.5 };
+			const grid = mockGrid(60, 20);
+			v.drawMinimalCells(grid, {
+				accent: '#f87a52',
+				playing: '#9ece6a',
+				muted: 'gray',
+			});
+			assert(grid.fills.every((f) => f.y === 10), 'not on the mid row');
+			assert(grid.fills.some((f) => f.color === 'gray'), 'no track');
+			const level = grid.fills.filter((f) => f.color !== 'gray');
+			const right = Math.max(...level.map((f) => f.x + f.w));
+			assert(right <= 59, 'level past track end');
+			assert(right > 2, 'level not painted');
+		});
+	});
+
+	describe('cellgrid bars', () => {
+		it('paints whole cells, edge to edge, capped by maxBars', () => {
+			const v = new Visualizer();
+			v.setMaxBars(32);
+			v.data = { frequencyBins: new Array(512).fill(0.1) };
+			const cols = 284;
+			const rows = 67;
+			const grid = mockGrid(cols, rows);
+			v.drawBarsCells(grid, { accent: '#f87a52', playing: '#9ece6a' });
+
+			assert(grid.fills.length > 0, 'no fills');
+			const covered = new Set();
+			for (const f of grid.fills) {
+				assert(Number.isInteger(f.x) && Number.isInteger(f.y), 'fractional cell');
+				assert(f.x >= 0 && f.x + f.w <= cols, 'x out of grid');
+				assert(f.y >= 0 && f.y + f.h <= rows, 'y out of grid');
+				for (let c = f.x; c < f.x + f.w; c++) covered.add(c);
+			}
+			const xs = [...covered].sort((a, b) => a - b);
+			assert.strictEqual(xs[0], 0, 'left margin');
+			assert.strictEqual(xs.at(-1), cols - 1, 'right margin');
+			// 32 capped bars over 284 cols: covered columns must cluster into
+			// ~32 runs (bars), not one solid block
+			let runs = 1;
+			for (let i = 1; i < xs.length; i++) {
+				if (xs[i] !== xs[i - 1] + 1) runs++;
+			}
+			assert(runs >= 30 && runs <= 32, `${runs} bar runs`);
+		});
+
+		it('degrades to a single band on system colour names', () => {
+			const v = new Visualizer();
+			v.setMaxBars(16);
+			v.data = { frequencyBins: new Array(512).fill(0.1) };
+			const grid = mockGrid(60, 20);
+			v.drawBarsCells(grid, { accent: 'LinkText', playing: 'CanvasText' });
+			const colors = new Set(grid.fills.map((f) => f.color));
+			assert.strictEqual(colors.size, 1, `${colors.size} bands`);
 		});
 	});
 
