@@ -22,18 +22,22 @@
 
 	<section class="panel" id="panel-browser">
 		<div class="panel-title" id="browserPath"></div>
-		<div class="list" id="browserList"></div>
+		<div class="panel-scroll">
+			<div class="list" id="browserList"></div>
+		</div>
 	</section>
 
 	<section class="panel" id="panel-playlist">
 		<div class="panel-title" id="playlistInfo"></div>
-		<div class="list" id="playlistList"></div>
+		<div class="panel-scroll">
+			<div class="list" id="playlistList"></div>
+		</div>
 	</section>
 
 	<section class="panel panel-subtabs" id="panel-library">
 		<div class="subtabs" id="librarySubtabs"></div>
-		<div class="panel-scroll" id="libraryScroll">
-			<div class="panel-title" id="libraryPath"></div>
+		<div class="panel-title" id="libraryPath"></div>
+		<div class="panel-scroll">
 			<div class="list" id="libraryList"></div>
 			<div class="placeholder hidden" id="libraryEmpty"></div>
 		</div>
@@ -41,16 +45,18 @@
 
 	<section class="panel panel-subtabs" id="panel-settings">
 		<div class="subtabs" id="settingsSubtabs"></div>
-		<div class="panel-scroll" id="settingsScroll">
-			<div class="panel-title" id="settingsPath"></div>
+		<div class="panel-title" id="settingsPath"></div>
+		<div class="panel-scroll">
 			<div class="list" id="settingsList"></div>
 		</div>
 	</section>
 
 	<section class="panel" id="panel-debug">
 		<div class="panel-title">Debug</div>
-		<div class="meta" id="systemInfo"></div>
-		<div class="list" id="debugList"></div>
+		<div class="panel-scroll">
+			<div class="meta" id="systemInfo"></div>
+			<div class="list" id="debugList"></div>
+		</div>
 	</section>
 </main>
 

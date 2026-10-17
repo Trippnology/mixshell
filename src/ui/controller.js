@@ -212,7 +212,6 @@ export function init(term, app, attachReady) {
 	const listView = createListView({
 		document,
 		win,
-		els,
 		getCursor: () => cursor(),
 		setCursor,
 		onSelectionChange: () => render(),

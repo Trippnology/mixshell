@@ -11,7 +11,6 @@ import { makeEl } from './dom.js';
 export function createListView({
 	document,
 	win,
-	els,
 	getCursor,
 	setCursor,
 	onSelectionChange,
@@ -20,15 +19,21 @@ export function createListView({
 	const el = makeEl(document);
 	const listWindows = new Map(); // container -> { first, top, scroll, items, selRow }
 
-	// Viewport budget in rows for a list container. Sub-screen panels
-	// (library, settings — issues/024) spend their top rows on the pinned
-	// sub-tab bar; measured, not assumed, because the view labels can wrap
-	// on narrow terminals (px == rows in the engine).
+	// Viewport budget in rows for a list container. Every panel spends its
+	// top rows on chrome that sits above the scroll port — the pinned
+	// .panel-title breadcrumb and, in the sub-screen panels (library,
+	// settings — issues/024), the sub-tab row. Measured, not assumed,
+	// because the view labels can wrap on narrow terminals (px == rows in
+	// the engine). Each pinned chrome row costs its height plus one margin
+	// row.
 	function viewportRows(container) {
 		let chrome = 0;
-		const subtabs = container.closest('.panel')?.querySelector('.subtabs');
-		if (subtabs) {
-			chrome = Math.round(subtabs.getBoundingClientRect().height) + 1;
+		const panel = container.closest('.panel');
+		for (const selector of ['.subtabs', ':scope > .panel-title']) {
+			const pinned = panel?.querySelector(selector);
+			if (pinned) {
+				chrome += Math.round(pinned.getBoundingClientRect().height) + 1;
+			}
 		}
 		return Math.max(8, win.innerHeight - 6 - chrome);
 	}
@@ -95,6 +100,17 @@ export function createListView({
 		st.scroll = scroller.scrollTop;
 	}
 
+	// Window start for a scroll offset, decode-style: OVERSCAN rows above
+	// the port top, clamped to the list. Shared by the scroll listener and
+	// render's post-reveal clamp.
+	function windowForScroll(st, container, scroll) {
+		const maxFirst = Math.max(0, st.items.length - viewportRows(container));
+		return Math.max(
+			0,
+			Math.min(maxFirst, Math.floor(scroll - st.top) - OVERSCAN),
+		);
+	}
+
 	// Selection-driven render: keep the selection at least EDGE rows inside
 	// the window, then let the engine reveal the row in the panel scroller.
 	function render(container, items) {
@@ -113,6 +129,16 @@ export function createListView({
 		}
 		paintWindow(container, items, first);
 		st.selRow?.scrollIntoView({ block: 'nearest' });
+		// The edge logic counts from the window, the reveal from the port:
+		// with the cursor pinned at the port bottom the engine will not
+		// scroll as far as the window grew, leaving rows [scrollTop, first)
+		// unpainted. The reveal's own offset is final (sync scrollTop
+		// setter, read after write), so re-derive the window from it, as the
+		// scroll listener would have.
+		const revealed = container.parentElement.scrollTop;
+		if (first > revealed) {
+			paintWindow(container, items, windowForScroll(st, container, revealed));
+		}
 		// The reveal scrolls; re-settle so it isn't read as user movement.
 		st.scroll = container.parentElement.scrollTop;
 	}
@@ -124,10 +150,11 @@ export function createListView({
 	// until the next keystroke. preventDefault opts out of the handoff, but
 	// it also skips the engine's own scroll, so swallow only the ticks
 	// nothing can move: either edge of the active panel's scroller, and
-	// anywhere the pointer is not over a panel. The scroller is the panel
-	// itself — except the library panel, whose scroll-container role lives
-	// on the inner .panel-scroll wrapper (a non-scrolling panel would read
-	// top=0/max=0 here and swallow every tick).
+	// anywhere the pointer is not over a panel. Every list-bearing panel
+	// carries the scroll-container role on its inner .panel-scroll wrapper
+	// (a non-scrolling panel would read top=0/max=0 here and swallow every
+	// tick); the main panel has no wrapper and no list, so the panel
+	// fallback stays.
 	document.addEventListener(
 		'wheel',
 		(event) => {
@@ -145,37 +172,27 @@ export function createListView({
 	// Scroll-driven render. The engine applies the offset synchronously in the
 	// scrollTop setter and dispatches scroll after the paint, so scrollTop is
 	// final here — no microtask. Element scroll does not bubble (only the
-	// document's), hence one listener per scroll container; panels and
-	// .panel-scroll wrappers (sub-screen panels — issues/024) are static
-	// markup, so nothing rebinds on tab switch. Reads scrollTop only. Items
-	// come from the last paintWindow; data changes go through render(). The
-	// listener reads the list's parent as the scroller, which is the panel
-	// everywhere except the sub-screen panels (there: the .panel-scroll
-	// wrapper — the element this listener is on).
-	[...els.panels, ...document.querySelectorAll('.panel-scroll')].forEach(
-		(scrollEl) => {
-			scrollEl.addEventListener('scroll', () => {
-				const container = activeContainer();
-				if (!container) return;
-				const st = listWindows.get(container);
-				if (!st?.items) return;
-				const scroller = container.parentElement;
-				if (scroller.scrollTop === st.scroll) return;
-				st.scroll = scroller.scrollTop; // settle even without a repaint
-				const maxFirst = Math.max(0, st.items.length - viewportRows(container));
-				const first = Math.max(
-					0,
-					Math.min(
-						maxFirst,
-						Math.floor(scroller.scrollTop - st.top) - OVERSCAN,
-					),
-				);
-				if (first !== st.first) {
-					paintWindow(container, st.items, first);
-				}
-			});
-		},
-	);
+	// document's), hence one listener per scroll container; the .panel-scroll
+	// wrappers are static markup, so nothing rebinds on tab switch. Reads
+	// scrollTop only. Items come from the last paintWindow; data changes go
+	// through render(). The listener reads the list's parent as the
+	// scroller, which is the .panel-scroll wrapper in every list-bearing
+	// panel.
+	document.querySelectorAll('.panel-scroll').forEach((scrollEl) => {
+		scrollEl.addEventListener('scroll', () => {
+			const container = activeContainer();
+			if (!container) return;
+			const st = listWindows.get(container);
+			if (!st?.items) return;
+			const scroller = container.parentElement;
+			if (scroller.scrollTop === st.scroll) return;
+			st.scroll = scroller.scrollTop; // settle even without a repaint
+			const first = windowForScroll(st, container, scroller.scrollTop);
+			if (first !== st.first) {
+				paintWindow(container, st.items, first);
+			}
+		});
+	});
 
 	return { render };
 }
