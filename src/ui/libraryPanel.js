@@ -1,8 +1,7 @@
 import { LIB_SMART, LIBRARY_VIEWS } from '../components/library.js';
 
 // Library panel: views, drill navigation and the search input; listing
-// data comes from the Library stub until the scan/index backend lands
-// (issues/023).
+// data comes from the Library component's SQLite backend (issues/023).
 export function createLibraryPanel({
 	library,
 	playlist,
@@ -15,9 +14,12 @@ export function createLibraryPanel({
 }) {
 	const lib = {
 		viewIndex: 0,
-		// Drilled levels: { label, rows } — the track list snapshots at
-		// descend time and the level remembers nothing else.
+		// Drilled levels: { label, rows, cursor } — the track list snapshots
+		// at descend time; cursor is the position to restore when this level
+		// becomes visible again. rootCursor plays that role for the view root
+		// (whose live cursor is the controller's per-tab state).
 		stack: [],
+		rootCursor: 0,
 	};
 	let libQuery = '';
 
@@ -74,9 +76,18 @@ export function createLibraryPanel({
 
 	function descend(row) {
 		const view = libView();
+		const cursor = getCursor();
+		// Remember where we sat on the level we're leaving so ascend()
+		// can put the selection back on the group we drilled out of.
+		if (lib.stack.length > 0) {
+			lib.stack[lib.stack.length - 1].cursor = cursor;
+		} else {
+			lib.rootCursor = cursor;
+		}
 		lib.stack.push({
 			label: `${view.label} › ${row.value}`,
 			rows: trackRows(library.tracksWhere(view.key, row.value)),
+			cursor: 0,
 		});
 		setCursor(0);
 	}
@@ -84,12 +95,14 @@ export function createLibraryPanel({
 	function ascend() {
 		if (lib.stack.length === 0) return;
 		lib.stack.pop();
-		setCursor(0);
+		const parent = lib.stack[lib.stack.length - 1];
+		setCursor(parent ? parent.cursor : lib.rootCursor);
 	}
 
 	function setLibView(index) {
 		lib.viewIndex = (index + LIBRARY_VIEWS.length) % LIBRARY_VIEWS.length;
 		lib.stack = [];
+		lib.rootCursor = 0;
 		setCursor(0);
 		render();
 	}
@@ -120,7 +133,11 @@ export function createLibraryPanel({
 		els.libraryEmpty.textContent =
 			viewKey === 'search'
 				? 'Type to search the library.'
-				: 'Library is empty. (Scan backend pending — issues/023.)';
+				: !library.isConfigured()
+					? 'No library dirs. Press L in the browser to add one, then rescan in Settings.'
+					: library.scanning
+						? 'Scanning library…'
+						: 'Library is empty.';
 		els.libraryEmpty.classList.toggle('hidden', level.rows.length > 0);
 		renderList(els.libraryList, level.rows);
 	}
@@ -175,5 +192,12 @@ export function createLibraryPanel({
 		ascend,
 		openEntry,
 		addAll,
+		// Index changed under us (scan finished, play counted): drop the
+		// stale drill snapshots and park the cursor.
+		reset: () => {
+			lib.stack = [];
+			lib.rootCursor = 0;
+			setCursor(0);
+		},
 	};
 }

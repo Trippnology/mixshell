@@ -47,7 +47,7 @@ The application follows a strict initialization order in `src/index.js`:
 2. **Playlist** - Created with no dependencies
 3. **Player** - Requires Playlist and Config references
 4. **Browser** - Requires media directory path
-5. **Library** - No dependencies yet (UI stub; scan/index backend pending, `issues/023`)
+5. **Library** - Constructed with a Config reference (`new Library({ config })`); SQLite index + play log backend (issues/023, `~/.mixshell-library.db` via better-sqlite3)
 6. **UI** - Requires all above components (Player, Playlist, Browser, Config, Library)
 
 All core components use EventEmitter for loose coupling and event-driven communication.
@@ -60,7 +60,7 @@ All core components use EventEmitter for loose coupling and event-driven communi
 
 - **Browser** (`src/components/browser.js`): Directory navigation for browsing and adding audio files (extension allowlist in `src/constants.js`). Tracks navigation history.
 
-- **Library** (`src/components/library.js`): Media library UI surface — view set (`LIBRARY_VIEWS`), the smart-view → method map (`LIB_SMART`), grouping/search API shape. Currently a stub (all data methods return empty); the SQLite scan/index/play-log backend is pending (`issues/023`).
+- **Library** (`src/components/library.js`): SQLite-backed media library (issues/023, done). Incremental scan of `libraryDirs` (mtime+size skip, 4-way parse concurrency, batched upserts, prune-on-rescan), append-only `plays` log + denormalised `play_count` (count-on-start, skips included). Query surface: `groupBy`, `tracksWhere`, `search` (escaped LIKE), `mostPlayed`, `recentlyAdded`, `recentlyPlayed`, `recordPlay`, `scan`, `close`; events `scanProgress`/`scanDone`/`updated`. Years/genres group NULL/empty under an `'Unknown'` sentinel that round-trips through `tracksWhere`. Constructor injects `dbPath`/`parse` for tests.
 
 - **UI** (`src/ui/`): TermDOM-based interface (`@b9g/termdom`). `app.js` bootstraps (loads `index.html` + `style.css`, attaches terminal); `controller.js` orchestrates (events, keys, panel rendering, tab/cursor state); `listView.js` owns windowed lists (windowing, per-container scroll listeners, wheel edge guard); `artPane.js` owns the art/viz canvas pipeline (cellgrid, art fit + paint, viz frames, FPS overlay); `libraryPanel.js` owns the library view stack, drill navigation and search input; `ui/constants.js` holds UI data (TABS, VIZ_MODES, VIZ_BARS, shortcuts, THEMES, ART_STYLES, OVERSCAN/EDGE); `visualizer.js` renders the viz modes; `dom.js` exposes `makeEl(document)`. Header with tabs, panel content area, footer with global + tab-local shortcuts and playback status — all in normal flow (see TermDOM notes). Tabs switch via keys 1-6 or mouse click; the library panel carries a second, inner row of view tabs (Artists/Albums/Genres/Years/Most Played/Recently Added/Recently Played/Search) switched with `[`/`]` or click.
 

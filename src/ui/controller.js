@@ -533,6 +533,7 @@ export function init(term, app, attachReady) {
 		state.currentSong?.artBitmap?.close?.();
 		player.stop();
 		config.save();
+		library.close();
 		win.close();
 	}
 
@@ -547,6 +548,19 @@ export function init(term, app, attachReady) {
 		const audioFiles = browser.findAudioFiles();
 		playlist.addMultiple(audioFiles.map((file) => file.path));
 		showMessage(`Added ${audioFiles.length} files to playlist`);
+	}
+
+	// Add the browsed directory to the library scan roots (issues/023).
+	function addLibraryDir() {
+		const dir = browser.currentDirectory;
+		const dirs = config.get('libraryDirs');
+		if (dirs.includes(dir)) {
+			showMessage('Directory already in library');
+			return;
+		}
+		config.set('libraryDirs', [...dirs, dir]);
+		config.save();
+		showMessage(`Added to library: ${dir}`);
 	}
 
 	function playSelectedTrack() {
@@ -633,6 +647,31 @@ export function init(term, app, attachReady) {
 				config.set('showFPS', enabled);
 				config.save();
 				showMessage(`FPS Counter: ${enabled ? 'ON' : 'OFF'}`);
+				break;
+			}
+			case 'library_rescan': {
+				if (!library.isConfigured()) {
+					showMessage('No library dirs — press L in the browser first');
+					break;
+				}
+				if (library.scanning) {
+					showMessage('Scan already running');
+					break;
+				}
+				library.scan().catch(handleError);
+				showMessage('Scanning library…');
+				break;
+			}
+			case 'library_dirs':
+				showMessage(
+					`Library Dirs: ${config.get('libraryDirs').length} — add with L in the browser`,
+				);
+				break;
+			case 'library_scan_start': {
+				const enabled = !config.get('libraryScanOnStart');
+				config.set('libraryScanOnStart', enabled);
+				config.save();
+				showMessage(`Scan on Start: ${enabled ? 'ON' : 'OFF'}`);
 				break;
 			}
 		}
@@ -736,6 +775,7 @@ export function init(term, app, attachReady) {
 				if (key === KEYS.NAVIGATE_LEFT) browser.goBack();
 				else if (key === KEYS.SELECT) openBrowserEntry();
 				else if (key === 'a') addAllAudio();
+				else if (key === 'L') addLibraryDir();
 				break;
 
 			case SCREENS.PLAYLIST:
@@ -770,6 +810,8 @@ export function init(term, app, attachReady) {
 	// --- Component events ---------------------------------------------------------------
 	player.on('play', (track) => {
 		DBG(`play event: ${track.name}`);
+		// Count the play Winamp-style: once per track start, skips included.
+		if (track?.path) library.recordPlay(track.path);
 		log(`Now playing: ${track.name}`);
 		startVisualizer();
 		render();
@@ -795,6 +837,24 @@ export function init(term, app, attachReady) {
 	player.on('metadataUpdate', handleMetadataUpdate);
 	player.on('error', handleError);
 	player.on('debug', log);
+
+	library.on('scanProgress', (done, total) => {
+		showMessage(`Scanning library: ${done}/${total}`);
+		if (state.activeTab === SCREENS.LIBRARY) render();
+	});
+	library.on('scanDone', ({ indexed }) => {
+		showMessage(`Library scan complete: ${indexed} tracks`);
+		// Scan changed list membership; drilled snapshots are stale.
+		if (state.activeTab === SCREENS.LIBRARY) {
+			libraryPanel.reset();
+			render();
+		}
+	});
+	// Any index change (e.g. a play counted) refreshes the active view;
+	// snapshots stay valid since track rows don't show play counts.
+	library.on('updated', () => {
+		if (state.activeTab === SCREENS.LIBRARY) render();
+	});
 
 	playlist.on('updated', () => {
 		if (state.activeTab === SCREENS.PLAYLIST) {

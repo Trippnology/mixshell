@@ -1,0 +1,256 @@
+import assert from 'node:assert';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+
+import { Library } from '../src/components/library.js';
+
+// Deterministic fake parser: file name decides artist/album/genre/year so
+// grouping assertions don't depend on real tag reading.
+function fakeMeta(filePath) {
+	const name = path.basename(filePath);
+	const n = name.charAt(0);
+	return {
+		title: `Title ${n.toUpperCase()}`,
+		artist: `Artist ${n}`,
+		albumArtist: n === 'a' ? 'Album Artist A' : `Artist ${n}`,
+		album: `Album ${n}`,
+		genre: n === 'a' ? 'Rock' : '',
+		year: n === 'a' ? 2020 : '',
+		trackNumber: `${name.charCodeAt(0) % 10}/12`,
+		duration: 60 + (n.charCodeAt(0) % 26),
+		images: n === 'a' ? [{ format: 'image/jpeg' }] : null,
+	};
+}
+
+function makeLibraryDir() {
+	const root = fs.mkdtempSync(path.join(os.tmpdir(), 'mixshell-lib-'));
+	fs.mkdirSync(path.join(root, 'nested'), { recursive: true });
+	const files = [
+		'a.mp3',
+		'b.flac',
+		'c.mp3',
+		path.join('nested', 'd.ogg'),
+		'ignored.txt',
+	];
+	for (const file of files) {
+		fs.writeFileSync(path.join(root, file), 'audio-bytes');
+	}
+	return root;
+}
+
+function makeLibrary(root) {
+	let parses = 0;
+	const library = new Library({
+		dbPath: path.join(root, 'library.db'),
+		parse: async (filePath) => {
+			parses++;
+			return fakeMeta(filePath);
+		},
+	});
+	return { library, parsed: () => parses };
+}
+
+describe('Library', () => {
+	let root;
+	let library;
+
+	beforeEach(() => {
+		root = makeLibraryDir();
+		({ library } = makeLibrary(root));
+	});
+
+	afterEach(() => {
+		library.close();
+		fs.rmSync(root, { recursive: true, force: true });
+	});
+
+	describe('scan', () => {
+		it('indexes audio files recursively, skipping non-audio', async () => {
+			await library.scan([root]);
+			assert.strictEqual(library.count(), 4);
+		});
+
+		it('emits progress and done events', async () => {
+			const events = [];
+			library.on('scanProgress', (done, total) =>
+				events.push(['progress', done, total]),
+			);
+			library.on('scanDone', (stats) =>
+				events.push(['done', stats.total, stats.indexed]),
+			);
+			await library.scan([root]);
+			assert.deepStrictEqual(events[0], ['progress', 0, 4]);
+			assert.deepStrictEqual(events.at(-1), ['done', 4, 4]);
+			assert.ok(
+				events.filter((e) => e[0] === 'progress').length >= 2,
+				'expected at least one progress step past zero',
+			);
+		});
+
+		it('is incremental: unchanged files are not re-parsed', async () => {
+			const { library: lib, parsed } = makeLibrary(root);
+			await lib.scan([root]);
+			assert.strictEqual(parsed(), 4);
+			await lib.scan([root]);
+			assert.strictEqual(parsed(), 4);
+			lib.close();
+		});
+
+		it('re-parses a file whose size changed', async () => {
+			const { library: lib, parsed } = makeLibrary(root);
+			await lib.scan([root]);
+			const afterFirst = parsed();
+			fs.appendFileSync(path.join(root, 'a.mp3'), 'more-bytes');
+			await lib.scan([root]);
+			assert.strictEqual(parsed(), afterFirst + 1);
+			lib.close();
+		});
+
+		it('prunes rows for files removed from disk', async () => {
+			await library.scan([root]);
+			fs.rmSync(path.join(root, 'nested'), { recursive: true });
+			await library.scan([root]);
+			assert.strictEqual(library.count(), 3);
+		});
+
+		it('collapses concurrent scans', async () => {
+			await Promise.all([library.scan([root]), library.scan([root])]);
+			assert.strictEqual(library.count(), 4);
+		});
+
+		it('tolerates missing roots', async () => {
+			await library.scan([path.join(root, 'nope')]);
+			assert.strictEqual(library.count(), 0);
+		});
+	});
+
+	describe('stored metadata', () => {
+		beforeEach(async () => {
+			await library.scan([root]);
+		});
+
+		it('groups artists by album artist', () => {
+			const groups = library.groupBy('artists');
+			assert.deepStrictEqual(groups, [
+				{ value: 'Album Artist A', count: 1 },
+				{ value: 'Artist b', count: 1 },
+				{ value: 'Artist c', count: 1 },
+				{ value: 'Artist d', count: 1 },
+			]);
+		});
+
+		it('groups empty genres under Unknown and maps them back', () => {
+			const groups = library.groupBy('genres');
+			assert.deepStrictEqual(groups, [
+				{ value: 'Rock', count: 1 },
+				{ value: 'Unknown', count: 3 },
+			]);
+			assert.strictEqual(library.tracksWhere('genres', 'Unknown').length, 3);
+			assert.strictEqual(library.tracksWhere('genres', 'Rock').length, 1);
+		});
+
+		it('groups empty years under Unknown and maps them back', () => {
+			const groups = library.groupBy('years');
+			assert.deepStrictEqual(groups, [
+				{ value: 2020, count: 1 },
+				{ value: 'Unknown', count: 3 },
+			]);
+			assert.strictEqual(library.tracksWhere('years', 2020).length, 1);
+			assert.strictEqual(library.tracksWhere('years', 'Unknown').length, 3);
+		});
+
+		it('groups albums and maps values back to tracks', () => {
+			const groups = library.groupBy('albums');
+			assert.strictEqual(groups.length, 4);
+			assert.strictEqual(library.tracksWhere('albums', 'Album a').length, 1);
+		});
+
+		it('stores the art flag, not bytes', async () => {
+			const [withArt] = library.tracksWhere('albums', 'Album a');
+			assert.strictEqual(withArt.hasArt, 1);
+			const [withoutArt] = library.tracksWhere('albums', 'Album b');
+			assert.strictEqual(withoutArt.hasArt, 0);
+		});
+	});
+
+	describe('search', () => {
+		beforeEach(async () => {
+			await library.scan([root]);
+		});
+
+		it('matches title/artist/album case-insensitively', () => {
+			assert.strictEqual(library.search('title a').length, 1);
+			assert.strictEqual(library.search('artist b').length, 1);
+			assert.strictEqual(library.search('album c').length, 1);
+		});
+
+		it('escapes LIKE wildcards in the query', () => {
+			// No track contains a literal % — an unescaped query would match all.
+			assert.strictEqual(library.search('%').length, 0);
+			assert.strictEqual(library.search('_').length, 0);
+		});
+	});
+
+	describe('play log', () => {
+		beforeEach(async () => {
+			await library.scan([root]);
+		});
+
+		it('counts plays and stamps first/last played', () => {
+			const trackPath = path.join(root, 'a.mp3');
+			const t0 = 1_000_000;
+			const t1 = 2_000_000;
+			library.recordPlay(trackPath, t0);
+			library.recordPlay(trackPath, t1);
+			const [track] = library.tracksWhere('albums', 'Album a');
+			assert.strictEqual(track.playCount, 2);
+			assert.strictEqual(track.firstPlayed, t0);
+			assert.strictEqual(track.lastPlayed, t1);
+		});
+
+		it('appends to the plays log', () => {
+			const trackPath = path.join(root, 'a.mp3');
+			library.recordPlay(trackPath, 123);
+			const rows = library.db
+				.prepare('SELECT path, played_at FROM plays ORDER BY id')
+				.all();
+			assert.deepStrictEqual(rows, [{ path: trackPath, played_at: 123 }]);
+		});
+
+		it('counts plays for files never scanned (minimal row)', () => {
+			const ghost = path.join(root, 'unscanned.mp3');
+			library.recordPlay(ghost, 42);
+			const [track] = library.mostPlayed();
+			assert.strictEqual(track.path, ghost);
+			assert.strictEqual(track.playCount, 1);
+			assert.strictEqual(track.title, 'unscanned.mp3');
+		});
+
+		it('orders mostPlayed by play count', () => {
+			library.recordPlay(path.join(root, 'b.flac'), 1);
+			library.recordPlay(path.join(root, 'b.flac'), 2);
+			library.recordPlay(path.join(root, 'b.flac'), 3);
+			library.recordPlay(path.join(root, 'c.mp3'), 4);
+			const most = library.mostPlayed();
+			assert.strictEqual(most[0].title, 'Title B');
+			assert.strictEqual(most[0].playCount, 3);
+			assert.strictEqual(most[1].title, 'Title C');
+		});
+
+		it('recentlyPlayed excludes never-played tracks', () => {
+			library.recordPlay(path.join(root, 'b.flac'), 1);
+			const recent = library.recentlyPlayed();
+			assert.strictEqual(recent.length, 1);
+			assert.strictEqual(recent[0].title, 'Title B');
+		});
+
+		it('orders recentlyAdded by insertion, newest first', async () => {
+			// The scan stamps all files with the same added_at; newest-first
+			// falls back to path order within a tie.
+			const recent = library.recentlyAdded(2);
+			assert.strictEqual(recent.length, 2);
+			assert.ok(recent[0].addedAt >= recent[1].addedAt);
+		});
+	});
+});

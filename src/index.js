@@ -41,16 +41,22 @@ if (options.playlist) {
 // Initialize browser with the media directory
 const browser = new Browser(mediaDirectory);
 
-// Initialize the media library (scan/index backend pending — issues/023)
-const library = new Library();
+// Initialize the media library (SQLite index — issues/023)
+const library = new Library({ config });
 
 // Initialize UI with all components
 const ui = await startUI({ player, playlist, browser, config, library });
+
+// Scan the configured library directories on start if asked to
+if (config.get('libraryScanOnStart') && library.isConfigured()) {
+	library.scan().catch(() => {});
+}
 
 // Handle process exit
 process.on('SIGINT', () => {
 	ui.cleanup();
 	player.stop();
 	config.save();
+	library.close();
 	process.exit(0);
 });

@@ -77,6 +77,11 @@ export const DEFAULT_CONFIG = {
 	visualizerFPS: 30, // Frame rate: 5, 7, 10, 15, 30, or 60 FPS. 30 suits the ~43Hz spectrum refresh; 60 matches desktop monitors and feeds waveform/minimal off the ~86Hz analysis stream
 	visualizerSmoothing: 0.3, // Smoothing factor: 0.1 (less smooth) to 0.9 (more smooth)
 	showFPS: false, // FPS counter overlay on the visualizer canvas
+
+	// Media library (issues/023): scanned roots and whether startup triggers
+	// a scan of them.
+	libraryDirs: [],
+	libraryScanOnStart: false,
 };
 
 // Luminance ramps, dark to bright, for the charset art modes. Block
@@ -96,4 +101,10 @@ export const CHARSETS = {
 export const CONFIG_FILE = path.join(
 	process.env.HOME || process.env.USERPROFILE || '.',
 	'.mixshell-config.json',
+);
+
+// SQLite index for the media library (issues/023).
+export const LIBRARY_DB_FILE = path.join(
+	process.env.HOME || process.env.USERPROFILE || '.',
+	'.mixshell-library.db',
 );

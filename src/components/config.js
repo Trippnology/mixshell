@@ -66,6 +66,12 @@ export class Config {
 				`Visualizer Smoothing: ${this.get('visualizerSmoothing')}`,
 			],
 			['show_fps', `FPS Counter: ${this.get('showFPS') ? 'ON' : 'OFF'}`],
+			['library_rescan', 'Rescan Library Now'],
+			['library_dirs', `Library Dirs: ${this.get('libraryDirs').length}`],
+			[
+				'library_scan_start',
+				`Scan on Start: ${this.get('libraryScanOnStart') ? 'ON' : 'OFF'}`,
+			],
 		].map(([path, name]) => ({ path, name }));
 	}
 }

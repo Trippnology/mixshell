@@ -28,6 +28,7 @@
 	"dependencies": {
 		"@b9g/termdom": "0.2.1",
 		"@ffmpeg-installer/ffmpeg": "1.1.0",
+		"better-sqlite3": "13.0.3",
 		"commander": "15.0.0",
 		"fft.js": "4.0.4",
 		"music-metadata": "11.14.0",
@@ -44,6 +45,7 @@
 		"@ffmpeg-installer/darwin-x64@4.1.0": true,
 		"@ffmpeg-installer/darwin-arm64@4.1.0": true,
 		"@ffmpeg-installer/win32-x64@4.1.0": true,
-		"speaker@0.5.5": true
+		"speaker@0.5.5": true,
+		"better-sqlite3@13.0.3": true
 	}
 }

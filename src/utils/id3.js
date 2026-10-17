@@ -26,6 +26,9 @@ export async function readMetadata(filePath) {
 		return {
 			title: common.title || 'Unknown Title',
 			artist: common.artist || 'Unknown Artist',
+			// Compilations group under the album artist; fall back to track
+			// artist so a missing tag doesn't fragment albums.
+			albumArtist: common.albumartist || common.artist || 'Unknown Artist',
 			album: common.album || 'Unknown Album',
 			year: common.year || '',
 			trackNumber: trackNumber || '',
@@ -40,6 +43,7 @@ export async function readMetadata(filePath) {
 		return {
 			title: 'Unknown Title',
 			artist: 'Unknown Artist',
+			albumArtist: 'Unknown Artist',
 			album: 'Unknown Album',
 			year: '',
 			trackNumber: '',

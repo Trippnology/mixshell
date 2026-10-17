@@ -35,6 +35,7 @@ export const TAB_SHORTCUTS = {
 		['Enter', 'Open'],
 		['←', 'Back'],
 		['a', 'Add all'],
+		['L', 'Add to Library'],
 	],
 	[SCREENS.PLAYLIST]: [
 		['↑/↓', 'Select'],

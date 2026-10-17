@@ -1,8 +1,20 @@
-// UI-facing surface of the media library (issues/023). The panel, views,
-// drill navigation and search mechanics in the controller are live; every
-// data method below is a stub until the scan/index backend lands (which
-// also adds the scanProgress/scanDone events and the play log).
+// Media library backend (issues/023): SQLite index over the configured
+// library directories, an append-only play log, and the query surface the
+// library panel renders from. Synchronous better-sqlite3 calls, prepared
+// statements, no ORM; scanning is async with bounded parse concurrency and
+// batched write transactions.
 
+import { EventEmitter } from 'node:events';
+import fs from 'node:fs';
+import path from 'node:path';
+
+import Database from 'better-sqlite3';
+
+import { isAudioFile, LIBRARY_DB_FILE } from '../constants.js';
+import { readMetadata } from '../utils/id3.js';
+
+// Panel view set and the smart-view → method map (the panel renders the
+// row label from the view, tracks from the method).
 export const LIBRARY_VIEWS = [
 	{ key: 'artists', label: 'Artists' },
 	{ key: 'albums', label: 'Albums' },
@@ -14,40 +26,375 @@ export const LIBRARY_VIEWS = [
 	{ key: 'search', label: 'Search' },
 ];
 
-// Smart views: view key → Library method (the row label is the view's).
 export const LIB_SMART = {
 	mostplayed: 'mostPlayed',
 	recentadded: 'recentlyAdded',
 	recentplayed: 'recentlyPlayed',
 };
 
-export class Library {
-	// [{ value, count }] grouped by 'artists' | 'albums' | 'genres' | 'years'
-	groupBy() {
-		return [];
+// Grouping view key → tracks column. Years is handled separately (NULL
+// sorting + the 'Unknown' sentinel).
+const GROUP_COLUMNS = {
+	artists: 'album_artist',
+	albums: 'album',
+	genres: 'genre',
+};
+
+// Empty genre tags group under this sentinel; tracksWhere maps it back.
+const UNKNOWN = 'Unknown';
+
+const TRACK_COLUMNS = `
+	path,
+	title,
+	artist,
+	album_artist AS albumArtist,
+	album,
+	genre,
+	year,
+	track,
+	duration,
+	has_art AS hasArt,
+	play_count AS playCount,
+	first_played AS firstPlayed,
+	last_played AS lastPlayed,
+	added_at AS addedAt
+`;
+
+// Parse concurrency and upsert batch size for scans.
+const SCAN_CONCURRENCY = 4;
+const SCAN_BATCH = 50;
+// Progress events per scan (files between emissions).
+const SCAN_PROGRESS_STEP = 25;
+
+export class Library extends EventEmitter {
+	// `config` supplies libraryDirs for scan(); `dbPath` and `parse` are
+	// injectable for tests.
+	constructor({
+		config = null,
+		dbPath = LIBRARY_DB_FILE,
+		parse = readMetadata,
+	} = {}) {
+		super();
+		this.config = config;
+		this.parse = parse;
+		this.scanning = false;
+
+		this.db = new Database(dbPath);
+		this.db.pragma('journal_mode = WAL');
+		this.db.pragma('synchronous = NORMAL');
+		this.db.exec(`
+			CREATE TABLE IF NOT EXISTS tracks (
+				path TEXT PRIMARY KEY,
+				title TEXT NOT NULL DEFAULT '',
+				artist TEXT NOT NULL DEFAULT '',
+				album_artist TEXT NOT NULL DEFAULT '',
+				album TEXT NOT NULL DEFAULT '',
+				genre TEXT NOT NULL DEFAULT '',
+				year INTEGER,
+				track TEXT NOT NULL DEFAULT '',
+				duration REAL NOT NULL DEFAULT 0,
+				mtime_ms INTEGER NOT NULL DEFAULT 0,
+				size INTEGER NOT NULL DEFAULT 0,
+				has_art INTEGER NOT NULL DEFAULT 0,
+				play_count INTEGER NOT NULL DEFAULT 0,
+				first_played INTEGER,
+				last_played INTEGER,
+				added_at INTEGER NOT NULL DEFAULT 0
+			);
+			CREATE TABLE IF NOT EXISTS plays (
+				id INTEGER PRIMARY KEY AUTOINCREMENT,
+				path TEXT NOT NULL,
+				played_at INTEGER NOT NULL
+			);
+			CREATE INDEX IF NOT EXISTS idx_plays_path_time ON plays (path, played_at);
+			CREATE INDEX IF NOT EXISTS idx_plays_time ON plays (played_at);
+		`);
+
+		this.stmts = {
+			getTrack: this.db.prepare(
+				'SELECT path, mtime_ms, size FROM tracks WHERE path = ?',
+			),
+			upsertTrack: this.db.prepare(`
+				INSERT INTO tracks (
+					path, title, artist, album_artist, album, genre, year, track,
+					duration, mtime_ms, size, has_art, added_at
+				) VALUES (
+					@path, @title, @artist, @albumArtist, @album, @genre, @year, @track,
+					@duration, @mtimeMs, @size, @hasArt, @addedAt
+				)
+				ON CONFLICT(path) DO UPDATE SET
+					title = excluded.title,
+					artist = excluded.artist,
+					album_artist = excluded.album_artist,
+					album = excluded.album,
+					genre = excluded.genre,
+					year = excluded.year,
+					track = excluded.track,
+					duration = excluded.duration,
+					mtime_ms = excluded.mtime_ms,
+					size = excluded.size,
+					has_art = excluded.has_art
+			`),
+			ensureTrack: this.db.prepare(`
+				INSERT OR IGNORE INTO tracks (path, title, added_at)
+				VALUES (?, ?, ?)
+			`),
+			addPlay: this.db.prepare(
+				'INSERT INTO plays (path, played_at) VALUES (?, ?)',
+			),
+			bumpPlay: this.db.prepare(`
+				UPDATE tracks SET
+					play_count = play_count + 1,
+					first_played = COALESCE(first_played, ?),
+					last_played = ?
+				WHERE path = ?
+			`),
+			// Paths still on disk (JSON array) — everything else gets pruned.
+			pruneMissing: this.db.prepare(
+				'DELETE FROM tracks WHERE path NOT IN (SELECT value FROM json_each(?))',
+			),
+		};
 	}
 
-	// [{ path, title, artist, album, genre, year, track, duration, playCount }]
-	tracksWhere() {
-		return [];
+	get dirs() {
+		return this.config?.get('libraryDirs') ?? [];
 	}
 
-	search() {
-		return [];
+	// True once at least one library directory is configured — the panel's
+	// empty state branches on it.
+	isConfigured() {
+		return this.dirs.length > 0;
 	}
 
-	mostPlayed() {
-		return [];
+	// --- Queries ---------------------------------------------------------------
+
+	// [{ value, count }] for a grouping view. NULL years group under the
+	// 'Unknown' sentinel; tracksWhere maps it back to IS NULL.
+	groupBy(key) {
+		if (key === 'years') {
+			return this.db
+				.prepare(
+					`SELECT year AS value, COUNT(*) AS count
+					 FROM tracks GROUP BY year
+					 ORDER BY year IS NULL, year`,
+				)
+				.all()
+				.map((row) => ({
+					value: row.value === null ? UNKNOWN : row.value,
+					count: row.count,
+				}));
+		}
+		const column = GROUP_COLUMNS[key];
+		if (!column) return [];
+		return this.db
+			.prepare(
+				`SELECT COALESCE(NULLIF(${column}, ''), '${UNKNOWN}') AS value,
+					COUNT(*) AS count
+				 FROM tracks GROUP BY value
+				 ORDER BY value COLLATE NOCASE`,
+			)
+			.all();
 	}
 
-	recentlyAdded() {
-		return [];
+	// Tracks for a drilled-in group. Sentinels round-trip from groupBy().
+	tracksWhere(key, value) {
+		let where;
+		const params = [];
+		if (key === 'years') {
+			if (value === UNKNOWN) {
+				where = 'year IS NULL';
+			} else {
+				where = 'year = ?';
+				params.push(value);
+			}
+		} else if (key === 'genres' && value === UNKNOWN) {
+			where = "(genre IS NULL OR genre = '')";
+		} else {
+			const column = GROUP_COLUMNS[key];
+			if (!column) return [];
+			where = `COALESCE(NULLIF(${column}, ''), '${UNKNOWN}') = ?`;
+			params.push(value);
+		}
+		return this.#tracks(`WHERE ${where}`, params);
 	}
 
-	recentlyPlayed() {
-		return [];
+	search(query) {
+		const like = `%${query.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
+		return this.#tracks(
+			`WHERE title LIKE ? ESCAPE '\\'
+			  OR artist LIKE ? ESCAPE '\\'
+			  OR album LIKE ? ESCAPE '\\'`,
+			[like, like, like],
+		);
 	}
 
-	// Backend pending (issues/023): count a play on track start.
-	recordPlay() {}
+	mostPlayed(_window = 'all') {
+		// v1 ships all-time only (the year window is a UI toggle follow-up);
+		// the plays log already powers it when that lands.
+		return this.#tracks(
+			'WHERE play_count > 0',
+			[],
+			'play_count DESC, last_played DESC',
+			200,
+		);
+	}
+
+	recentlyAdded(limit = 100) {
+		return this.#tracks('', [], 'added_at DESC, path', limit);
+	}
+
+	recentlyPlayed(limit = 100) {
+		return this.#tracks(
+			'WHERE last_played IS NOT NULL',
+			[],
+			'last_played DESC',
+			limit,
+		);
+	}
+
+	#tracks(where, params = [], order, limit) {
+		const parts = [`SELECT ${TRACK_COLUMNS} FROM tracks`];
+		if (where) parts.push(where);
+		parts.push(
+			`ORDER BY ${order ?? `album COLLATE NOCASE, CAST(track AS INTEGER), title COLLATE NOCASE`}`,
+		);
+		let sql = parts.join('\n');
+		if (limit !== undefined) sql += `\nLIMIT ?`;
+		return this.db
+			.prepare(sql)
+			.all(...params, ...(limit !== undefined ? [limit] : []));
+	}
+
+	// --- Play log ----------------------------------------------------------------
+
+	// Count a play on track start. Files never scanned still count: a
+	// minimal row (filename as title) is created so the counters stick.
+	recordPlay(trackPath, when = Date.now()) {
+		this.db.transaction(() => {
+			this.stmts.ensureTrack.run(trackPath, path.basename(trackPath), when);
+			this.stmts.addPlay.run(trackPath, when);
+			this.stmts.bumpPlay.run(when, when, trackPath);
+		})();
+		this.emit('updated');
+	}
+
+	// --- Scanning ------------------------------------------------------------------
+
+	// Incremental scan of the given roots (default: configured libraryDirs).
+	// Files whose mtime + size match the index are not re-parsed; vanished
+	// files are pruned. Emits scanProgress(done, total), scanDone and
+	// updated. Concurrent scans collapse into the running one.
+	async scan(dirs = this.dirs) {
+		if (this.scanning) return;
+		this.scanning = true;
+		try {
+			const files = [];
+			for (const dir of dirs) {
+				this.#walk(dir, files);
+			}
+
+			// Stat pass: keep unchanged files, queue the rest for parsing.
+			const seen = new Set();
+			const changed = [];
+			for (const filePath of files) {
+				let stat;
+				try {
+					stat = fs.statSync(filePath);
+				} catch {
+					continue;
+				}
+				seen.add(filePath);
+				const mtimeMs = Math.floor(stat.mtimeMs);
+				const row = this.stmts.getTrack.get(filePath);
+				if (row && row.mtime_ms === mtimeMs && row.size === stat.size) {
+					continue;
+				}
+				changed.push({ path: filePath, mtimeMs, size: stat.size });
+			}
+
+			const total = files.length;
+			this.emit('scanProgress', 0, total);
+
+			// Parse pass: bounded concurrency, batched write transactions.
+			const upsertTx = this.db.transaction((rows) => {
+				for (const row of rows) this.stmts.upsertTrack.run(row);
+			});
+			const now = Date.now();
+			let batch = [];
+			let done = 0;
+			let next = 0;
+			const worker = async () => {
+				while (next < changed.length) {
+					if (!this.db.open) return; // closed mid-scan (quit) — stop quietly
+					const file = changed[next++];
+					const meta = await this.parse(file.path);
+					batch.push({
+						path: file.path,
+						title: meta.title,
+						artist: meta.artist,
+						albumArtist: meta.albumArtist,
+						album: meta.album,
+						genre: meta.genre,
+						year: meta.year === '' ? null : Number(meta.year) || null,
+						track: meta.trackNumber,
+						duration: meta.duration,
+						mtimeMs: file.mtimeMs,
+						size: file.size,
+						hasArt:
+							Array.isArray(meta.images) && meta.images.length > 0 ? 1 : 0,
+						addedAt: now,
+					});
+					if (batch.length >= SCAN_BATCH) {
+						upsertTx(batch);
+						batch = [];
+					}
+					done++;
+					if (done % SCAN_PROGRESS_STEP === 0 || done === changed.length) {
+						this.emit('scanProgress', done, total);
+					}
+				}
+			};
+			await Promise.all(
+				Array.from(
+					{ length: Math.min(SCAN_CONCURRENCY, changed.length) },
+					worker,
+				),
+			);
+			if (batch.length > 0) upsertTx(batch);
+
+			// Prune rows for files no longer under any root (full scans only —
+			// v1 always scans every configured dir). Single DELETE — atomic.
+			this.stmts.pruneMissing.run(JSON.stringify([...seen]));
+
+			this.emit('scanDone', { total, indexed: this.count() });
+			this.emit('updated');
+		} finally {
+			this.scanning = false;
+		}
+	}
+
+	#walk(dir, out) {
+		let entries;
+		try {
+			entries = fs.readdirSync(dir, { withFileTypes: true });
+		} catch {
+			return; // unreadable/missing root — skip, don't fail the scan
+		}
+		for (const entry of entries) {
+			const fullPath = path.join(dir, entry.name);
+			if (entry.isDirectory()) {
+				this.#walk(fullPath, out);
+			} else if (entry.isFile() && isAudioFile(entry.name)) {
+				out.push(fullPath);
+			}
+		}
+	}
+
+	count() {
+		return this.db.prepare('SELECT COUNT(*) AS n FROM tracks').get().n;
+	}
+
+	close() {
+		if (this.db.open) this.db.close();
+	}
 }
