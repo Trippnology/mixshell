@@ -53,6 +53,108 @@ describe('Playlist boundaries', () => {
 	});
 });
 
+describe('Playlist queue operations (issues/025)', () => {
+	it('replaceAll loads the given tracks and parks the cursor', () => {
+		const playlist = makePlaylist(3);
+		playlist.select(1);
+		let updated = 0;
+		playlist.on('updated', () => updated++);
+		let firstQueued = 0;
+		playlist.on('firstTrackQueued', () => firstQueued++);
+
+		const paths = ['/music/new-0.mp3', '/music/new-1.mp3', '/music/new-2.mp3'];
+		playlist.replaceAll(paths);
+
+		assert.deepStrictEqual(
+			playlist.tracks.map((track) => track.path),
+			paths,
+		);
+		assert.strictEqual(playlist.currentIndex, -1);
+		assert.strictEqual(updated, 1);
+		assert.strictEqual(firstQueued, 0);
+	});
+
+	it('replaceAll skips non-audio paths', () => {
+		const playlist = new Playlist();
+
+		playlist.replaceAll(['/music/keep.mp3', '/music/notes.txt']);
+
+		assert.strictEqual(playlist.length, 1);
+		assert.strictEqual(playlist.tracks[0].path, '/music/keep.mp3');
+	});
+
+	it('replaceAll rebuilds the shuffle order on the next cycle start', () => {
+		const playlist = new Playlist();
+		playlist.toggleShuffle();
+
+		playlist.replaceAll(['/music/a.mp3', '/music/b.mp3', '/music/c.mp3']);
+
+		assert.deepStrictEqual(playlist.shuffleOrder, []);
+		playlist.select(0);
+		assert.strictEqual(playlist.shuffleOrder.length, 3);
+		assert.strictEqual(playlist.shuffleOrder[0], playlist.current);
+	});
+
+	it('insertNext splices directly after the playing track', () => {
+		const playlist = makePlaylist(4);
+		playlist.select(1);
+		let updated = 0;
+		playlist.on('updated', () => updated++);
+
+		playlist.insertNext('/music/inserted.mp3');
+
+		assert.strictEqual(playlist.length, 5);
+		assert.strictEqual(playlist.tracks[2].path, '/music/inserted.mp3');
+		assert.strictEqual(updated, 1);
+		// One step forward from the playing track lands on the insertion.
+		assert.strictEqual(playlist.next().path, '/music/inserted.mp3');
+	});
+
+	it('insertNext is visible in the shuffle order without rebuilding it', () => {
+		const playlist = makePlaylist(5);
+		playlist.toggleShuffle();
+		const orderBefore = [...playlist.shuffleOrder];
+		const current = playlist.current;
+		const position = playlist.shuffleOrder.indexOf(current);
+
+		playlist.insertNext('/music/shuffle-insert.mp3');
+
+		assert.strictEqual(playlist.shuffleOrder.length, 6);
+		// Same relative order, the insertion sitting right after current.
+		assert.strictEqual(
+			playlist.shuffleOrder[position + 1].path,
+			'/music/shuffle-insert.mp3',
+		);
+		// next() from current plays the insertion.
+		assert.strictEqual(playlist.next().path, '/music/shuffle-insert.mp3');
+		// Everything else kept its pre-insertion order.
+		const withoutInsert = playlist.shuffleOrder.filter(
+			(track) => track.path !== '/music/shuffle-insert.mp3',
+		);
+		assert.deepStrictEqual(withoutInsert, orderBefore);
+	});
+
+	it('insertNext appends when nothing is playing', () => {
+		const playlist = new Playlist();
+		playlist.addMultiple(['/music/a.mp3']);
+
+		playlist.insertNext('/music/b.mp3');
+
+		assert.strictEqual(playlist.length, 2);
+		assert.strictEqual(playlist.tracks[1].path, '/music/b.mp3');
+	});
+
+	it('insertNext ignores tracks already queued and non-audio paths', () => {
+		const playlist = makePlaylist(2);
+		playlist.select(0);
+
+		playlist.insertNext(playlist.tracks[1].path);
+		playlist.insertNext('/music/notes.txt');
+
+		assert.strictEqual(playlist.length, 2);
+	});
+});
+
 describe('Playlist shuffle', () => {
 	it('plays every track once before stopping with repeat off', () => {
 		const playlist = makePlaylist(5);

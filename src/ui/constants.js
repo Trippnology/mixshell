@@ -34,7 +34,9 @@ export const tabShortcuts = (seekStep) => ({
 	],
 	[SCREENS.BROWSER]: [
 		['↑/↓', 'Select'],
-		['Enter', 'Open'],
+		['Enter', 'Play'],
+		['Alt+Enter', 'Queue'],
+		['Alt+J', 'Queue next'],
 		['←', 'Back'],
 		['a', 'Add all'],
 		['L', 'Add to Library'],
@@ -51,7 +53,9 @@ export const tabShortcuts = (seekStep) => ({
 	[SCREENS.LIBRARY]: [
 		['[ / ]', 'View'],
 		['↑/↓', 'Select'],
-		['Enter', 'Open'],
+		['Enter', 'Play'],
+		['Alt+Enter', 'Queue'],
+		['Alt+J', 'Queue next'],
 		['←', 'Up'],
 		['a', 'Add all'],
 	],

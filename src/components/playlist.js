@@ -93,6 +93,52 @@ export class Playlist extends EventEmitter {
 		}
 	}
 
+	// Queue operations (issues/025): replace the queue with a new set of
+	// tracks. Playback is started explicitly by the caller, so this never
+	// emits firstTrackQueued.
+	replaceAll(filePaths) {
+		this.tracks = filePaths
+			.filter((filePath) => isAudioFile(filePath))
+			.map((filePath) => ({
+				path: filePath,
+				name: path.basename(filePath),
+			}));
+		this.currentIndex = -1;
+		this.shuffleOrder = this.shuffle ? [] : null;
+		this.emit('updated');
+	}
+
+	// Queue the track after the currently playing one, in both normal and
+	// shuffle order (the shuffle order is spliced, not rebuilt, so the
+	// insertion is visible in the upcoming sequence). With nothing playing
+	// this degrades to a plain append.
+	insertNext(filePath) {
+		if (!isAudioFile(filePath)) return;
+		if (this.tracks.some((track) => track.path === filePath)) return;
+
+		const track = {
+			path: filePath,
+			name: path.basename(filePath),
+		};
+
+		if (this.currentIndex === -1 || this.isEmpty) {
+			this.tracks.push(track);
+			if (this.shuffle) {
+				this.shuffleOrder.push(track);
+			}
+			this.emit('updated');
+			return;
+		}
+
+		const insertAt = this.currentIndex + 1;
+		this.tracks.splice(insertAt, 0, track);
+		if (this.shuffle) {
+			const position = this.shuffleOrder.indexOf(this.current);
+			this.shuffleOrder.splice(position + 1, 0, track);
+		}
+		this.emit('updated');
+	}
+
 	addMultiple(filePaths) {
 		const addedTracks = [];
 		filePaths.forEach((filePath) => {

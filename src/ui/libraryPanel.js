@@ -5,6 +5,7 @@ import { createSubtabs } from './subtabs.js';
 // data comes from the Library component's SQLite backend (issues/023).
 export function createLibraryPanel({
 	library,
+	player,
 	playlist,
 	els,
 	el,
@@ -100,13 +101,66 @@ export function createLibraryPanel({
 		setCursor(parent ? parent.cursor : lib.rootCursor);
 	}
 
+	// Queue operations (issues/025): Enter replaces the queue with every
+	// track in the current view and plays the selection; Alt+Enter queues at
+	// the bottom; Alt+J queues after the playing track. replaceAll clears
+	// the queue, so the selection's index is its position among the view's
+	// track rows.
+	function trackPaths(rows) {
+		return rows.filter((row) => row.path).map((row) => row.path);
+	}
+
+	function selectedRow() {
+		return libraryLevel().rows[getCursor()];
+	}
+
+	// Selected queueable row, or null after toasting "Already queued"
+	// (add()/insertNext() dedup silently otherwise).
+	function selectedTrack() {
+		const row = selectedRow();
+		if (!row?.path) return null;
+		if (playlist.tracks.some((track) => track.path === row.path)) {
+			showMessage('Already queued');
+			return null;
+		}
+		return row;
+	}
+
+	function playViewSelection() {
+		const row = selectedRow();
+		if (!row?.path) return;
+		const paths = trackPaths(libraryLevel().rows);
+		playlist.replaceAll(paths);
+		playlist.select(paths.indexOf(row.path));
+		// When playing, the playlist trackChanged listener already restarts
+		// the player; playing again here would emit a second 'play' event and
+		// count the track twice in the library log.
+		if (!player.isPlaying) player.play();
+		showMessage(`Now playing: ${row.text}`);
+	}
+
+	function queueSelection() {
+		const row = selectedTrack();
+		if (!row) return;
+		playlist.add(row.path);
+		showMessage(`Queued: ${row.text}`);
+	}
+
+	function queueNext() {
+		const row = selectedTrack();
+		if (!row) return;
+		const playing = playlist.currentIndex !== -1;
+		playlist.insertNext(row.path);
+		showMessage(playing ? `Playing next: ${row.text}` : `Queued: ${row.text}`);
+	}
+
 	function openEntry() {
-		const row = libraryLevel().rows[getCursor()];
+		const row = selectedRow();
 		if (!row) return;
 		if (row.kind === 'group') {
 			descend(row);
 		} else if (row.path) {
-			playlist.add(row.path);
+			playViewSelection();
 		}
 	}
 
@@ -188,6 +242,9 @@ export function createLibraryPanel({
 		cycleView: (delta) => subtabs.cycle(delta),
 		ascend,
 		openEntry,
+		playViewSelection,
+		queueSelection,
+		queueNext,
 		addAll,
 		// Index changed under us (scan finished, play counted): drop the
 		// stale drill snapshots and park the cursor.

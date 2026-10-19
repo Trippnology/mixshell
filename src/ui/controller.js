@@ -223,6 +223,7 @@ export function init(term, app, attachReady) {
 	// View stack, drill navigation and search input live in libraryPanel.js.
 	const libraryPanel = createLibraryPanel({
 		library,
+		player,
 		playlist,
 		els,
 		el,
@@ -547,10 +548,41 @@ export function init(term, app, attachReady) {
 		win.close();
 	}
 
+	// Enter in the browser (issues/025): directories open, audio files
+	// replace the queue with every audio file in the current listing and
+	// play the selection.
 	function openBrowserEntry() {
 		const result = browser.openSelected();
 		if (result && result.type === 'file') {
-			playlist.add(result.path);
+			const paths = browser.findAudioFiles().map((file) => file.path);
+			playlist.replaceAll(paths);
+			playlist.select(paths.indexOf(result.path));
+			// When playing, the playlist trackChanged listener already
+			// restarts the player; playing again here would emit a second
+			// 'play' event and count the track twice in the library log.
+			if (!player.isPlaying) player.play();
+			showMessage(`Now playing: ${browser.getSelected()?.name ?? result.path}`);
+		}
+	}
+
+	// Alt+Enter / Alt+J on audio files queue at the bottom / after the
+	// playing track; non-audio rows do nothing.
+	function queueBrowserSelection(afterCurrent) {
+		const entry = browser.getSelected();
+		if (!entry?.isAudio) return;
+		if (playlist.tracks.some((track) => track.path === entry.path)) {
+			showMessage('Already queued');
+			return;
+		}
+		if (afterCurrent) {
+			const playing = playlist.currentIndex !== -1;
+			playlist.insertNext(entry.path);
+			showMessage(
+				playing ? `Playing next: ${entry.name}` : `Queued: ${entry.name}`,
+			);
+		} else {
+			playlist.add(entry.path);
+			showMessage(`Queued: ${entry.name}`);
 		}
 	}
 
@@ -797,7 +829,9 @@ export function init(term, app, attachReady) {
 
 			case SCREENS.BROWSER:
 				if (key === KEYS.NAVIGATE_LEFT) browser.goBack();
+				else if (key === KEYS.SELECT && e.altKey) queueBrowserSelection(false);
 				else if (key === KEYS.SELECT) openBrowserEntry();
+				else if (key === 'j' && e.altKey) queueBrowserSelection(true);
 				else if (key === 'a') addAllAudio();
 				else if (key === 'L') addLibraryDir();
 				break;
@@ -818,6 +852,8 @@ export function init(term, app, attachReady) {
 			case SCREENS.LIBRARY:
 				if (key === '[') libraryPanel.cycleView(-1);
 				else if (key === ']') libraryPanel.cycleView(1);
+				else if (key === KEYS.SELECT && e.altKey) libraryPanel.queueSelection();
+				else if (key === 'j' && e.altKey) libraryPanel.queueNext();
 				else if (key === KEYS.SELECT) libraryPanel.openEntry();
 				else if (key === KEYS.NAVIGATE_LEFT) libraryPanel.ascend();
 				else if (key === 'a') libraryPanel.addAll();

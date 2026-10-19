@@ -70,7 +70,7 @@ All core components use EventEmitter for loose coupling and event-driven communi
 
 Defined in `src/constants.js`:
 - **Screens**: main, browser, playlist, library, settings, debug
-- **Keys**: SPACE (play/pause), n (next), p (previous), s (stop), q (quit), 1-6 (tabs), [ / ] (library + settings views), UP/DOWN (volume or list nav), LEFT/RIGHT (navigate), ENTER (select), w (playlist save)
+- **Keys**: SPACE (play/pause), n (next), p (previous), s (stop), q (quit), 1-6 (tabs), [ / ] (library + settings views), UP/DOWN (volume or list nav), LEFT/RIGHT (navigate), ENTER (play view: clear + replace playlist with all tracks in the browser dir / library level, play the selected track — dirs/groups still drill), Alt+ENTER (queue at bottom), Alt+J (queue after current), w (playlist save). Alt-only bindings because Shift/Ctrl+Enter are indistinguishable from Enter on legacy terminals (issues/completed/025).
 
 ### TermDOM notes
 
