@@ -60,8 +60,10 @@ export class Player extends EventEmitter {
 		this.engine.on('ended', () => {
 			this.emit('trackEnded');
 			this.stop();
-			this.playlist.next();
-			this.play();
+			const nextTrack = this.playlist.next();
+			if (nextTrack) {
+				this.play();
+			}
 		});
 		this.engine.on('durationInfo', (seconds) => {
 			// Only fills in when metadata didn't provide a duration.
@@ -145,16 +147,16 @@ export class Player extends EventEmitter {
 	}
 
 	next() {
-		this.playlist.next();
-		if (this.isPlaying) {
+		const nextTrack = this.playlist.next();
+		if (nextTrack && this.isPlaying) {
 			this.stop();
 			this.play();
 		}
 	}
 
 	previous() {
-		this.playlist.previous();
-		if (this.isPlaying) {
+		const previousTrack = this.playlist.previous();
+		if (previousTrack && this.isPlaying) {
 			this.stop();
 			this.play();
 		}

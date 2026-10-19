@@ -11,6 +11,7 @@ export class Playlist extends EventEmitter {
 		this.currentIndex = -1;
 		this.shuffle = false;
 		this.repeat = false;
+		this.shuffleOrder = null;
 	}
 
 	get current() {
@@ -29,11 +30,28 @@ export class Playlist extends EventEmitter {
 		return this.tracks.map((track) => ({ name: track.name }));
 	}
 
+	buildShuffleOrder() {
+		const order = [...this.tracks];
+		for (let i = order.length - 1; i > 0; i--) {
+			const j = Math.floor(Math.random() * (i + 1));
+			[order[i], order[j]] = [order[j], order[i]];
+		}
+		if (this.current) {
+			order.splice(order.indexOf(this.current), 1);
+			order.unshift(this.current);
+		}
+		this.shuffleOrder = order;
+	}
+
 	load(filePath) {
 		try {
 			if (existsSync(filePath)) {
 				const data = JSON.parse(readFileSync(filePath, 'utf8'));
 				this.tracks = data.tracks || [];
+				this.shuffleOrder = null;
+				if (this.shuffle) {
+					this.buildShuffleOrder();
+				}
 				this.emit('updated');
 			}
 		} catch (error) {
@@ -55,10 +73,11 @@ export class Playlist extends EventEmitter {
 	add(filePath) {
 		if (!isAudioFile(filePath)) return;
 		if (this.tracks.findIndex((track) => track.path === filePath) === -1) {
-			this.tracks.push({
+			const track = {
 				path: filePath,
 				name: path.basename(filePath),
-			});
+			};
+			this.tracks.push(track);
 
 			// If this is the first track added, set current index
 			if (this.tracks.length === 1) {
@@ -66,22 +85,27 @@ export class Playlist extends EventEmitter {
 				this.emit('firstTrackQueued');
 			}
 
+			if (this.shuffle) {
+				this.shuffleOrder.push(track);
+			}
+
 			this.emit('updated');
 		}
 	}
 
 	addMultiple(filePaths) {
-		let added = false;
+		const addedTracks = [];
 		filePaths.forEach((filePath) => {
 			if (
 				isAudioFile(filePath) &&
 				this.tracks.findIndex((track) => track.path === filePath) === -1
 			) {
-				this.tracks.push({
+				const track = {
 					path: filePath,
 					name: path.basename(filePath),
-				});
-				added = true;
+				};
+				this.tracks.push(track);
+				addedTracks.push(track);
 			}
 		});
 
@@ -90,7 +114,10 @@ export class Playlist extends EventEmitter {
 			this.currentIndex = 0;
 		}
 
-		if (added) {
+		if (addedTracks.length) {
+			if (this.shuffle) {
+				this.shuffleOrder.push(...addedTracks);
+			}
 			this.emit('updated');
 		}
 	}
@@ -107,6 +134,7 @@ export class Playlist extends EventEmitter {
 				this.currentIndex--;
 			}
 
+			const removedTrack = this.tracks[index];
 			this.tracks.splice(index, 1);
 
 			// If we removed the last track, adjust currentIndex
@@ -114,6 +142,12 @@ export class Playlist extends EventEmitter {
 				this.currentIndex = -1;
 			} else if (this.currentIndex >= this.tracks.length) {
 				this.currentIndex = this.tracks.length - 1;
+			}
+
+			if (this.shuffle) {
+				this.shuffleOrder = this.shuffleOrder.filter(
+					(track) => track !== removedTrack,
+				);
 			}
 
 			this.emit('updated');
@@ -159,6 +193,7 @@ export class Playlist extends EventEmitter {
 	clear() {
 		this.tracks = [];
 		this.currentIndex = -1;
+		this.shuffleOrder = this.shuffle ? [] : null;
 		this.emit('updated');
 	}
 
@@ -166,12 +201,15 @@ export class Playlist extends EventEmitter {
 		if (this.isEmpty) return null;
 
 		if (this.shuffle) {
-			// Get a random track that isn't the current one
-			const oldIndex = this.currentIndex;
-			if (this.tracks.length > 1) {
-				do {
-					this.currentIndex = Math.floor(Math.random() * this.tracks.length);
-				} while (this.currentIndex === oldIndex);
+			const position = this.shuffleOrder.indexOf(this.current);
+			if (position < this.shuffleOrder.length - 1) {
+				this.currentIndex = this.tracks.indexOf(
+					this.shuffleOrder[position + 1],
+				);
+			} else if (this.repeat) {
+				this.currentIndex = this.tracks.indexOf(this.shuffleOrder[0]);
+			} else {
+				return null;
 			}
 		} else {
 			this.currentIndex++;
@@ -193,8 +231,18 @@ export class Playlist extends EventEmitter {
 		if (this.isEmpty) return null;
 
 		if (this.shuffle) {
-			// In shuffle mode, we'll just get a different random track
-			return this.next();
+			const position = this.shuffleOrder.indexOf(this.current);
+			if (position > 0) {
+				this.currentIndex = this.tracks.indexOf(
+					this.shuffleOrder[position - 1],
+				);
+			} else if (this.repeat) {
+				this.currentIndex = this.tracks.indexOf(
+					this.shuffleOrder[this.shuffleOrder.length - 1],
+				);
+			} else {
+				return null;
+			}
 		} else {
 			this.currentIndex--;
 			if (this.currentIndex < 0) {
@@ -214,6 +262,9 @@ export class Playlist extends EventEmitter {
 	select(index) {
 		if (index >= 0 && index < this.tracks.length) {
 			this.currentIndex = index;
+			if (this.shuffle) {
+				this.buildShuffleOrder();
+			}
 			this.emit('trackChanged', this.current);
 			return this.current;
 		}
@@ -222,6 +273,11 @@ export class Playlist extends EventEmitter {
 
 	toggleShuffle() {
 		this.shuffle = !this.shuffle;
+		if (this.shuffle) {
+			this.buildShuffleOrder();
+		} else {
+			this.shuffleOrder = null;
+		}
 		this.emit('shuffleToggled', this.shuffle);
 		return this.shuffle;
 	}
