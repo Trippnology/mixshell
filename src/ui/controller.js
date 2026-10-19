@@ -2,8 +2,9 @@ import {
 	FPS_OPTIONS,
 	KEYS,
 	SCREENS,
-	SEEK_STEP,
+	SEEK_STEP_OPTIONS,
 	SMOOTHING_OPTIONS,
+	VOLUME_STEP_OPTIONS,
 } from '../constants.js';
 import { AudioAnalyzer } from '../utils/audioAnalyzer.js';
 import { DBG } from '../utils/debug.js';
@@ -12,9 +13,9 @@ import { createArtPane } from './artPane.js';
 import {
 	ART_STYLES,
 	GLOBAL_SHORTCUTS,
-	TAB_SHORTCUTS,
 	TABS,
 	THEMES,
+	tabShortcuts,
 	VIZ_BARS,
 	VIZ_MODES,
 } from './constants.js';
@@ -318,7 +319,7 @@ export function init(term, app, attachReady) {
 
 	function renderShortcuts() {
 		els.shortcutsGlobal.replaceChildren(shortcutNodes(GLOBAL_SHORTCUTS));
-		const local = TAB_SHORTCUTS[state.activeTab];
+		const local = tabShortcuts(config.get('seekStep'))[state.activeTab];
 		els.shortcutsLocal.replaceChildren(
 			local ? shortcutNodes(local) : document.createTextNode(''),
 		);
@@ -623,6 +624,17 @@ export function init(term, app, attachReady) {
 				showMessage('Audio Engine: ffmpeg (restart to apply)');
 				break;
 			}
+			case 'volume_step': {
+				const v = config.cycle('volumeStep', VOLUME_STEP_OPTIONS);
+				showMessage(`Volume Step: ${v}%`);
+				break;
+			}
+			case 'seek_step': {
+				const v = config.cycle('seekStep', SEEK_STEP_OPTIONS);
+				renderShortcuts();
+				showMessage(`Seek Step: ${v}s`);
+				break;
+			}
 			case 'albumart_style': {
 				const v = config.cycle('albumArtStyle', ART_STYLES);
 				if (vizMode() === 'albumart' && state.currentSong?.images?.length) {
@@ -757,7 +769,8 @@ export function init(term, app, attachReady) {
 		}
 
 		if (key === KEYS.VOLUME_UP || key === KEYS.VOLUME_DOWN) {
-			const delta = key === KEYS.VOLUME_UP ? 0.05 : -0.05;
+			const delta =
+				(key === KEYS.VOLUME_UP ? 1 : -1) * (config.get('volumeStep') / 100);
 			if (state.activeTab === SCREENS.MAIN) {
 				player.setVolume(Math.min(1, Math.max(0, player.volume + delta)));
 			} else if (isListTab()) {
@@ -773,7 +786,8 @@ export function init(term, app, attachReady) {
 					// Seek-only during playback; idle = no-op. Tab switching
 					// stays on 1-6 and mouse.
 					if (player.isPlaying) {
-						const delta = key === KEYS.NAVIGATE_LEFT ? -SEEK_STEP : SEEK_STEP;
+						const delta =
+							(key === KEYS.NAVIGATE_LEFT ? -1 : 1) * config.get('seekStep');
 						player.seek(player.position + delta);
 					}
 					return;

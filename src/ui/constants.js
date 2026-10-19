@@ -24,11 +24,13 @@ export const GLOBAL_SHORTCUTS = [
 	['q', 'Quit'],
 ];
 
-export const TAB_SHORTCUTS = {
+// Function so the Main tab's seek label carries the configured step
+// (config key `seekStep`); everything else is static. Call per render.
+export const tabShortcuts = (seekStep) => ({
 	[SCREENS.MAIN]: [
 		['v', 'Visualizer'],
 		['↑/↓', 'Volume'],
-		['←/→', 'Seek ±5s'],
+		['←/→', `Seek ±${seekStep}s`],
 	],
 	[SCREENS.BROWSER]: [
 		['↑/↓', 'Select'],
@@ -59,7 +61,7 @@ export const TAB_SHORTCUTS = {
 		['Enter', 'Change'],
 	],
 	[SCREENS.DEBUG]: [],
-};
+});
 
 // Theme: one class per palette (default is classless) — blocks in
 // style.css; list must match the cycle order in applySetting().

@@ -60,6 +60,8 @@ export class Config {
 				rows: [
 					['default_dir', 'Set default directory'],
 					['audio_engine', `Audio Engine: ${this.get('audioEngine')}`],
+					['volume_step', `Volume Step: ${this.get('volumeStep')}%`],
+					['seek_step', `Seek Step: ${this.get('seekStep')}s`],
 				],
 			},
 			{
