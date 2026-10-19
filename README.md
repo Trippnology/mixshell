@@ -15,6 +15,13 @@ TODO: Describe the installation process
 
 TODO: Write usage instructions
 
+## Where MixShell keeps its data
+
+All user state lives in one directory, `~/mixshell/` (`mixshell/config.json`
+for settings, `mixshell/library.db` for the media library index). Back it up,
+move it, or delete it as a unit. Set the `MIXSHELL_DIR` environment variable
+to relocate it.
+
 ## Contributing
 
 1. Fork it!

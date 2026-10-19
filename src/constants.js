@@ -1,3 +1,4 @@
+import os from 'node:os';
 import path from 'node:path';
 
 export const KEYS = {
@@ -100,13 +101,12 @@ export const CHARSETS = {
 		' .\'^":,;Il!i><~+_-?][}{1)(|/tfjrxnuvczXYUJCLQ0OZmwqpdbkhao*#MW&8%B@$█',
 };
 
-export const CONFIG_FILE = path.join(
-	process.env.HOME || process.env.USERPROFILE || '.',
-	'.mixshell-config.json',
-);
+// All user state lives in one directory (issues/030). MIXSHELL_DIR
+// overrides it for tests, CI and portable setups.
+export const STATE_DIR =
+	process.env.MIXSHELL_DIR ?? path.join(os.homedir(), 'mixshell');
+
+export const CONFIG_FILE = path.join(STATE_DIR, 'config.json');
 
 // SQLite index for the media library (issues/023).
-export const LIBRARY_DB_FILE = path.join(
-	process.env.HOME || process.env.USERPROFILE || '.',
-	'.mixshell-library.db',
-);
+export const LIBRARY_DB_FILE = path.join(STATE_DIR, 'library.db');

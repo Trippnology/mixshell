@@ -47,7 +47,7 @@ The application follows a strict initialization order in `src/index.js`:
 2. **Playlist** - Created with no dependencies
 3. **Player** - Requires Playlist and Config references
 4. **Browser** - Requires media directory path
-5. **Library** - Constructed with a Config reference (`new Library({ config })`); SQLite index + play log backend (issues/023, `~/.mixshell-library.db` via better-sqlite3)
+5. **Library** - Constructed with a Config reference (`new Library({ config })`); SQLite index + play log backend (issues/023, `~/mixshell/library.db` via better-sqlite3 — all state lives in `STATE_DIR`, issues/030)
 6. **UI** - Requires all above components (Player, Playlist, Browser, Config, Library)
 
 All core components use EventEmitter for loose coupling and event-driven communication.
