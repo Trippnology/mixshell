@@ -11,7 +11,8 @@ import path from 'node:path';
 import Database from 'better-sqlite3';
 
 import { isAudioFile, LIBRARY_DB_FILE } from '../constants.js';
-import { readMetadata } from '../utils/id3.js';
+import { DBG } from '../utils/debug.js';
+import { fallbackMetadata, readMetadata } from '../utils/id3.js';
 
 // Panel view set and the smart-view → method map (the panel renders the
 // row label from the view, tracks from the method).
@@ -322,12 +323,22 @@ export class Library extends EventEmitter {
 			const now = Date.now();
 			let batch = [];
 			let done = 0;
+			let failed = 0;
 			let next = 0;
 			const worker = async () => {
 				while (next < changed.length) {
 					if (!this.db.open) return; // closed mid-scan (quit) — stop quietly
 					const file = changed[next++];
-					const meta = await this.parse(file.path);
+					// A throwing parse must not reject Promise.all mid-scan; index
+					// the file with filename-bootstrapped tags and count it.
+					let meta;
+					try {
+						meta = await this.parse(file.path);
+					} catch (error) {
+						DBG(`scan parse error: ${file.path}: ${error?.message ?? error}`);
+						meta = fallbackMetadata(file.path);
+						failed++;
+					}
 					batch.push({
 						path: file.path,
 						title: meta.title,
@@ -335,7 +346,7 @@ export class Library extends EventEmitter {
 						albumArtist: meta.albumArtist,
 						album: meta.album,
 						genre: meta.genre,
-						year: meta.year === '' ? null : Number(meta.year) || null,
+						year: Number(meta.year) || null,
 						track: meta.trackNumber,
 						duration: meta.duration,
 						mtimeMs: file.mtimeMs,
@@ -366,7 +377,7 @@ export class Library extends EventEmitter {
 			// v1 always scans every configured dir). Single DELETE — atomic.
 			this.stmts.pruneMissing.run(JSON.stringify([...seen]));
 
-			this.emit('scanDone', { total, indexed: this.count() });
+			this.emit('scanDone', { total, indexed: this.count(), failed });
 			this.emit('updated');
 		} finally {
 			this.scanning = false;

@@ -854,8 +854,10 @@ export function init(term, app, attachReady) {
 		showMessage(`Scanning library: ${done}/${total}`);
 		if (state.activeTab === SCREENS.LIBRARY) render();
 	});
-	library.on('scanDone', ({ indexed }) => {
-		showMessage(`Library scan complete: ${indexed} tracks`);
+	library.on('scanDone', ({ indexed, failed = 0 }) => {
+		showMessage(
+			`Library scan complete: ${indexed} tracks${failed ? ` (${failed} unreadable)` : ''}`,
+		);
 		// Scan changed list membership; drilled snapshots are stale.
 		if (state.activeTab === SCREENS.LIBRARY) {
 			libraryPanel.reset();

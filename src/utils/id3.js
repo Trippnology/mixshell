@@ -1,5 +1,44 @@
 import fs from 'node:fs';
+import path from 'node:path';
 import { parseFile } from 'music-metadata';
+import { DBG } from './debug.js';
+
+// "03. Jstar - (Still) Passin' Me By.aiff" → track 03, artist Jstar, title "(Still) Passin' Me By".
+function bootstrapFromFilename(filePath) {
+	const stem = path
+		.basename(filePath)
+		.replace(/\.[^.]*$/, '')
+		.trim();
+	let rest = stem;
+	let trackNumber = '';
+	// Requires a separator after leading digits so plain "99 Luftballons"
+	// keeps its number in the title.
+	const num = stem.match(/^(\d{1,3})\s*[.)-]\s*(.+)$/);
+	if (num) {
+		trackNumber = num[1];
+		rest = num[2];
+	}
+	const dash = rest.match(/^(.+?)\s+[-–—]\s+(.+)$/);
+	const artist = dash ? dash[1] : 'Unknown Artist';
+	const title = dash ? dash[2] : rest;
+	return { title, artist, trackNumber };
+}
+
+export function fallbackMetadata(filePath) {
+	const boot = bootstrapFromFilename(filePath);
+	return {
+		title: boot.title || 'Unknown Title',
+		artist: boot.artist,
+		// Compilations group under the album artist; see readMetadata.
+		albumArtist: boot.artist,
+		album: 'Unknown Album',
+		year: '',
+		trackNumber: boot.trackNumber,
+		genre: '',
+		duration: 0,
+		images: null,
+	};
+}
 
 export async function readMetadata(filePath) {
 	try {
@@ -39,17 +78,7 @@ export async function readMetadata(filePath) {
 			images: common.picture || null, // Keep music-metadata native format
 		};
 	} catch (error) {
-		console.error(`Error reading metadata for ${filePath}:`, error);
-		return {
-			title: 'Unknown Title',
-			artist: 'Unknown Artist',
-			albumArtist: 'Unknown Artist',
-			album: 'Unknown Album',
-			year: '',
-			trackNumber: '',
-			genre: '',
-			duration: 0,
-			images: null,
-		};
+		DBG(`metadata error: ${filePath}: ${error?.message ?? error}`);
+		return fallbackMetadata(filePath);
 	}
 }
