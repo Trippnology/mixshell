@@ -14,6 +14,7 @@ import { createArtPane } from './artPane.js';
 import {
 	ART_STYLES,
 	GLOBAL_SHORTCUTS,
+	SETTINGS_DIR_SHORTCUTS,
 	TABS,
 	THEMES,
 	tabShortcuts,
@@ -236,13 +237,19 @@ export function init(term, app, attachReady) {
 
 	// --- Settings panel -----------------------------------------------------------
 	// Sub-screen grouping of config rows lives in settingsPanel.js
-	// (issues/024); rows + labels come from Config's settingsViews.
+	// (issues/024); rows + labels come from Config's settingsViews. The
+	// Library view drills into the scan roots (issues/031).
 	const settingsPanel = createSettingsPanel({
 		config,
+		library,
 		els,
 		el,
 		getCursor: () => cursor(),
 		setCursor,
+		showMessage,
+		hideMessage,
+		refreshShortcuts: () => renderShortcuts(),
+		onScanError: handleError,
 		renderList: listView.render,
 	});
 
@@ -321,7 +328,10 @@ export function init(term, app, attachReady) {
 
 	function renderShortcuts() {
 		els.shortcutsGlobal.replaceChildren(shortcutNodes(GLOBAL_SHORTCUTS));
-		const local = tabShortcuts(config.get('seekStep'))[state.activeTab];
+		const local =
+			state.activeTab === SCREENS.SETTINGS && settingsPanel.isDrilled()
+				? SETTINGS_DIR_SHORTCUTS
+				: tabShortcuts(config.get('seekStep'))[state.activeTab];
 		els.shortcutsLocal.replaceChildren(
 			local ? shortcutNodes(local) : document.createTextNode(''),
 		);
@@ -529,15 +539,27 @@ export function init(term, app, attachReady) {
 	}
 
 	// --- Toast ---------------------------------------------------------------
-	function showMessage(message) {
+	// Sticky toasts stay up until hideMessage() — the settings Y/N prompts
+	// (issues/031) need more than the standard 1.5s read time.
+	function showMessage(message, { sticky = false } = {}) {
 		if (!els.toast || !els.toastMsg) return;
 		els.toastMsg.textContent = message;
 		els.toast.classList.add('show');
 		if (state.toastTimer) clearTimeout(state.toastTimer);
-		state.toastTimer = setTimeout(() => {
-			els.toast.classList.remove('show');
+		state.toastTimer = sticky
+			? null
+			: setTimeout(() => {
+					els.toast.classList.remove('show');
+					state.toastTimer = null;
+				}, 1500);
+	}
+
+	function hideMessage() {
+		if (state.toastTimer) {
+			clearTimeout(state.toastTimer);
 			state.toastTimer = null;
-		}, 1500);
+		}
+		els.toast?.classList.remove('show');
 	}
 
 	// --- Actions ---------------------------------------------------------------
@@ -718,14 +740,12 @@ export function init(term, app, attachReady) {
 					showMessage('Scan already running');
 					break;
 				}
-				library.scan().catch(handleError);
 				showMessage('Scanning library…');
+				library.scan().catch(handleError);
 				break;
 			}
 			case 'library_dirs':
-				showMessage(
-					`Library Dirs: ${config.get('libraryDirs').length} — add with L in the browser`,
-				);
+				settingsPanel.descendIntoDirs();
 				break;
 			case 'library_scan_start': {
 				const enabled = !config.get('libraryScanOnStart');
@@ -771,6 +791,13 @@ export function init(term, app, attachReady) {
 				render();
 				return;
 			}
+		}
+
+		// Settings Y/N prompt (Library Dirs removal, issues/031): answers are
+		// consumed here so `n` cancels the prompt instead of skipping tracks.
+		if (state.activeTab === SCREENS.SETTINGS && settingsPanel.confirmKey(e)) {
+			render();
+			return;
 		}
 
 		if (key >= '1' && key <= '6') {
@@ -872,7 +899,11 @@ export function init(term, app, attachReady) {
 			case SCREENS.SETTINGS:
 				if (key === '[') settingsPanel.cycleView(-1);
 				else if (key === ']') settingsPanel.cycleView(1);
+				else if (key === KEYS.SELECT && settingsPanel.isDrilled())
+					settingsPanel.openDirEntry();
 				else if (key === KEYS.SELECT) applySetting();
+				else if (key === KEYS.NAVIGATE_LEFT) settingsPanel.ascend();
+				else if (key === KEYS.DELETE) settingsPanel.removeSelected();
 				break;
 		}
 
@@ -920,16 +951,24 @@ export function init(term, app, attachReady) {
 		showMessage(
 			`Library scan complete: ${indexed} tracks${failed ? ` (${failed} unreadable)` : ''}`,
 		);
-		// Scan changed list membership; drilled snapshots are stale.
+		// Scan changed list membership; drilled snapshots are stale. The
+		// settings dir list shows index counts, so it refreshes too.
 		if (state.activeTab === SCREENS.LIBRARY) {
 			libraryPanel.reset();
+			render();
+		} else if (state.activeTab === SCREENS.SETTINGS) {
 			render();
 		}
 	});
 	// Any index change (e.g. a play counted) refreshes the active view;
 	// snapshots stay valid since track rows don't show play counts.
 	library.on('updated', () => {
-		if (state.activeTab === SCREENS.LIBRARY) render();
+		if (
+			state.activeTab === SCREENS.LIBRARY ||
+			state.activeTab === SCREENS.SETTINGS
+		) {
+			render();
+		}
 	});
 
 	playlist.on('updated', () => {

@@ -7,6 +7,7 @@
 import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
+import { setImmediate as nextTask } from 'node:timers/promises';
 
 import Database from 'better-sqlite3';
 
@@ -66,6 +67,11 @@ const SCAN_CONCURRENCY = 4;
 const SCAN_BATCH = 50;
 // Progress events per scan (files between emissions).
 const SCAN_PROGRESS_STEP = 25;
+// Entries/files between event-loop yields. The walk and stat passes are
+// synchronous; without yielding they starve the UI render loop for the
+// whole pass, freezing the screen on whatever was painted when the scan
+// started (issues/031).
+const SCAN_YIELD = 50;
 
 export class Library extends EventEmitter {
 	// `config` supplies libraryDirs for scan(); `dbPath` and `parse` are
@@ -153,6 +159,10 @@ export class Library extends EventEmitter {
 			// Paths still on disk (JSON array) — everything else gets pruned.
 			pruneMissing: this.db.prepare(
 				'DELETE FROM tracks WHERE path NOT IN (SELECT value FROM json_each(?))',
+			),
+			// Indexed tracks under one scan root (settings dir list, issues/031).
+			countForRoot: this.db.prepare(
+				"SELECT COUNT(*) AS n FROM tracks WHERE path LIKE ? ESCAPE '\\'",
 			),
 		};
 	}
@@ -291,13 +301,15 @@ export class Library extends EventEmitter {
 		try {
 			const files = [];
 			for (const dir of dirs) {
-				this.#walk(dir, files);
+				await this.#walk(dir, files);
 			}
 
 			// Stat pass: keep unchanged files, queue the rest for parsing.
 			const seen = new Set();
 			const changed = [];
+			let checked = 0;
 			for (const filePath of files) {
+				if (++checked % SCAN_YIELD === 0) await nextTask();
 				let stat;
 				try {
 					stat = fs.statSync(filePath);
@@ -384,25 +396,37 @@ export class Library extends EventEmitter {
 		}
 	}
 
-	#walk(dir, out) {
+	async #walk(dir, out) {
 		let entries;
 		try {
 			entries = fs.readdirSync(dir, { withFileTypes: true });
 		} catch {
 			return; // unreadable/missing root — skip, don't fail the scan
 		}
+		let walked = 0;
 		for (const entry of entries) {
 			const fullPath = path.join(dir, entry.name);
 			if (entry.isDirectory()) {
-				this.#walk(fullPath, out);
+				await this.#walk(fullPath, out);
 			} else if (entry.isFile() && isAudioFile(entry.name)) {
 				out.push(fullPath);
 			}
+			if (++walked % SCAN_YIELD === 0) await nextTask();
 		}
 	}
 
 	count() {
 		return this.db.prepare('SELECT COUNT(*) AS n FROM tracks').get().n;
+	}
+
+	// Indexed tracks under a scan root. Prefix includes a trailing separator
+	// (unless the root already ends with one, e.g. '/') so '/music' does not
+	// count tracks indexed under '/music2'; LIKE metacharacters in the path
+	// are escaped against the ESCAPE '\' clause.
+	countForRoot(dir) {
+		const escaped = dir.replace(/[\\%_]/g, (char) => `\\${char}`);
+		const prefix = dir.endsWith(path.sep) ? escaped : `${escaped}${path.sep}`;
+		return this.stmts.countForRoot.get(`${prefix}%`).n;
 	}
 
 	close() {

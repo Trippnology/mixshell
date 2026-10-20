@@ -68,6 +68,14 @@ export const tabShortcuts = (seekStep) => ({
 	[SCREENS.DEBUG]: [],
 });
 
+// Settings → Library → Library Dirs drill level (issues/031) replaces the
+// generic Settings row while the root list is on screen.
+export const SETTINGS_DIR_SHORTCUTS = [
+	['Del', 'Remove'],
+	['Enter', 'Info'],
+	['←', 'Back'],
+];
+
 // Theme: one class per palette (default is classless) — blocks in
 // style.css; list must match the cycle order in applySetting().
 export const THEMES = ['default', 'terminal', 'nord', 'dracula', 'gruvbox'];

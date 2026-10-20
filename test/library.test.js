@@ -253,4 +253,56 @@ describe('Library', () => {
 			assert.ok(recent[0].addedAt >= recent[1].addedAt);
 		});
 	});
+
+	describe('countForRoot', () => {
+		beforeEach(async () => {
+			await library.scan([root]);
+		});
+
+		it('counts every indexed track under the root, recursively', () => {
+			assert.strictEqual(library.countForRoot(root), 4);
+		});
+
+		it('accepts a root with a trailing separator', () => {
+			assert.strictEqual(library.countForRoot(`${root}${path.sep}`), 4);
+		});
+
+		it('returns zero for an unindexed root', () => {
+			assert.strictEqual(library.countForRoot(path.join(root, 'nope')), 0);
+		});
+
+		it('does not count a sibling root sharing the prefix', async () => {
+			const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'mixshell-roots-'));
+			try {
+				const music = path.join(parent, 'music');
+				const music2 = path.join(parent, 'music2');
+				fs.mkdirSync(music);
+				fs.mkdirSync(music2);
+				fs.writeFileSync(path.join(music, 'a.mp3'), 'x');
+				fs.writeFileSync(path.join(music2, 'b.mp3'), 'x');
+				await library.scan([music, music2]);
+				assert.strictEqual(library.countForRoot(music), 1);
+				assert.strictEqual(library.countForRoot(music2), 1);
+			} finally {
+				fs.rmSync(parent, { recursive: true, force: true });
+			}
+		});
+
+		it('escapes LIKE wildcards in the root path', async () => {
+			const parent = fs.mkdtempSync(path.join(os.tmpdir(), 'mixshell-roots-'));
+			try {
+				const wild = path.join(parent, '100%_mix');
+				const lookalike = path.join(parent, '100Xmix');
+				fs.mkdirSync(wild);
+				fs.mkdirSync(lookalike);
+				fs.writeFileSync(path.join(wild, 'a.mp3'), 'x');
+				fs.writeFileSync(path.join(lookalike, 'b.mp3'), 'x');
+				await library.scan([parent]);
+				assert.strictEqual(library.countForRoot(wild), 1);
+				assert.strictEqual(library.countForRoot(lookalike), 1);
+			} finally {
+				fs.rmSync(parent, { recursive: true, force: true });
+			}
+		});
+	});
 });
