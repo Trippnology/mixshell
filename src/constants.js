@@ -6,6 +6,7 @@ export const KEYS = {
 	NEXT: 'n',
 	PREVIOUS: 'p',
 	STOP: 's',
+	MUTE: 'm',
 	QUIT: 'q',
 	VOLUME_UP: 'ArrowUp',
 	VOLUME_DOWN: 'ArrowDown',

@@ -340,7 +340,9 @@ export function init(term, app, attachReady) {
 		} else {
 			line = `■ No track selected`;
 		}
-		line += ` | Vol: ${Math.round(player.volume * 100)}%`;
+		line += player.muted
+			? ' | Vol: muted'
+			: ` | Vol: ${Math.round(player.volume * 100)}%`;
 		els.status.textContent = line;
 	}
 
@@ -796,6 +798,10 @@ export function init(term, app, attachReady) {
 				player.previous();
 				render();
 				return;
+			case KEYS.MUTE:
+				player.toggleMuted();
+				renderStatus();
+				return;
 		}
 
 		if (isListTab() && (key === KEYS.PAGE_UP || key === KEYS.PAGE_DOWN)) {
@@ -902,6 +908,7 @@ export function init(term, app, attachReady) {
 		renderStatus();
 	});
 	player.on('metadataUpdate', handleMetadataUpdate);
+	player.on('muteChange', renderStatus);
 	player.on('error', handleError);
 	player.on('debug', log);
 

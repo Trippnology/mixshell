@@ -6,6 +6,7 @@ import { Command } from 'commander';
 import { Browser } from './components/browser.js';
 import { Config } from './components/config.js';
 import { Library } from './components/library.js';
+import { startMpris } from './components/mpris.js';
 import { Player } from './components/player.js';
 import { Playlist } from './components/playlist.js';
 import { restoreSession, saveSession } from './components/session.js';
@@ -69,16 +70,26 @@ const library = new Library({ config });
 // Initialize UI with all components
 const ui = await startUI({ player, playlist, browser, config, library });
 
+// Desktop integration (issues/029): MPRIS2 on Linux — media keys, playerctl,
+// tray controls. Fire-and-forget: never blocks startup, and every failure
+// path inside startMpris degrades to a null handle with one debug line.
+startMpris({ player, playlist, quit: shutdown }).catch((error) =>
+	DBG(`mpris failed: ${error?.message ?? error}`),
+);
+
 // Scan the configured library directories on start if asked to
 if (config.get('libraryScanOnStart') && library.isConfigured()) {
 	library.scan().catch(() => {});
 }
 
-// Handle process exit
-process.on('SIGINT', () => {
+// Shared teardown for Ctrl-C and MPRIS Quit (issues/029).
+function shutdown() {
 	ui.cleanup();
 	player.stop();
 	config.save();
 	library.close();
 	process.exit(0);
-});
+}
+
+// Handle process exit
+process.on('SIGINT', shutdown);

@@ -240,3 +240,94 @@ describe('Player session resume (issues/027)', () => {
 		assert.deepStrictEqual(events, [{ resume: false }]);
 	});
 });
+
+describe('Player mute (issues/029)', () => {
+	let player;
+
+	afterEach(() => {
+		player?.cleanup();
+	});
+
+	function setupMute() {
+		const config = makeConfig();
+		const playlist = new Playlist();
+		player = new Player(playlist, config);
+		const engine = fakeEngine();
+		engine.volumeCalls = [];
+		engine.setVolume = (level) => {
+			engine.volumeCalls.push(level);
+		};
+		player.engine = engine;
+		player.bindEngine();
+		return { config, engine };
+	}
+
+	it('mutes to the engine at 0 without touching the persisted volume', () => {
+		const { config, engine } = setupMute();
+
+		player.setMuted(true);
+
+		assert.strictEqual(player.muted, true);
+		assert.strictEqual(player.volume, 0.5);
+		assert.strictEqual(engine.volumeCalls.at(-1), 0);
+		assert.strictEqual(config.data.volume, undefined);
+	});
+
+	it('unmute restores the pre-mute volume to the engine', () => {
+		const { engine } = setupMute();
+
+		player.setMuted(true);
+		player.setMuted(false);
+
+		assert.strictEqual(player.muted, false);
+		assert.strictEqual(engine.volumeCalls.at(-1), 0.5);
+	});
+
+	it('toggleMuted flips the state and emits muteChange', () => {
+		const { engine } = setupMute();
+		const events = [];
+		player.on('muteChange', (muted) => events.push(muted));
+
+		player.toggleMuted();
+		player.toggleMuted();
+
+		assert.deepStrictEqual(events, [true, false]);
+		assert.strictEqual(engine.volumeCalls.at(-1), 0.5);
+	});
+
+	it('setMuted is idempotent at the current state', () => {
+		const { engine } = setupMute();
+
+		player.setMuted(true);
+		player.setMuted(true);
+
+		assert.strictEqual(player.muted, true);
+		assert.strictEqual(engine.volumeCalls.length, 1);
+
+		player.setMuted(false);
+		player.setMuted(false);
+		assert.strictEqual(player.muted, false);
+		assert.strictEqual(engine.volumeCalls.length, 2);
+	});
+
+	it('an explicit volume change lifts the mute and drives the engine', () => {
+		const { config, engine } = setupMute();
+
+		player.setMuted(true);
+		player.setVolume(0.3);
+
+		assert.strictEqual(player.muted, false);
+		assert.strictEqual(player.volume, 0.3);
+		assert.strictEqual(engine.volumeCalls.at(-1), 0.3);
+		assert.strictEqual(config.data.volume, 0.3);
+	});
+
+	it('mute survives a cleanup-time config save as the original volume', () => {
+		const { config } = setupMute();
+
+		player.setMuted(true);
+		player.cleanup();
+
+		assert.strictEqual(config.data.volume, undefined);
+	});
+});

@@ -20,6 +20,7 @@ export const GLOBAL_SHORTCUTS = [
 	['Space', 'Play/Pause'],
 	['s', 'Stop'],
 	['n/p', 'Next/Prev'],
+	['m', 'Mute'],
 	['1-6', 'Tabs'],
 	['q', 'Quit'],
 ];

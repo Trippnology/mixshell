@@ -15,6 +15,11 @@ export class Player extends EventEmitter {
 		this.metadata = null;
 		this.duration = 0;
 		this.analyzer = null;
+		// Mute (issues/029): engine gain goes to 0 directly — never through
+		// setVolume, which would persist 0 into the config (issues/027 owns
+		// volume persistence; mute itself does not survive a restart).
+		this.muted = false;
+		this.preMuteVolume = null;
 		// Session resume (issues/027): stored position for the restored
 		// track, applied on its first play — restoring never starts audio.
 		this.pendingResume = null;
@@ -178,7 +183,10 @@ export class Player extends EventEmitter {
 	seek(seconds) {
 		if (!this.isPlaying) return;
 		const max = this.duration > 0 ? this.duration : seconds;
-		this.engine.seek(Math.max(0, Math.min(seconds, max)));
+		const clamped = Math.max(0, Math.min(seconds, max));
+		this.engine.seek(clamped);
+		// MPRIS needs the discontinuity signal (issues/029); the UI ignores it.
+		this.emit('seek', clamped);
 		// Immediate update so the display responds on the keypress.
 		this.emit('timeUpdate', this.engine.position, this.duration);
 	}
@@ -186,6 +194,13 @@ export class Player extends EventEmitter {
 	setVolume(level) {
 		// Volume should be between 0 and 1
 		this.volume = Math.max(0, Math.min(1, level));
+		// Any explicit volume change lifts the mute (issues/029) — the new
+		// level is the user's intent, and the engine is set to it below.
+		if (this.muted) {
+			this.muted = false;
+			this.preMuteVolume = null;
+			this.emit('muteChange', false);
+		}
 		this.engine.setVolume(this.volume);
 		// Persist (issues/027): update the config immediately, debounce the
 		// disk write — volume keys fire in bursts.
@@ -197,6 +212,27 @@ export class Player extends EventEmitter {
 		}, 500);
 		this.emit('volumeChange', this.volume);
 		return this.volume;
+	}
+
+	// Mute stores the pre-mute volume and applies the silence directly to
+	// the engine gain, keeping config (persisted volume) and MPRIS Volume
+	// (muted ? 0 : volume) consistent in both directions.
+	setMuted(muted) {
+		if (muted === this.muted) return this.muted;
+		this.muted = muted;
+		if (muted) {
+			this.preMuteVolume = this.volume;
+			this.engine.setVolume(0);
+		} else {
+			this.engine.setVolume(this.preMuteVolume ?? this.volume);
+			this.preMuteVolume = null;
+		}
+		this.emit('muteChange', this.muted);
+		return this.muted;
+	}
+
+	toggleMuted() {
+		return this.setMuted(!this.muted);
 	}
 
 	cleanup() {

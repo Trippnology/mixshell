@@ -15,6 +15,22 @@ TODO: Describe the installation process
 
 TODO: Write usage instructions
 
+## Desktop integration (Linux)
+
+MixShell registers on D-Bus as `org.mpris.MediaPlayer2.mixshell` (MPRIS2), so
+hardware media keys, `playerctl`, and desktop tray controls work while it runs:
+
+```sh
+playerctl -p mixshell status
+playerctl -p mixshell play-pause
+playerctl -p mixshell next
+playerctl -p mixshell volume 0.8
+```
+
+The `dbus-next` dependency is optional — on non-Linux systems, headless
+sessions, or if the module is missing, MixShell logs a debug line and runs
+exactly as before. Nothing else about startup changes.
+
 ## Where MixShell keeps its data
 
 All user state lives in one directory, `~/mixshell/` (`mixshell/config.json`
