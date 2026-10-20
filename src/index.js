@@ -8,6 +8,7 @@ import { Config } from './components/config.js';
 import { Library } from './components/library.js';
 import { Player } from './components/player.js';
 import { Playlist } from './components/playlist.js';
+import { restoreSession, saveSession } from './components/session.js';
 import { CONFIG_FILE, LIBRARY_DB_FILE, STATE_DIR } from './constants.js';
 import { startUI } from './ui/app.js';
 import { DBG } from './utils/debug.js';
@@ -43,10 +44,21 @@ const mediaDirectory = options.directory || config.get('mediaDirectory');
 const playlist = new Playlist();
 const player = new Player(playlist, config);
 
-// Load playlist if specified
+// Load playlist if specified; otherwise restore the last session
+// (issues/027) — an explicit -p wins over the stored queue. Restore happens
+// before the UI inits so the playlist panel paints the restored queue.
 if (options.playlist) {
 	playlist.load(options.playlist);
+} else {
+	restoreSession({ player, playlist });
 }
+
+// Keep the session file fresh between quits: track changes rewrite it with
+// position 0 (the new track just started); a quit overwrites with the real
+// position. Crash protection, cheap enough per issues/027.
+playlist.on('trackChanged', () => {
+	saveSession({ player, playlist, position: 0 });
+});
 
 // Initialize browser with the media directory
 const browser = new Browser(mediaDirectory);

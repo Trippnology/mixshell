@@ -108,5 +108,8 @@ export const STATE_DIR =
 
 export const CONFIG_FILE = path.join(STATE_DIR, 'config.json');
 
+// Session persistence (issues/027): queue + playback state across runs.
+export const SESSION_FILE = path.join(STATE_DIR, 'session.json');
+
 // SQLite index for the media library (issues/023).
 export const LIBRARY_DB_FILE = path.join(STATE_DIR, 'library.db');

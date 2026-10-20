@@ -1,17 +1,36 @@
 import assert from 'node:assert';
 import { EventEmitter } from 'node:events';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 
 import { Player } from '../src/components/player.js';
 import { Playlist } from '../src/components/playlist.js';
 
 function makeConfig() {
-	return { get: (key) => (key === 'volume' ? 0.5 : undefined) };
+	const config = {
+		volume: 0.5,
+		data: {},
+		saves: 0,
+		get: (key) => (key === 'volume' ? config.volume : undefined),
+		set: (key, value) => {
+			config.data[key] = value;
+			return value;
+		},
+		save: () => {
+			config.saves++;
+		},
+	};
+	return config;
 }
 
 function fakeEngine() {
 	const engine = new EventEmitter();
 	engine.position = 0;
 	engine.stop = () => {};
+	engine.play = () => {};
+	engine.seek = () => {};
+	engine.setVolume = () => {};
 	return engine;
 }
 
@@ -130,5 +149,94 @@ describe('Player', () => {
 		assert.strictEqual(playCount(), 0);
 		assert.strictEqual(player.isPlaying, true);
 		assert.strictEqual(playlist.currentIndex, 0);
+	});
+});
+
+describe('Player volume persistence (issues/027)', () => {
+	let player;
+
+	afterEach(() => {
+		player?.cleanup();
+	});
+
+	it('writes the level into config and saves once the debounce flushes', () => {
+		const config = makeConfig();
+		const playlist = new Playlist();
+		player = new Player(playlist, config);
+		player.engine = fakeEngine();
+		player.bindEngine();
+
+		player.setVolume(0.8);
+
+		assert.strictEqual(config.data.volume, 0.8);
+		assert.strictEqual(config.saves, 0);
+
+		player.cleanup();
+
+		assert.strictEqual(config.saves, 1);
+		assert.strictEqual(config.data.volume, 0.8);
+	});
+});
+
+describe('Player session resume (issues/027)', () => {
+	let player;
+	let dir;
+
+	afterEach(() => {
+		player?.cleanup();
+		if (dir) rmSync(dir, { recursive: true, force: true });
+	});
+
+	// readMetadata never throws (fallback metadata), so any existing file
+	// works as a stand-in track.
+	function realFile() {
+		dir = mkdtempSync(path.join(tmpdir(), 'mixshell-player-'));
+		const file = path.join(dir, 'track.mp3');
+		writeFileSync(file, 'x');
+		return file;
+	}
+
+	function setupPlayer(filePath) {
+		const config = makeConfig();
+		const playlist = new Playlist();
+		playlist.addMultiple([filePath]);
+		player = new Player(playlist, config);
+		const engine = fakeEngine();
+		engine.seekedTo = null;
+		engine.seek = (seconds) => {
+			engine.seekedTo = seconds;
+		};
+		player.engine = engine;
+		player.bindEngine();
+		return { playlist, engine };
+	}
+
+	it('seeks to the stored position once on the first play', async () => {
+		const file = realFile();
+		const { playlist, engine } = setupPlayer(file);
+		const events = [];
+		player.on('play', (_track, detail) => events.push(detail));
+
+		player.pendingResume = { path: file, position: 12 };
+		await player.play();
+
+		assert.strictEqual(engine.seekedTo, 12);
+		assert.strictEqual(player.pendingResume, null);
+		assert.deepStrictEqual(events, [{ resume: true }]);
+		assert.strictEqual(playlist.currentIndex, 0);
+	});
+
+	it('does not seek when a different track is played', async () => {
+		const file = realFile();
+		const { engine } = setupPlayer(file);
+		const events = [];
+		player.on('play', (_track, detail) => events.push(detail));
+
+		player.pendingResume = { path: '/some/other.mp3', position: 12 };
+		await player.play();
+
+		assert.strictEqual(engine.seekedTo, null);
+		assert.strictEqual(player.pendingResume, null);
+		assert.deepStrictEqual(events, [{ resume: false }]);
 	});
 });

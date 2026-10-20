@@ -1,3 +1,4 @@
+import { saveSession } from '../components/session.js';
 import {
 	FPS_OPTIONS,
 	KEYS,
@@ -542,6 +543,9 @@ export function init(term, app, attachReady) {
 		stopVisualizer();
 		artPane.hide();
 		state.currentSong?.artBitmap?.close?.();
+		// Snapshot the session before tearing the engine down — the stored
+		// position is the engine's byte counter (issues/027).
+		saveSession({ player, playlist });
 		player.stop();
 		config.save();
 		library.close();
@@ -870,10 +874,11 @@ export function init(term, app, attachReady) {
 	});
 
 	// --- Component events ---------------------------------------------------------------
-	player.on('play', (track) => {
+	player.on('play', (track, detail) => {
 		DBG(`play event: ${track.name}`);
 		// Count the play Winamp-style: once per track start, skips included.
-		if (track?.path) library.recordPlay(track.path);
+		// The resume-start of a restored session does not count (issues/027).
+		if (track?.path && !detail?.resume) library.recordPlay(track.path);
 		log(`Now playing: ${track.name}`);
 		startVisualizer();
 		render();

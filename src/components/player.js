@@ -7,6 +7,7 @@ export class Player extends EventEmitter {
 	constructor(playlist, config) {
 		super();
 		this.playlist = playlist;
+		this.config = config;
 		this.engine = createAudioEngine(config.get('audioEngine'));
 		this.isPlaying = false;
 		this.isPaused = false;
@@ -14,6 +15,10 @@ export class Player extends EventEmitter {
 		this.metadata = null;
 		this.duration = 0;
 		this.analyzer = null;
+		// Session resume (issues/027): stored position for the restored
+		// track, applied on its first play — restoring never starts audio.
+		this.pendingResume = null;
+		this.volumeSaveTimer = null;
 
 		this.engine.setVolume(this.volume);
 
@@ -108,7 +113,15 @@ export class Player extends EventEmitter {
 			this.isPlaying = true;
 			this.isPaused = false;
 
-			this.emit('play', track);
+			// First play of a restored track: jump to the stored position
+			// once via the engine's seek respawn (issues/027). Any other
+			// track invalidates the pending position.
+			const resume = this.pendingResume;
+			this.pendingResume = null;
+			const resumed = resume?.path === track.path;
+			if (resumed) this.seek(resume.position);
+
+			this.emit('play', track, { resume: resumed });
 		} catch (error) {
 			this.emit('error', error);
 			this.stop();
@@ -174,11 +187,23 @@ export class Player extends EventEmitter {
 		// Volume should be between 0 and 1
 		this.volume = Math.max(0, Math.min(1, level));
 		this.engine.setVolume(this.volume);
+		// Persist (issues/027): update the config immediately, debounce the
+		// disk write — volume keys fire in bursts.
+		this.config.set('volume', this.volume);
+		if (this.volumeSaveTimer) clearTimeout(this.volumeSaveTimer);
+		this.volumeSaveTimer = setTimeout(() => {
+			this.volumeSaveTimer = null;
+			this.config.save();
+		}, 500);
 		this.emit('volumeChange', this.volume);
 		return this.volume;
 	}
 
 	cleanup() {
+		if (this.volumeSaveTimer) {
+			clearTimeout(this.volumeSaveTimer);
+			this.config.save();
+		}
 		clearInterval(this.timer);
 		this.stop();
 	}

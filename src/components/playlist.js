@@ -43,6 +43,22 @@ export class Playlist extends EventEmitter {
 		this.shuffleOrder = order;
 	}
 
+	// Restore a saved session (issues/027): queue, current track and
+	// shuffle/repeat flags, without starting playback. shuffleOrder is
+	// rebuilt fresh — only validity is promised, not the previous order.
+	restoreSession({ tracks, currentIndex, shuffle, repeat }) {
+		this.tracks = tracks;
+		this.currentIndex = Math.min(Math.max(currentIndex, -1), tracks.length - 1);
+		this.shuffle = shuffle;
+		this.repeat = repeat;
+		if (this.shuffle) {
+			this.buildShuffleOrder();
+		} else {
+			this.shuffleOrder = null;
+		}
+		this.emit('updated');
+	}
+
 	load(filePath) {
 		try {
 			if (existsSync(filePath)) {

@@ -260,3 +260,47 @@ describe('Playlist shuffle', () => {
 		assert.ok(indices.every((index) => index >= 0 && index < 3));
 	});
 });
+
+describe('Playlist session restore (issues/027)', () => {
+	it('restores queue, index and flags without playing', () => {
+		const playlist = new Playlist();
+		let updated = 0;
+		playlist.on('updated', () => updated++);
+
+		playlist.restoreSession({
+			tracks: [
+				{ path: '/a.mp3', name: 'a.mp3' },
+				{ path: '/b.mp3', name: 'b.mp3' },
+				{ path: '/c.mp3', name: 'c.mp3' },
+			],
+			currentIndex: 1,
+			shuffle: false,
+			repeat: true,
+		});
+
+		assert.strictEqual(playlist.length, 3);
+		assert.strictEqual(playlist.currentIndex, 1);
+		assert.strictEqual(playlist.shuffle, false);
+		assert.strictEqual(playlist.repeat, true);
+		assert.strictEqual(playlist.shuffleOrder, null);
+		assert.strictEqual(updated, 1);
+	});
+
+	it('clamps an out-of-range index and rebuilds shuffle order', () => {
+		const playlist = new Playlist();
+
+		playlist.restoreSession({
+			tracks: [
+				{ path: '/a.mp3', name: 'a.mp3' },
+				{ path: '/b.mp3', name: 'b.mp3' },
+			],
+			currentIndex: 9,
+			shuffle: true,
+			repeat: false,
+		});
+
+		assert.strictEqual(playlist.currentIndex, 1);
+		assert.strictEqual(playlist.shuffleOrder[0], playlist.current);
+		assert.strictEqual(playlist.shuffleOrder.length, 2);
+	});
+});
