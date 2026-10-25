@@ -1,7 +1,9 @@
 import {
+	GROUP_SORTS,
 	LIB_SMART,
 	LIBRARY_VIEWS,
 	PLAY_WINDOWS,
+	TRACK_SORTS,
 } from '../components/library.js';
 import { createSubtabs } from './subtabs.js';
 
@@ -20,16 +22,24 @@ export function createLibraryPanel({
 	renderList,
 }) {
 	const lib = {
-		// Drilled levels: { label, rows, cursor } — the track list snapshots
-		// at descend time; cursor is the position to restore when this level
-		// becomes visible again. rootCursor plays that role for the view root
-		// (whose live cursor is the controller's per-tab state).
+		// Drilled levels: { baseLabel, query, rows, cursor } — the track list
+		// snapshots at descend time (`query` remembers the view/group so a
+		// sort cycle can re-query, issues/033); cursor is the position to
+		// restore when this level becomes visible again. rootCursor plays
+		// that role for the view root (whose live cursor is the controller's
+		// per-tab state).
 		stack: [],
 		rootCursor: 0,
 	};
 	let libQuery = '';
 	// Most Played time window (issues/032). Session-only — no config key.
 	let libWindow = 'all';
+	// Sort state (issues/033): one spec per view-kind — group roots vs every
+	// track list. Session-only; survives view switches, drills and rescans
+	// (sort is a lens, not navigation). Defaults reproduce the historical
+	// hard-coded orders.
+	let trackSort = { key: 'album', dir: 'asc' };
+	let groupSort = { key: 'name', dir: 'asc' };
 
 	// The active view lives entirely in the subtabs factory; this re-reads it.
 	function libView() {
@@ -53,7 +63,8 @@ export function createLibraryPanel({
 	function libraryLevel() {
 		const view = libView();
 		if (lib.stack.length > 0) {
-			return lib.stack[lib.stack.length - 1];
+			const top = lib.stack[lib.stack.length - 1];
+			return { label: top.baseLabel, rows: top.rows };
 		}
 		if (LIB_SMART[view.key]) {
 			const isMostPlayed = view.key === 'mostplayed';
@@ -64,7 +75,10 @@ export function createLibraryPanel({
 						}`
 					: view.label,
 				rows: trackRows(
-					library[LIB_SMART[view.key]](isMostPlayed ? libWindow : undefined),
+					library[LIB_SMART[view.key]](
+						isMostPlayed ? libWindow : undefined,
+						trackSort,
+					),
 				),
 			};
 		}
@@ -75,7 +89,7 @@ export function createLibraryPanel({
 			case 'years':
 				return {
 					label: view.label,
-					rows: library.groupBy(view.key).map((group) => ({
+					rows: library.groupBy(view.key, groupSort).map((group) => ({
 						kind: 'group',
 						value: group.value,
 						icon: '▸',
@@ -85,7 +99,7 @@ export function createLibraryPanel({
 			case 'search':
 				return {
 					label: libQuery ? `Search: "${libQuery}"` : 'Search (type to filter)',
-					rows: libQuery ? trackRows(library.search(libQuery)) : [],
+					rows: libQuery ? trackRows(library.search(libQuery, trackSort)) : [],
 				};
 		}
 	}
@@ -101,8 +115,9 @@ export function createLibraryPanel({
 			lib.rootCursor = cursor;
 		}
 		lib.stack.push({
-			label: `${view.label} › ${row.value}`,
-			rows: trackRows(library.tracksWhere(view.key, row.value)),
+			baseLabel: `${view.label} › ${row.value}`,
+			query: { viewKey: view.key, value: row.value },
+			rows: trackRows(library.tracksWhere(view.key, row.value, trackSort)),
 			cursor: 0,
 		});
 		setCursor(0);
@@ -130,6 +145,67 @@ export function createLibraryPanel({
 		lib.rootCursor = 0;
 		setCursor(0);
 		render();
+	}
+
+	// True while the screen shows a grouping view's root (the only place
+	// GROUP_SORTS apply); every other level — smart views, search, drilled
+	// group members — is a track list.
+	function currentLevelIsGroup() {
+		if (lib.stack.length > 0) return false;
+		return ['artists', 'albums', 'genres', 'years'].includes(libView().key);
+	}
+
+	// Sort cycling (issues/033, S/D in the Library tab): S cycles the key,
+	// landing on its natural direction, D flips it. Group roots cycle
+	// Name·Count; every track list shares the track sort. Sort is a lens,
+	// not navigation — the drill stack survives and the visible level
+	// re-queries; the cursor parks at 0 because the old selection's
+	// position is meaningless under a new order.
+	function cycleSort() {
+		const group = currentLevelIsGroup();
+		const sorts = group ? GROUP_SORTS : TRACK_SORTS;
+		const keys = Object.keys(sorts);
+		const state = group ? groupSort : trackSort;
+		const key = keys[(keys.indexOf(state.key) + 1) % keys.length];
+		applySort({ key, dir: sorts[key].natural });
+	}
+
+	function flipSortDir() {
+		const group = currentLevelIsGroup();
+		const state = group ? groupSort : trackSort;
+		applySort({ ...state, dir: state.dir === 'desc' ? 'asc' : 'desc' });
+	}
+
+	function applySort(next) {
+		if (currentLevelIsGroup()) {
+			groupSort = next;
+		} else {
+			trackSort = next;
+			resliceTopLevel();
+		}
+		setCursor(0);
+		render();
+	}
+
+	// Re-query the drilled level's snapshot under the new track sort. Root
+	// levels re-query inside libraryLevel() on the next render.
+	function resliceTopLevel() {
+		const top = lib.stack[lib.stack.length - 1];
+		if (!top) return;
+		top.rows = trackRows(
+			library.tracksWhere(top.query.viewKey, top.query.value, trackSort),
+		);
+	}
+
+	// Breadcrumb suffix (issues/033): the active sort must always be
+	// visible — `Library › Pink Floyd · ↓ Year`. Skipped on the search
+	// view's empty pre-query state.
+	function sortSuffix() {
+		if (isSearchRoot() && !libQuery) return '';
+		const group = currentLevelIsGroup();
+		const sort = group ? groupSort : trackSort;
+		const spec = (group ? GROUP_SORTS : TRACK_SORTS)[sort.key];
+		return ` · ${sort.dir === 'desc' ? '↓' : '↑'} ${spec?.label ?? sort.key}`;
 	}
 
 	// Queue operations (issues/025): Enter replaces the queue with every
@@ -205,7 +281,7 @@ export function createLibraryPanel({
 		const level = libraryLevel();
 		const viewKey = libView().key;
 		subtabs.render();
-		els.libraryPath.textContent = `Library › ${level.label}`;
+		els.libraryPath.textContent = `Library › ${level.label}${sortSuffix()}`;
 		els.libraryEmpty.textContent =
 			viewKey === 'search'
 				? 'Type to search the library.'
@@ -275,6 +351,8 @@ export function createLibraryPanel({
 		searchKey,
 		cycleView: (delta) => subtabs.cycle(delta),
 		cycleWindow,
+		cycleSort,
+		flipSortDir,
 		ascend,
 		openEntry,
 		playViewSelection,

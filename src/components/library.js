@@ -44,6 +44,74 @@ export const PLAY_WINDOWS = [
 	{ key: '7d', label: '7 days' },
 ];
 
+// Track-sort allowlist (issues/033): key → { label, natural, col, pre?, ties? }.
+// Columns are `t.`-prefixed so the built fragments order both #tracks and
+// the windowed mostPlayed JOIN (both alias tracks as t). Callers pass one
+// of these keys — never interpolate a caller-supplied string into SQL.
+// `natural` is the direction a sort cycle lands on (Play count/Recently
+// added open descending, Year newest-first).
+export const TRACK_SORTS = {
+	title: { label: 'Title', natural: 'asc', col: 't.title COLLATE NOCASE' },
+	artist: {
+		label: 'Artist',
+		natural: 'asc',
+		col: 't.artist COLLATE NOCASE',
+		ties: ', t.album COLLATE NOCASE, CAST(t.track AS INTEGER)',
+	},
+	album: {
+		label: 'Album',
+		natural: 'asc',
+		col: 't.album COLLATE NOCASE',
+		ties: ', CAST(t.track AS INTEGER), t.title COLLATE NOCASE',
+	},
+	year: {
+		label: 'Year',
+		natural: 'desc',
+		pre: 't.year IS NULL, ',
+		col: 't.year',
+	},
+	track: {
+		label: 'Track No',
+		natural: 'asc',
+		col: 'CAST(t.track AS INTEGER)',
+	},
+	playcount: { label: 'Play count', natural: 'desc', col: 't.play_count' },
+	added: { label: 'Recently added', natural: 'desc', col: 't.added_at' },
+};
+
+// Group-sort allowlist (issues/033): Name · Count. Count falls back to the
+// name order for ties so equal-sized groups never shuffle between renders.
+export const GROUP_SORTS = {
+	name: { label: 'Name', natural: 'asc', col: 'value COLLATE NOCASE' },
+	count: {
+		label: 'Count',
+		natural: 'desc',
+		col: 'count',
+		ties: ', value COLLATE NOCASE',
+	},
+};
+
+// Years group: 'Name' is the numeric year with NULLs last (the existing
+// convention) rather than the string-collated sentinel value.
+const YEARS_SORTS = {
+	name: { pre: 'year IS NULL, ', col: 'year' },
+	count: { col: 'count', ties: ', year IS NULL, year' },
+};
+
+// ORDER BY fragment for a sort entry: the direction suffixes the primary
+// column only; `pre` (NULL guard) and `ties` stay unsuffixed. Track
+// fragments end in `, t.path` so the order is always deterministic. Lookup
+// only — no caller string ever reaches the SQL.
+const fragment = (entry, dir) =>
+	`${entry.pre ?? ''}${entry.col}${dir === 'desc' ? ' DESC' : ''}${entry.ties ?? ''}`;
+
+// Fragment for a caller sort spec, or null when absent/unknown — callers
+// fall back to their built-in default order then.
+function trackOrder(sort) {
+	const entry = TRACK_SORTS[sort?.key];
+	return entry ? `${fragment(entry, sort?.dir)}, t.path` : null;
+}
+
 // Grouping view key → tracks column. Years is handled separately (NULL
 // sorting + the 'Unknown' sentinel).
 const GROUP_COLUMNS = {
@@ -192,14 +260,17 @@ export class Library extends EventEmitter {
 	// --- Queries ---------------------------------------------------------------
 
 	// [{ value, count }] for a grouping view. NULL years group under the
-	// 'Unknown' sentinel; tracksWhere maps it back to IS NULL.
-	groupBy(key) {
+	// 'Unknown' sentinel; tracksWhere maps it back to IS NULL. `sort` is a
+	// { key, dir } spec looked up in the allowlists (issues/033).
+	groupBy(key, sort = {}) {
+		const sorts = key === 'years' ? YEARS_SORTS : GROUP_SORTS;
+		const order = fragment(sorts[sort.key] ?? sorts.name, sort.dir);
 		if (key === 'years') {
 			return this.db
 				.prepare(
 					`SELECT year AS value, COUNT(*) AS count
 					 FROM tracks GROUP BY year
-					 ORDER BY year IS NULL, year`,
+					 ORDER BY ${order}`,
 				)
 				.all()
 				.map((row) => ({
@@ -214,13 +285,13 @@ export class Library extends EventEmitter {
 				`SELECT COALESCE(NULLIF(${column}, ''), '${UNKNOWN}') AS value,
 					COUNT(*) AS count
 				 FROM tracks GROUP BY value
-				 ORDER BY value COLLATE NOCASE`,
+				 ORDER BY ${order}`,
 			)
 			.all();
 	}
 
 	// Tracks for a drilled-in group. Sentinels round-trip from groupBy().
-	tracksWhere(key, value) {
+	tracksWhere(key, value, sort) {
 		let where;
 		const params = [];
 		if (key === 'years') {
@@ -238,23 +309,25 @@ export class Library extends EventEmitter {
 			where = `COALESCE(NULLIF(${column}, ''), '${UNKNOWN}') = ?`;
 			params.push(value);
 		}
-		return this.#tracks(`WHERE ${where}`, params);
+		return this.#tracks(`WHERE ${where}`, params, trackOrder(sort));
 	}
 
-	search(query) {
+	search(query, sort) {
 		const like = `%${query.replace(/[\\%_]/g, (c) => `\\${c}`)}%`;
 		return this.#tracks(
 			`WHERE title LIKE ? ESCAPE '\\'
 			  OR artist LIKE ? ESCAPE '\\'
 			  OR album LIKE ? ESCAPE '\\'`,
 			[like, like, like],
+			trackOrder(sort),
 		);
 	}
 
-	mostPlayed(window = 'all') {
+	mostPlayed(window = 'all', sort) {
 		// 'all' (and any unknown key) reads the denormalised counter; the
 		// time windows (issues/032) aggregate the plays log — plays for
-		// pruned files drop out of the inner join.
+		// pruned files drop out of the inner join. A sort spec (issues/033)
+		// overrides the play-count order in both shapes.
 		const now = Date.now();
 		const cutoff =
 			window === 'year'
@@ -268,10 +341,11 @@ export class Library extends EventEmitter {
 			return this.#tracks(
 				'WHERE t.play_count > 0',
 				[],
-				't.play_count DESC, t.last_played DESC',
+				trackOrder(sort) ?? 't.play_count DESC, t.last_played DESC',
 				200,
 			);
 		}
+		const order = trackOrder(sort) ?? 'windowPlays DESC, MAX(p.played_at) DESC';
 		return this.db
 			.prepare(`
 				SELECT ${TRACK_COLUMNS}, COUNT(*) AS windowPlays
@@ -279,21 +353,26 @@ export class Library extends EventEmitter {
 				JOIN tracks t ON t.path = p.path
 				WHERE p.played_at >= ?
 				GROUP BY t.path
-				ORDER BY windowPlays DESC, MAX(p.played_at) DESC
+				ORDER BY ${order}
 				LIMIT 200
 			`)
 			.all(cutoff);
 	}
 
-	recentlyAdded(limit = 100) {
-		return this.#tracks('', [], 'added_at DESC, path', limit);
+	recentlyAdded(limit = 100, sort) {
+		return this.#tracks(
+			'',
+			[],
+			trackOrder(sort) ?? 'added_at DESC, path',
+			limit,
+		);
 	}
 
-	recentlyPlayed(limit = 100) {
+	recentlyPlayed(limit = 100, sort) {
 		return this.#tracks(
 			'WHERE last_played IS NOT NULL',
 			[],
-			'last_played DESC',
+			trackOrder(sort) ?? 'last_played DESC',
 			limit,
 		);
 	}

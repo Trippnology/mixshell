@@ -374,4 +374,255 @@ describe('Library', () => {
 			}
 		});
 	});
+
+	// Sort controls (issues/033). Own fixture with varied titles/artists/
+	// albums/years/tracks so every sort key has a distinct expected order;
+	// a two-phase scan gives the 'added' sort two distinct added_at stamps.
+	describe('sorting', () => {
+		const SORT_META = {
+			'01.mp3': {
+				title: 'Alpha',
+				artist: 'Zeta',
+				albumArtist: 'Zeta',
+				album: 'B-side',
+				genre: 'Rock',
+				year: 1999,
+				trackNumber: '3/4',
+				duration: 30,
+				images: null,
+			},
+			'02.mp3': {
+				title: 'Bravo',
+				artist: 'Alpha',
+				albumArtist: 'Alpha',
+				album: 'B-side',
+				genre: '',
+				year: 2001,
+				trackNumber: '1/4',
+				duration: 200,
+				images: null,
+			},
+			'03.mp3': {
+				title: 'Charlie',
+				artist: 'Alpha',
+				albumArtist: 'Alpha',
+				album: 'A-side',
+				genre: '',
+				year: null,
+				trackNumber: '2/4',
+				duration: 120,
+				images: null,
+			},
+			'04.flac': {
+				title: 'Delta',
+				artist: 'Yankee',
+				albumArtist: 'Yankee',
+				album: 'A-side',
+				genre: '',
+				year: 2001,
+				trackNumber: '',
+				duration: 60,
+				images: null,
+			},
+		};
+
+		let root;
+		let library;
+
+		const names = (rows) => rows.map((row) => path.basename(row.path));
+
+		beforeEach(async () => {
+			root = fs.mkdtempSync(path.join(os.tmpdir(), 'mixshell-sort-'));
+			for (const name of ['01.mp3', '02.mp3']) {
+				fs.writeFileSync(path.join(root, name), 'audio-bytes');
+			}
+			library = new Library({
+				dbPath: path.join(root, 'library.db'),
+				parse: async (filePath) => ({ ...SORT_META[path.basename(filePath)] }),
+			});
+			await library.scan([root]);
+			// Distinct added_at stamp for the second batch (issues/033).
+			await new Promise((resolve) => setTimeout(resolve, 5));
+			for (const name of ['03.mp3', '04.flac']) {
+				fs.writeFileSync(path.join(root, name), 'audio-bytes');
+			}
+			await library.scan([root]);
+		});
+
+		afterEach(() => {
+			library.close();
+			fs.rmSync(root, { recursive: true, force: true });
+		});
+
+		it('no sort, or an unknown key, keeps the default album/track order', () => {
+			const expected = ['04.flac', '03.mp3', '02.mp3', '01.mp3'];
+			assert.deepStrictEqual(names(library.search('')), expected);
+			assert.deepStrictEqual(
+				names(library.search('', { key: 'bogus', dir: 'desc' })),
+				expected,
+			);
+		});
+
+		it('sorts by title both directions', () => {
+			assert.deepStrictEqual(
+				names(library.search('', { key: 'title', dir: 'asc' })),
+				['01.mp3', '02.mp3', '03.mp3', '04.flac'],
+			);
+			assert.deepStrictEqual(
+				names(library.search('', { key: 'title', dir: 'desc' })),
+				['04.flac', '03.mp3', '02.mp3', '01.mp3'],
+			);
+		});
+
+		it('sorts by artist with album/track tiebreaks', () => {
+			// Alpha's two tracks order by album (A-side before B-side).
+			assert.deepStrictEqual(
+				names(library.search('', { key: 'artist', dir: 'asc' })),
+				['03.mp3', '02.mp3', '04.flac', '01.mp3'],
+			);
+		});
+
+		it('sorts by year numerically with NULLs last in both directions', () => {
+			assert.deepStrictEqual(
+				names(library.search('', { key: 'year', dir: 'asc' })),
+				['01.mp3', '02.mp3', '04.flac', '03.mp3'],
+			);
+			assert.deepStrictEqual(
+				names(library.search('', { key: 'year', dir: 'desc' })),
+				['02.mp3', '04.flac', '01.mp3', '03.mp3'],
+			);
+		});
+
+		it('sorts by track number numerically', () => {
+			// CAST('' AS INTEGER) is 0, so the empty track sorts first —
+			// matching the existing default order's convention.
+			assert.deepStrictEqual(
+				names(library.search('', { key: 'track', dir: 'asc' })),
+				['04.flac', '02.mp3', '03.mp3', '01.mp3'],
+			);
+			assert.deepStrictEqual(
+				names(library.search('', { key: 'track', dir: 'desc' })),
+				['01.mp3', '03.mp3', '02.mp3', '04.flac'],
+			);
+		});
+
+		it('sorts by play count', () => {
+			library.recordPlay(path.join(root, '01.mp3'), 1);
+			library.recordPlay(path.join(root, '01.mp3'), 2);
+			library.recordPlay(path.join(root, '03.mp3'), 3);
+			assert.deepStrictEqual(
+				names(library.search('', { key: 'playcount', dir: 'desc' })),
+				['01.mp3', '03.mp3', '02.mp3', '04.flac'],
+			);
+			assert.deepStrictEqual(
+				names(library.search('', { key: 'playcount', dir: 'asc' })),
+				['02.mp3', '04.flac', '03.mp3', '01.mp3'],
+			);
+		});
+
+		it('sorts by added date, newest first', () => {
+			assert.deepStrictEqual(
+				names(library.search('', { key: 'added', dir: 'desc' })),
+				['03.mp3', '04.flac', '01.mp3', '02.mp3'],
+			);
+			assert.deepStrictEqual(
+				names(library.search('', { key: 'added', dir: 'asc' })),
+				['01.mp3', '02.mp3', '03.mp3', '04.flac'],
+			);
+		});
+
+		it('applies the sort to search results', () => {
+			assert.deepStrictEqual(
+				names(library.search('A-side', { key: 'title', dir: 'asc' })),
+				['03.mp3', '04.flac'],
+			);
+		});
+
+		it('applies the sort to drilled group views', () => {
+			assert.deepStrictEqual(
+				names(
+					library.tracksWhere('albums', 'A-side', {
+						key: 'year',
+						dir: 'asc',
+					}),
+				),
+				['04.flac', '03.mp3'],
+			);
+		});
+
+		it('applies the sort to mostPlayed windows', () => {
+			const now = Date.now();
+			library.recordPlay(path.join(root, '01.mp3'), now);
+			library.recordPlay(path.join(root, '02.mp3'), now);
+			library.recordPlay(path.join(root, '04.flac'), now);
+			assert.deepStrictEqual(
+				names(library.mostPlayed('7d', { key: 'title', dir: 'asc' })),
+				['01.mp3', '02.mp3', '04.flac'],
+			);
+		});
+
+		it('group views sort by name both directions', () => {
+			assert.deepStrictEqual(
+				library.groupBy('artists', { key: 'name', dir: 'asc' }),
+				[
+					{ value: 'Alpha', count: 2 },
+					{ value: 'Yankee', count: 1 },
+					{ value: 'Zeta', count: 1 },
+				],
+			);
+			assert.deepStrictEqual(
+				library.groupBy('artists', { key: 'name', dir: 'desc' }),
+				[
+					{ value: 'Zeta', count: 1 },
+					{ value: 'Yankee', count: 1 },
+					{ value: 'Alpha', count: 2 },
+				],
+			);
+		});
+
+		it('group views sort by count with name tiebreaks', () => {
+			assert.deepStrictEqual(
+				library.groupBy('artists', { key: 'count', dir: 'desc' }),
+				[
+					{ value: 'Alpha', count: 2 },
+					{ value: 'Yankee', count: 1 },
+					{ value: 'Zeta', count: 1 },
+				],
+			);
+			assert.deepStrictEqual(
+				library.groupBy('artists', { key: 'count', dir: 'asc' }),
+				[
+					{ value: 'Yankee', count: 1 },
+					{ value: 'Zeta', count: 1 },
+					{ value: 'Alpha', count: 2 },
+				],
+			);
+			assert.deepStrictEqual(
+				library.groupBy('genres', { key: 'count', dir: 'desc' }),
+				[
+					{ value: 'Unknown', count: 3 },
+					{ value: 'Rock', count: 1 },
+				],
+			);
+		});
+
+		it('years group sorts numerically with Unknown last', () => {
+			assert.deepStrictEqual(
+				library.groupBy('years', { key: 'name', dir: 'desc' }),
+				[
+					{ value: 2001, count: 2 },
+					{ value: 1999, count: 1 },
+					{ value: 'Unknown', count: 1 },
+				],
+			);
+			assert.deepStrictEqual(
+				library.groupBy('years', { key: 'count', dir: 'desc' }),
+				[
+					{ value: 2001, count: 2 },
+					{ value: 1999, count: 1 },
+					{ value: 'Unknown', count: 1 },
+				],
+			);
+		});
+	});
 });

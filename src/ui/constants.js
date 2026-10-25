@@ -59,6 +59,8 @@ export const tabShortcuts = (seekStep) => ({
 		['Alt+J', 'Queue next'],
 		['←', 'Up'],
 		['a', 'Add all'],
+		['S', 'Sort'],
+		['D', 'Sort Direction'],
 	],
 	[SCREENS.SETTINGS]: [
 		['[ / ]', 'View'],

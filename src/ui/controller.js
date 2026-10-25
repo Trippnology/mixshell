@@ -903,6 +903,8 @@ export function init(term, app, attachReady) {
 				else if (key === KEYS.NAVIGATE_LEFT) libraryPanel.ascend();
 				else if (key === 'a') libraryPanel.addAll();
 				else if (key === 't') libraryPanel.cycleWindow();
+				else if (key === 'S') libraryPanel.cycleSort();
+				else if (key === 'D') libraryPanel.flipSortDir();
 				break;
 
 			case SCREENS.SETTINGS:
