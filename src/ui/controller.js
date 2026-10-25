@@ -232,6 +232,7 @@ export function init(term, app, attachReady) {
 		getCursor: () => cursor(),
 		setCursor,
 		showMessage,
+		refreshShortcuts: () => renderShortcuts(),
 		renderList: listView.render,
 	});
 
@@ -328,10 +329,17 @@ export function init(term, app, attachReady) {
 
 	function renderShortcuts() {
 		els.shortcutsGlobal.replaceChildren(shortcutNodes(GLOBAL_SHORTCUTS));
-		const local =
+		let local =
 			state.activeTab === SCREENS.SETTINGS && settingsPanel.isDrilled()
 				? SETTINGS_DIR_SHORTCUTS
 				: tabShortcuts(config.get('seekStep'))[state.activeTab];
+		// `t` only applies on the Most Played view (issues/032).
+		if (
+			state.activeTab === SCREENS.LIBRARY &&
+			libraryPanel.isMostPlayedView()
+		) {
+			local = [...local, ['t', 'Timeframe']];
+		}
 		els.shortcutsLocal.replaceChildren(
 			local ? shortcutNodes(local) : document.createTextNode(''),
 		);
@@ -894,6 +902,7 @@ export function init(term, app, attachReady) {
 				else if (key === KEYS.SELECT) libraryPanel.openEntry();
 				else if (key === KEYS.NAVIGATE_LEFT) libraryPanel.ascend();
 				else if (key === 'a') libraryPanel.addAll();
+				else if (key === 't') libraryPanel.cycleWindow();
 				break;
 
 			case SCREENS.SETTINGS:

@@ -238,6 +238,75 @@ describe('Library', () => {
 			assert.strictEqual(most[1].title, 'Title C');
 		});
 
+		it('mostPlayed windows: year cutoff excludes last-year plays', () => {
+			const now = Date.now();
+			const yearStart = new Date(new Date(now).getFullYear(), 0, 1).getTime();
+			const b = path.join(root, 'b.flac');
+			const c = path.join(root, 'c.mp3');
+			library.recordPlay(b, yearStart + 1000);
+			library.recordPlay(b, yearStart + 2000);
+			// Old enough to predate the 30-day window too, but inside the year.
+			library.recordPlay(c, now - 40 * 86400000);
+			// Strictly before this year's local Jan 1.
+			library.recordPlay(c, yearStart - 1000);
+
+			const year = library.mostPlayed('year');
+			assert.strictEqual(year.length, 2);
+			assert.strictEqual(year[0].title, 'Title B');
+			assert.strictEqual(year[0].windowPlays, 2);
+			assert.strictEqual(year[1].title, 'Title C');
+			assert.strictEqual(year[1].windowPlays, 1);
+		});
+
+		it('mostPlayed windows: 30d and 7d rolling membership', () => {
+			const now = Date.now();
+			const b = path.join(root, 'b.flac');
+			const c = path.join(root, 'c.mp3');
+			library.recordPlay(b, now - 40 * 86400000); // outside both
+			library.recordPlay(b, now - 10 * 86400000); // 30d only
+			library.recordPlay(b, now - 86400000); // both
+			library.recordPlay(c, now - 10 * 86400000); // 30d only
+
+			const d30 = library.mostPlayed('30d');
+			assert.deepStrictEqual(
+				d30.map((t) => [t.title, t.windowPlays]),
+				[
+					['Title B', 2],
+					['Title C', 1],
+				],
+			);
+			const d7 = library.mostPlayed('7d');
+			assert.deepStrictEqual(
+				d7.map((t) => [t.title, t.windowPlays]),
+				[['Title B', 1]],
+			);
+		});
+
+		it('mostPlayed windows: ties order by last played desc', () => {
+			const now = Date.now();
+			library.recordPlay(path.join(root, 'a.mp3'), now - 2 * 86400000);
+			library.recordPlay(path.join(root, 'nested', 'd.ogg'), now - 86400000);
+			const d7 = library.mostPlayed('7d');
+			assert.deepStrictEqual(
+				d7.map((t) => t.title),
+				['Title D', 'Title A'],
+			);
+		});
+
+		it('mostPlayed windows: empty window returns no rows', () => {
+			const now = Date.now();
+			library.recordPlay(path.join(root, 'b.flac'), now - 20 * 86400000);
+			assert.strictEqual(library.mostPlayed('7d').length, 0);
+			assert.strictEqual(library.mostPlayed('30d').length, 1);
+		});
+
+		it('mostPlayed windows: unknown window falls back to all-time', () => {
+			library.recordPlay(path.join(root, 'b.flac'), 1);
+			const most = library.mostPlayed('nonsense');
+			assert.strictEqual(most.length, 1);
+			assert.strictEqual(most[0].windowPlays, undefined);
+		});
+
 		it('recentlyPlayed excludes never-played tracks', () => {
 			library.recordPlay(path.join(root, 'b.flac'), 1);
 			const recent = library.recentlyPlayed();

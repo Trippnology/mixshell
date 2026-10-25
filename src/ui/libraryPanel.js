@@ -1,4 +1,8 @@
-import { LIB_SMART, LIBRARY_VIEWS } from '../components/library.js';
+import {
+	LIB_SMART,
+	LIBRARY_VIEWS,
+	PLAY_WINDOWS,
+} from '../components/library.js';
 import { createSubtabs } from './subtabs.js';
 
 // Library panel: views, drill navigation and the search input; listing
@@ -12,6 +16,7 @@ export function createLibraryPanel({
 	getCursor,
 	setCursor,
 	showMessage,
+	refreshShortcuts,
 	renderList,
 }) {
 	const lib = {
@@ -23,6 +28,8 @@ export function createLibraryPanel({
 		rootCursor: 0,
 	};
 	let libQuery = '';
+	// Most Played time window (issues/032). Session-only — no config key.
+	let libWindow = 'all';
 
 	// The active view lives entirely in the subtabs factory; this re-reads it.
 	function libView() {
@@ -49,9 +56,16 @@ export function createLibraryPanel({
 			return lib.stack[lib.stack.length - 1];
 		}
 		if (LIB_SMART[view.key]) {
+			const isMostPlayed = view.key === 'mostplayed';
 			return {
-				label: view.label,
-				rows: trackRows(library[LIB_SMART[view.key]]()),
+				label: isMostPlayed
+					? `${view.label} · ${
+							PLAY_WINDOWS.find((w) => w.key === libWindow)?.label
+						}`
+					: view.label,
+				rows: trackRows(
+					library[LIB_SMART[view.key]](isMostPlayed ? libWindow : undefined),
+				),
 			};
 		}
 		switch (view.key) {
@@ -99,6 +113,23 @@ export function createLibraryPanel({
 		lib.stack.pop();
 		const parent = lib.stack[lib.stack.length - 1];
 		setCursor(parent ? parent.cursor : lib.rootCursor);
+	}
+
+	// Cycle the Most Played time window (issues/032, `t` in the Library
+	// tab). Only meaningful on that view; switching drops the drill stack
+	// and parks the cursor, like a subtab change.
+	function cycleWindow() {
+		if (libView().key !== 'mostplayed') return;
+		const next =
+			PLAY_WINDOWS[
+				(PLAY_WINDOWS.findIndex((w) => w.key === libWindow) + 1) %
+					PLAY_WINDOWS.length
+			];
+		libWindow = next.key;
+		lib.stack = [];
+		lib.rootCursor = 0;
+		setCursor(0);
+		render();
 	}
 
 	// Queue operations (issues/025): Enter replaces the queue with every
@@ -199,6 +230,8 @@ export function createLibraryPanel({
 			lib.rootCursor = 0;
 			setCursor(0);
 			render();
+			// Footer carries `t` only on Most Played (issues/032).
+			refreshShortcuts();
 		},
 	});
 
@@ -238,8 +271,10 @@ export function createLibraryPanel({
 		render,
 		rows: () => libraryLevel().rows,
 		isSearchRoot,
+		isMostPlayedView: () => libView().key === 'mostplayed',
 		searchKey,
 		cycleView: (delta) => subtabs.cycle(delta),
+		cycleWindow,
 		ascend,
 		openEntry,
 		playViewSelection,

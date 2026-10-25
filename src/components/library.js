@@ -34,6 +34,16 @@ export const LIB_SMART = {
 	recentplayed: 'recentlyPlayed',
 };
 
+// Most Played time windows (issues/032). 'all' reads the denormalised
+// play_count; the rest aggregate the plays log over a cutoff computed in
+// JS (local time for the year boundary). Order is the cycle order.
+export const PLAY_WINDOWS = [
+	{ key: 'all', label: 'All time' },
+	{ key: 'year', label: 'This year' },
+	{ key: '30d', label: '30 days' },
+	{ key: '7d', label: '7 days' },
+];
+
 // Grouping view key → tracks column. Years is handled separately (NULL
 // sorting + the 'Unknown' sentinel).
 const GROUP_COLUMNS = {
@@ -45,21 +55,23 @@ const GROUP_COLUMNS = {
 // Empty genre tags group under this sentinel; tracksWhere maps it back.
 const UNKNOWN = 'Unknown';
 
+// `t.`-prefixed so the windowed mostPlayed query can join tracks against
+// the plays table without ambiguous bare columns.
 const TRACK_COLUMNS = `
-	path,
-	title,
-	artist,
-	album_artist AS albumArtist,
-	album,
-	genre,
-	year,
-	track,
-	duration,
-	has_art AS hasArt,
-	play_count AS playCount,
-	first_played AS firstPlayed,
-	last_played AS lastPlayed,
-	added_at AS addedAt
+	t.path,
+	t.title,
+	t.artist,
+	t.album_artist AS albumArtist,
+	t.album,
+	t.genre,
+	t.year,
+	t.track,
+	t.duration,
+	t.has_art AS hasArt,
+	t.play_count AS playCount,
+	t.first_played AS firstPlayed,
+	t.last_played AS lastPlayed,
+	t.added_at AS addedAt
 `;
 
 // Parse concurrency and upsert batch size for scans.
@@ -239,15 +251,38 @@ export class Library extends EventEmitter {
 		);
 	}
 
-	mostPlayed(_window = 'all') {
-		// v1 ships all-time only (the year window is a UI toggle follow-up);
-		// the plays log already powers it when that lands.
-		return this.#tracks(
-			'WHERE play_count > 0',
-			[],
-			'play_count DESC, last_played DESC',
-			200,
-		);
+	mostPlayed(window = 'all') {
+		// 'all' (and any unknown key) reads the denormalised counter; the
+		// time windows (issues/032) aggregate the plays log — plays for
+		// pruned files drop out of the inner join.
+		const now = Date.now();
+		const cutoff =
+			window === 'year'
+				? new Date(new Date(now).getFullYear(), 0, 1).getTime()
+				: window === '30d'
+					? now - 30 * 86400000
+					: window === '7d'
+						? now - 7 * 86400000
+						: null;
+		if (cutoff === null) {
+			return this.#tracks(
+				'WHERE t.play_count > 0',
+				[],
+				't.play_count DESC, t.last_played DESC',
+				200,
+			);
+		}
+		return this.db
+			.prepare(`
+				SELECT ${TRACK_COLUMNS}, COUNT(*) AS windowPlays
+				FROM plays p
+				JOIN tracks t ON t.path = p.path
+				WHERE p.played_at >= ?
+				GROUP BY t.path
+				ORDER BY windowPlays DESC, MAX(p.played_at) DESC
+				LIMIT 200
+			`)
+			.all(cutoff);
 	}
 
 	recentlyAdded(limit = 100) {
@@ -264,7 +299,7 @@ export class Library extends EventEmitter {
 	}
 
 	#tracks(where, params = [], order, limit) {
-		const parts = [`SELECT ${TRACK_COLUMNS} FROM tracks`];
+		const parts = [`SELECT ${TRACK_COLUMNS} FROM tracks t`];
 		if (where) parts.push(where);
 		parts.push(
 			`ORDER BY ${order ?? `album COLLATE NOCASE, CAST(track AS INTEGER), title COLLATE NOCASE`}`,
