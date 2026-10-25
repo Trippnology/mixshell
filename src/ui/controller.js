@@ -940,6 +940,19 @@ export function init(term, app, attachReady) {
 	});
 	player.on('metadataUpdate', handleMetadataUpdate);
 	player.on('muteChange', renderStatus);
+	// Playback failures skip the track and keep the app alive (issues/026);
+	// handleError stays wired only as the last-resort handler for
+	// non-playback faults.
+	player.on('trackError', (track, err) => {
+		DBG(`trackError: ${track?.name}: ${err?.message}`);
+		log(`Playback error (${track?.name}): ${err?.message}`);
+		showMessage(`Skipped unreadable: ${track?.name}`);
+	});
+	player.on('playbackStalled', (count) => {
+		DBG(`playbackStalled: ${count}`);
+		log(`${count} unreadable tracks — stopped`);
+		showMessage(`${count} unreadable tracks — stopped`);
+	});
 	player.on('error', handleError);
 	player.on('debug', log);
 

@@ -226,7 +226,9 @@ export class FFmpegEngine extends EventEmitter {
 		this.killed = false;
 		this.paused = false;
 		this.seekOffsetBytes = Math.round(seekSeconds * PCM_BYTES_PER_SECOND);
-		this._startPipeline();
+		// Pipeline failure (sink constructor throw) emits 'error' and aborts
+		// the track — no child is spawned for a pipeline that cannot play.
+		if (!this._startPipeline()) return;
 		this._spawnChild(seekSeconds);
 		this.playing = true;
 		if (paused) {
@@ -265,21 +267,31 @@ export class FFmpegEngine extends EventEmitter {
 		// Format is fixed by construction — announce once, before data.
 		this.emit('format', { float: false });
 
-		const SinkClass = this.SinkClass ?? loadSpeaker();
-		this.sink = new SinkClass({
-			channels: 2,
-			sampleRate: 44100,
-			bitDepth: 16,
-			signed: true,
-			...(process.env.MIXSHELL_AUDIO_DEVICE && {
-				device: process.env.MIXSHELL_AUDIO_DEVICE,
-			}),
-		});
+		// A synchronous constructor throw (speaker native binding failing to
+		// open a device, bad options) must not escape play() as an uncaught
+		// exception — route it through the same error event as every other
+		// sink failure (issues/026) so the track is skipped, not the app.
+		try {
+			const SinkClass = this.SinkClass ?? loadSpeaker();
+			this.sink = new SinkClass({
+				channels: 2,
+				sampleRate: 44100,
+				bitDepth: 16,
+				signed: true,
+				...(process.env.MIXSHELL_AUDIO_DEVICE && {
+					device: process.env.MIXSHELL_AUDIO_DEVICE,
+				}),
+			});
+		} catch (err) {
+			this.emit('error', err);
+			return false;
+		}
 		this.sink.on('error', (err) => {
 			if (!this.killed) {
 				this.emit('error', err);
 			}
 		});
+		return true;
 	}
 
 	_spawnChild(seekSeconds) {

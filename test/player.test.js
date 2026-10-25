@@ -34,6 +34,35 @@ function fakeEngine() {
 	return engine;
 }
 
+// Shared harness: Player + fake engine + queue of trackCount paths. The
+// overridden play() mirrors the real one — a started track is a playing one.
+function makePlayer(trackCount = 2, { repeat = false } = {}) {
+	const playlist = new Playlist();
+	playlist.repeat = repeat;
+	const player = new Player(playlist, makeConfig());
+	player.engine = fakeEngine();
+	player.bindEngine();
+
+	playlist.addMultiple(
+		Array.from(
+			{ length: trackCount },
+			(_, index) => `/music/track-${index}.mp3`,
+		),
+	);
+
+	let plays = 0;
+	player.play = () => {
+		plays++;
+		player.isPlaying = true;
+	};
+
+	return {
+		player,
+		playlist,
+		playCount: () => plays,
+	};
+}
+
 describe('Player', () => {
 	let player;
 
@@ -42,26 +71,9 @@ describe('Player', () => {
 	});
 
 	function setup(trackCount = 2) {
-		const playlist = new Playlist();
-		player = new Player(playlist, makeConfig());
-		player.engine = fakeEngine();
-		player.bindEngine();
-
-		const paths = Array.from(
-			{ length: trackCount },
-			(_, index) => `/music/track-${index}.mp3`,
-		);
-		playlist.addMultiple(paths);
-
-		let plays = 0;
-		player.play = () => {
-			plays++;
-		};
-
-		return {
-			playlist,
-			playCount: () => plays,
-		};
+		const made = makePlayer(trackCount);
+		player = made.player;
+		return made;
 	}
 
 	it('stops after the last track when repeat is off', () => {
@@ -149,6 +161,95 @@ describe('Player', () => {
 		assert.strictEqual(playCount(), 0);
 		assert.strictEqual(player.isPlaying, true);
 		assert.strictEqual(playlist.currentIndex, 0);
+	});
+});
+
+describe('Player error resilience (issues/026)', () => {
+	let player;
+
+	afterEach(() => {
+		player?.cleanup();
+	});
+
+	function setup(trackCount = 2, opts = {}) {
+		const made = makePlayer(trackCount, opts);
+		player = made.player;
+		return made;
+	}
+
+	it('emits trackError and advances when the engine errors mid-playback', () => {
+		const { playlist, playCount } = setup();
+		player.isPlaying = true;
+		const failures = [];
+		player.on('trackError', (track, err) => failures.push([track, err]));
+		const err = new Error('ffmpeg exited with code 1');
+
+		player.engine.emit('error', err);
+
+		assert.deepStrictEqual(failures, [[playlist.tracks[0], err]]);
+		assert.strictEqual(playlist.currentIndex, 1);
+		assert.strictEqual(playCount(), 1);
+	});
+
+	it('stops at the queue end when the last track fails with repeat off', () => {
+		const { playlist, playCount } = setup();
+		playlist.select(1);
+		player.isPlaying = true;
+
+		player.engine.emit('error', new Error('boom'));
+
+		assert.strictEqual(playCount(), 0);
+		assert.strictEqual(playlist.currentIndex, 1, 'no wrap');
+	});
+
+	it('stops with playbackStalled after every track failed consecutively', () => {
+		const { playCount } = setup(2, { repeat: true });
+		player.isPlaying = true;
+		const stalls = [];
+		player.on('playbackStalled', (count) => stalls.push(count));
+
+		player.engine.emit('error', new Error('boom'));
+		player.engine.emit('error', new Error('boom'));
+
+		assert.deepStrictEqual(stalls, [2]);
+		assert.strictEqual(playCount(), 1, 'no play after the stall');
+	});
+
+	it('a decoded track resets the failure chain', () => {
+		const { playCount } = setup();
+		player.isPlaying = true;
+		const stalls = [];
+		player.on('playbackStalled', (count) => stalls.push(count));
+
+		player.engine.emit('error', new Error('boom'));
+		player.engine.emit('pcmData', Buffer.alloc(2048)); // track 1 proves itself
+		player.engine.emit('error', new Error('boom'));
+
+		assert.deepStrictEqual(stalls, [], 'fresh chain, queue end reached');
+		assert.strictEqual(playCount(), 1);
+	});
+
+	it('does not auto-play when the engine errors while stopped', () => {
+		const { playlist, playCount } = setup();
+
+		player.engine.emit('error', new Error('boom'));
+
+		assert.strictEqual(playCount(), 0);
+		assert.strictEqual(playlist.currentIndex, 1, 'advance recorded');
+	});
+
+	it('a user-driven next() breaks the failure chain', () => {
+		const { playlist } = setup(2, { repeat: true });
+		player.isPlaying = true;
+		const stalls = [];
+		player.on('playbackStalled', (count) => stalls.push(count));
+
+		player.engine.emit('error', new Error('boom')); // failCount 1, advance
+		player.next(); // user intervention → failCount 0
+		player.engine.emit('error', new Error('boom')); // failCount 1 < 2 → advance
+
+		assert.deepStrictEqual(stalls, []);
+		assert.strictEqual(playlist.currentIndex, 1);
 	});
 });
 

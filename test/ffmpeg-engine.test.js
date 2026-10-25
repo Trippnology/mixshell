@@ -216,6 +216,25 @@ describe('ffmpeg engine', () => {
 			assert.deepStrictEqual(events, []);
 		});
 
+		it('routes a sink constructor throw through error instead of crashing (issues/026)', () => {
+			const engine = new FFmpegEngine({
+				spawnFn: () => fakeChild(),
+				Speaker: class {
+					constructor() {
+						throw new Error('no audio device');
+					}
+				},
+			});
+			const errors = [];
+			engine.on('error', (err) => errors.push(err));
+
+			engine.play({ path: 'a.mp3' });
+
+			assert.strictEqual(errors.length, 1);
+			assert.match(errors[0].message, /no audio device/);
+			assert.strictEqual(engine.playing, false, 'no pipeline half-built');
+		});
+
 		it('parses the Duration line into durationInfo', async () => {
 			const { engine, spawns } = makeEngine();
 			const durations = [];

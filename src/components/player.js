@@ -24,6 +24,10 @@ export class Player extends EventEmitter {
 		// track, applied on its first play — restoring never starts audio.
 		this.pendingResume = null;
 		this.volumeSaveTimer = null;
+		// Error resilience (issues/026): consecutive decode failures in one
+		// auto-advance chain. Reset on first engine data (a track that
+		// proved itself) and on user-driven track changes.
+		this.failCount = 0;
 
 		this.engine.setVolume(this.volume);
 
@@ -57,6 +61,11 @@ export class Player extends EventEmitter {
 	// stop()/play() cycles by construction.
 	bindEngine() {
 		this.engine.on('pcmData', (data) => {
+			// First decoded bytes: the child proved itself, so the track is
+			// readable — the failure chain ends here (issues/026). This is
+			// the reset anchor, not the 'play' event, which fires before the
+			// engine has produced anything.
+			this.failCount = 0;
 			if (this.analyzer) {
 				this.analyzer.process(data);
 			}
@@ -81,9 +90,11 @@ export class Player extends EventEmitter {
 				this.duration = seconds;
 			}
 		});
+		// Engine errors are playback failures, not process faults: report the
+		// track and advance, keeping the app alive (issues/026). The
+		// controller's last-resort handler only sees non-playback errors.
 		this.engine.on('error', (err) => {
-			this.emit('error', err);
-			this.stop();
+			this.skipFailed(err);
 		});
 		this.engine.on('debug', (msg) => this.emit('debug', msg));
 	}
@@ -128,8 +139,9 @@ export class Player extends EventEmitter {
 
 			this.emit('play', track, { resume: resumed });
 		} catch (error) {
-			this.emit('error', error);
-			this.stop();
+			// Metadata/decode failure is a bad track, not a dead app
+			// (issues/026) — skip it like any engine error.
+			this.skipFailed(error);
 		}
 	}
 
@@ -165,6 +177,9 @@ export class Player extends EventEmitter {
 	}
 
 	next() {
+		// User-driven skip: a fresh track selection ends any failure chain
+		// (issues/026) — "consecutive" counts only auto-advances.
+		this.failCount = 0;
 		const nextTrack = this.playlist.next();
 		if (nextTrack && this.isPlaying) {
 			this.stop();
@@ -173,9 +188,31 @@ export class Player extends EventEmitter {
 	}
 
 	previous() {
+		this.failCount = 0;
 		const previousTrack = this.playlist.previous();
 		if (previousTrack && this.isPlaying) {
 			this.stop();
+			this.play();
+		}
+	}
+
+	// A track failed to decode or play (issues/026): report it and advance
+	// exactly as if it had ended — repeat-off stops at the queue end, never
+	// wrapping. Consecutive failures across the whole queue stop playback
+	// with a count instead of cycling under repeat.
+	skipFailed(err) {
+		const track = this.playlist.current;
+		const wasPlaying = this.isPlaying;
+		this.stop();
+		this.failCount++;
+		this.emit('trackError', track, err);
+		const cap = this.playlist.length;
+		if (this.failCount >= cap) {
+			this.emit('playbackStalled', this.failCount);
+			return;
+		}
+		const nextTrack = this.playlist.next();
+		if (nextTrack && wasPlaying) {
 			this.play();
 		}
 	}
