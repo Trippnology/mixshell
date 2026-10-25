@@ -60,6 +60,8 @@ export const SMOOTHING_OPTIONS = [0.1, 0.3, 0.5, 0.7, 0.9];
 // Volume step is percent of full volume; seek step is seconds.
 export const VOLUME_STEP_OPTIONS = [1, 2, 5, 10];
 export const SEEK_STEP_OPTIONS = [5, 10, 15, 30];
+// Audio backends (issues/020/021); takes effect on the next play.
+export const AUDIO_ENGINES = ['ffmpeg', 'webaudio'];
 
 export const DEFAULT_CONFIG = {
 	mediaDirectory: process.env.HOME || process.env.USERPROFILE || '.',
@@ -68,7 +70,7 @@ export const DEFAULT_CONFIG = {
 	volume: 0.5,
 	volumeStep: 5,
 	seekStep: 5,
-	// Audio backend. Only 'ffmpeg' exists (issues/021 adds 'webaudio').
+	// Audio backend ('ffmpeg' | 'webaudio', issues/020/021).
 	audioEngine: 'ffmpeg',
 	visualizerMode: 'albumart', // bars, waveform, minimal, albumart
 	// Album art style: 'blocks' draws the bitmap on the cellgrid with the

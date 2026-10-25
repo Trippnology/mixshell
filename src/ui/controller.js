@@ -1,5 +1,6 @@
 import { saveSession } from '../components/session.js';
 import {
+	AUDIO_ENGINES,
 	FPS_OPTIONS,
 	KEYS,
 	SCREENS,
@@ -686,10 +687,8 @@ export function init(term, app, attachReady) {
 				break;
 			}
 			case 'audio_engine': {
-				// One engine until 021 adds 'webaudio' — restore the cycle then.
-				config.set('audioEngine', 'ffmpeg');
-				config.save();
-				showMessage('Audio Engine: ffmpeg (restart to apply)');
+				const v = config.cycle('audioEngine', AUDIO_ENGINES);
+				showMessage(`Audio Engine: ${v} (next play)`);
 				break;
 			}
 			case 'volume_step': {

@@ -38,9 +38,12 @@ export class AudioAnalyzer extends EventEmitter {
 		this.spectrumEnabled = true;
 
 		// The engine reports its PCM format ('format' event → setFormat)
-		// before the first data chunk; the ffmpeg engine fixes s16le by
-		// construction, so this default is now a constant of our pipeline.
+		// before the first data chunk; the ffmpeg engine fixes s16le/44100
+		// by construction, so this default is now a constant of our
+		// pipeline. The webaudio engine reports float32 and its actual
+		// context rate (issues/021).
 		this.detectedFormat = 'int16';
+		this.sampleRate = 44100;
 
 		this.updateQualitySettings();
 	}
@@ -48,8 +51,15 @@ export class AudioAnalyzer extends EventEmitter {
 	// Definitive format from the decoder's 'format' event. Heuristic
 	// byte-sniffing misdetected: int16 samples of some sines read as valid
 	// float32 (e.g. 0x3E803E80 ≈ 0.25), turning whole tracks into noise.
+	// An explicit sampleRate (webaudio, issues/021) feeds the ballistics
+	// time-normalization below; windows/sec = sampleRate / fftSize.
 	setFormat(format) {
 		this.detectedFormat = format?.float ? 'float32' : 'int16';
+		const rate = format?.sampleRate;
+		if (Number.isFinite(rate) && rate > 0 && rate !== this.sampleRate) {
+			this.sampleRate = rate;
+			this.updateQualitySettings();
+		}
 	}
 
 	setSpectrumEnabled(enabled) {
@@ -76,15 +86,17 @@ export class AudioAnalyzer extends EventEmitter {
 		this.smoothingFactor = this.config?.get('visualizerSmoothing') ?? 0.3;
 
 		// Time-normalized ballistics. The EMA steps once per completed
-		// window and windows/sec = 44100 / fftSize (engine output is fixed
-		// s16le stereo at 44100), so an unadjusted factor makes High's bars
-		// 8x slower in wall-clock terms than Low's (44100/256 ≈ 172
-		// windows/s vs 44100/2048 ≈ 21.5). Geometric compensation —
-		// f_eff = 1 - (1 - f)^scale with scale = fftSize/1024 — pins the
-		// time constant to the medium preset the smoothing setting was
-		// calibrated at: stepRate * ln(1 - f_eff) is then constant across
-		// fftSizes.
-		const scale = this.fftSize / 1024;
+		// window and windows/sec = sampleRate / fftSize (ffmpeg output is
+		// fixed s16le stereo at 44100; webaudio reports its actual context
+		// rate), so an unadjusted factor makes High's bars 8x slower in
+		// wall-clock terms than Low's (44100/256 ≈ 172 windows/s vs
+		// 44100/2048 ≈ 21.5). Geometric compensation —
+		// f_eff = 1 - (1 - f)^scale with scale = (sampleRate / 44100) *
+		// (fftSize / 1024) — pins the time constant to the medium preset at
+		// the reference rate the smoothing setting was calibrated at:
+		// stepRate * ln(1 - f_eff) is then constant across fftSizes and
+		// sample rates.
+		const scale = (this.sampleRate / 44100) * (this.fftSize / 1024);
 		this.attackFactor = 1 - (1 - this.smoothingFactor) ** scale;
 		this.releaseFactor = Math.min(
 			1,
@@ -245,6 +257,8 @@ export class AudioAnalyzer extends EventEmitter {
 		this.smoothedBins = new Array(this.numBins).fill(0);
 		this.smoothedAmplitude = 0;
 		this.detectedFormat = 'int16';
+		this.sampleRate = 44100;
+		this.updateQualitySettings();
 	}
 }
 

@@ -265,7 +265,9 @@ export class FFmpegEngine extends EventEmitter {
 		this.gain = new GainTransform(this.volume);
 
 		// Format is fixed by construction — announce once, before data.
-		this.emit('format', { float: false });
+		// sampleRate is explicit so the analyzer's ballistics
+		// normalization reads one way for both engines (issues/021).
+		this.emit('format', { float: false, sampleRate: 44100 });
 
 		// A synchronous constructor throw (speaker native binding failing to
 		// open a device, bad options) must not escape play() as an uncaught

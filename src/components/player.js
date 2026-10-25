@@ -8,7 +8,8 @@ export class Player extends EventEmitter {
 		super();
 		this.playlist = playlist;
 		this.config = config;
-		this.engine = createAudioEngine(config.get('audioEngine'));
+		this.engineName = config.get('audioEngine');
+		this.engine = createAudioEngine(this.engineName);
 		this.isPlaying = false;
 		this.isPaused = false;
 		this.volume = config.get('volume');
@@ -55,6 +56,26 @@ export class Player extends EventEmitter {
 				this.play();
 			}
 		});
+	}
+
+	// Rebuild the engine when the audioEngine config value changed since
+	// the current one was built (issues/021). Called from play() — a
+	// switch takes effect on the next play, never mid-track (a paused
+	// track keeps its engine until the next full play). The old engine is
+	// idle by then (play() never swaps while isPaused), so dropping its
+	// listeners cannot strand events.
+	ensureEngine() {
+		const name = this.config.get('audioEngine');
+		if (this.engineName === name) return;
+		this.stop();
+		this.engine.removeAllListeners();
+		this.engineName = name;
+		this.engine = createAudioEngine(name);
+		// Mute state rides the swap: the fresh engine must inherit the
+		// effective (post-mute) volume, not the persisted level.
+		this.engine.setVolume(this.muted ? 0 : this.volume);
+		this.bindEngine();
+		this.emit('debug', `Audio engine: ${name}`);
 	}
 
 	// One engine instance, reused across tracks: volume and wiring survive
@@ -111,6 +132,10 @@ export class Player extends EventEmitter {
 		if (this.isPaused) {
 			return this.resume();
 		}
+
+		// Engine switch lands here (issues/021): the paused-tracked early
+		// return above keeps a paused track on its own engine.
+		this.ensureEngine();
 
 		// Stop any current playback
 		this.stop();

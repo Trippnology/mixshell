@@ -40,7 +40,8 @@
 		"mocha": "11.8.0"
 	},
 	"optionalDependencies": {
-		"dbus-next": "0.10.2"
+		"dbus-next": "0.10.2",
+		"node-web-audio-api": "2.2.0"
 	},
 	"allowScripts": {
 		"@ffmpeg-installer/linux-x64@4.1.0": true,
