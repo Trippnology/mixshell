@@ -62,6 +62,10 @@ export class Config {
 					['audio_engine', `Audio Engine: ${this.get('audioEngine')}`],
 					['volume_step', `Volume Step: ${this.get('volumeStep')}%`],
 					['seek_step', `Seek Step: ${this.get('seekStep')}s`],
+					[
+						'playlist_save_format',
+						`Playlist Save Format: ${this.get('playlistSaveFormat')}`,
+					],
 				],
 			},
 			{

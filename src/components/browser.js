@@ -2,7 +2,7 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 
-import { isAudioFile } from '../constants.js';
+import { isAudioFile, isPlaylistFile } from '../constants.js';
 
 export class Browser extends EventEmitter {
 	constructor(initialDirectory) {
@@ -51,12 +51,16 @@ export class Browser extends EventEmitter {
 				const isDirectory = item.isDirectory();
 				const fullPath = path.join(dirPath, item.name);
 				const isAudio = !isDirectory && isAudioFile(item.name);
+				// Playlist containers (issues/028) are listed and loadable but
+				// never decode as audio.
+				const isPlaylist = !isDirectory && isPlaylistFile(item.name);
 
 				return {
 					name: item.name,
 					path: fullPath,
 					isDirectory,
 					isAudio,
+					isPlaylist,
 				};
 			});
 

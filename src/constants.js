@@ -49,10 +49,25 @@ export const AUDIO_EXTENSIONS = new Set([
 	'dsf',
 ]);
 
-export function isAudioFile(name) {
-	const ext = path.extname(name).slice(1).toLowerCase();
-	return AUDIO_EXTENSIONS.has(ext);
+export function extensionOf(name) {
+	return path.extname(name).slice(1).toLowerCase();
 }
+
+export function isAudioFile(name) {
+	return AUDIO_EXTENSIONS.has(extensionOf(name));
+}
+
+// Playlist *container* formats (issues/028) — deliberately separate from
+// AUDIO_EXTENSIONS, which gates decodeable audio. These are parse targets
+// for load/save, never playable files.
+export const PLAYLIST_EXTENSIONS = new Set(['m3u', 'm3u8', 'pls', 'json']);
+
+export function isPlaylistFile(name) {
+	return PLAYLIST_EXTENSIONS.has(extensionOf(name));
+}
+
+// Save formats offered in the UI (issues/028); JSON stays load-only.
+export const PLAYLIST_FORMAT_OPTIONS = ['m3u', 'pls'];
 
 // Settings-panel cycle options.
 export const FPS_OPTIONS = [5, 7, 10, 15, 30, 60];
@@ -88,6 +103,9 @@ export const DEFAULT_CONFIG = {
 	// a scan of them.
 	libraryDirs: [],
 	libraryScanOnStart: false,
+
+	// Playlist export container (issues/028): 'm3u' | 'pls'.
+	playlistSaveFormat: 'm3u',
 };
 
 // Luminance ramps, dark to bright, for the charset art modes. Block

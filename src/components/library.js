@@ -244,6 +244,10 @@ export class Library extends EventEmitter {
 			countForRoot: this.db.prepare(
 				"SELECT COUNT(*) AS n FROM tracks WHERE path LIKE ? ESCAPE '\\'",
 			),
+			// Export labels for playlist files (issues/028), one path each.
+			trackInfo: this.db.prepare(
+				'SELECT path, title, artist, duration FROM tracks WHERE path = ?',
+			),
 		};
 	}
 
@@ -531,6 +535,19 @@ export class Library extends EventEmitter {
 
 	count() {
 		return this.db.prepare('SELECT COUNT(*) AS n FROM tracks').get().n;
+	}
+
+	// Metadata for playlist export labels (issues/028): one row per known
+	// path, nothing for unscanned files — the caller falls back to the
+	// filename bootstrap. Path is the primary key, so per-path gets are
+	// index lookups; hundreds of entries stay sub-millisecond.
+	trackInfoByPaths(paths) {
+		const byPath = new Map();
+		for (const trackPath of paths) {
+			const row = this.stmts.trackInfo.get(trackPath);
+			if (row) byPath.set(row.path, row);
+		}
+		return byPath;
 	}
 
 	// Indexed tracks under a scan root. Prefix includes a trailing separator

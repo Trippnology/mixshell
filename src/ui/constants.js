@@ -49,6 +49,7 @@ export const tabShortcuts = (seekStep) => ({
 		['u/d', 'Move'],
 		['c', 'Clear'],
 		['w', 'Save'],
+		['o', 'Open'],
 		['r/h', 'Rep/Shuf'],
 	],
 	[SCREENS.LIBRARY]: [

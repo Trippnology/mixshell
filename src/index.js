@@ -13,6 +13,7 @@ import { restoreSession, saveSession } from './components/session.js';
 import { CONFIG_FILE, LIBRARY_DB_FILE, STATE_DIR } from './constants.js';
 import { startUI } from './ui/app.js';
 import { DBG } from './utils/debug.js';
+import { filterLoadable, readPlaylistFile } from './utils/playlistIO.js';
 
 // Initialize the program
 const program = new Command();
@@ -48,8 +49,20 @@ const player = new Player(playlist, config);
 // Load playlist if specified; otherwise restore the last session
 // (issues/027) — an explicit -p wins over the stored queue. Restore happens
 // before the UI inits so the playlist panel paints the restored queue.
+// Format sniffed by extension (issues/028); dead/foreign entries skip with
+// a count; loading never starts playback.
 if (options.playlist) {
-	playlist.load(options.playlist);
+	try {
+		const { tracks, skipped } = filterLoadable(
+			readPlaylistFile(options.playlist),
+		);
+		playlist.loadTracks(tracks);
+		if (skipped > 0)
+			DBG(`playlist load: skipped ${skipped} dead/foreign entries`);
+	} catch (error) {
+		DBG(`playlist load failed: ${error?.message ?? error}`);
+		console.error(`Error loading playlist: ${error.message}`);
+	}
 } else {
 	restoreSession({ player, playlist });
 }

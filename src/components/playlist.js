@@ -1,5 +1,4 @@
 import { EventEmitter } from 'node:events';
-import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
 
 import { isAudioFile } from '../constants.js';
@@ -59,31 +58,16 @@ export class Playlist extends EventEmitter {
 		this.emit('updated');
 	}
 
-	load(filePath) {
-		try {
-			if (existsSync(filePath)) {
-				const data = JSON.parse(readFileSync(filePath, 'utf8'));
-				this.tracks = data.tracks || [];
-				this.shuffleOrder = null;
-				if (this.shuffle) {
-					this.buildShuffleOrder();
-				}
-				this.emit('updated');
-			}
-		} catch (error) {
-			console.error('Error loading playlist:', error);
-		}
-	}
-
-	save(filePath) {
-		try {
-			writeFileSync(
-				filePath,
-				`${JSON.stringify({ tracks: this.tracks }, null, 2)}\n`,
-			);
-		} catch (error) {
-			console.error('Error saving playlist:', error);
-		}
+	// Queue loading (issues/028): replace the queue with prebuilt track
+	// objects ({path, name}) from the IO layer. "Open", not "merge" — and
+	// never starts playback; the cursor parks on track 1 and the user
+	// presses Enter/Space. Emits 'updated' only (not trackChanged) so the
+	// player stays quiet.
+	loadTracks(tracks) {
+		this.tracks = tracks;
+		this.currentIndex = tracks.length > 0 ? 0 : -1;
+		this.shuffleOrder = this.shuffle ? [...tracks] : null;
+		this.emit('updated');
 	}
 
 	add(filePath) {
