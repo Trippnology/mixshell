@@ -1,3 +1,12 @@
+import {
+	AUDIO_ENGINES,
+	FPS_OPTIONS,
+	PLAYLIST_FORMAT_OPTIONS,
+	SEEK_STEP_OPTIONS,
+	SMOOTHING_OPTIONS,
+	VOLUME_STEP_OPTIONS,
+} from '../constants.js';
+import { ART_STYLES, THEMES, VIZ_BARS } from './constants.js';
 import { createSubtabs } from './subtabs.js';
 
 // Settings panel (issues/024): the Library panel's sub-screen pattern
@@ -6,6 +15,9 @@ import { createSubtabs } from './subtabs.js';
 export function createSettingsPanel({
 	config,
 	library,
+	browser,
+	analyzer,
+	syncVizNeeds,
 	els,
 	el,
 	getCursor,
@@ -15,6 +27,9 @@ export function createSettingsPanel({
 	refreshShortcuts,
 	onScanError,
 	renderList,
+	applyTheme,
+	onArtStyleChanged,
+	startVisualizer,
 }) {
 	// Library Dirs drill level (issues/031): one level below the Library
 	// settings rows, mirroring the library panel's stack/cursor-restore
@@ -177,11 +192,104 @@ export function createSettingsPanel({
 		return false;
 	}
 
+	// Keyed on the selected row's path, not the positional index —
+	// positional cases break silently when rows reorder. View-key-only
+	// side effects (theme body class, art repaint) stay in the controller
+	// via the injected callbacks.
+	function applySelected() {
+		const path = selectedPath();
+		if (!path) return;
+		switch (path) {
+			case 'default_dir':
+				config.set('mediaDirectory', browser.currentDirectory);
+				config.save();
+				showMessage('Default directory set to current directory');
+				break;
+			case 'theme': {
+				const v = config.cycle('theme', THEMES);
+				applyTheme();
+				showMessage(`Theme: ${v}`);
+				break;
+			}
+			case 'audio_engine': {
+				const v = config.cycle('audioEngine', AUDIO_ENGINES);
+				showMessage(`Audio Engine: ${v} (next play)`);
+				break;
+			}
+			case 'volume_step': {
+				const v = config.cycle('volumeStep', VOLUME_STEP_OPTIONS);
+				showMessage(`Volume Step: ${v}%`);
+				break;
+			}
+			case 'seek_step': {
+				const v = config.cycle('seekStep', SEEK_STEP_OPTIONS);
+				refreshShortcuts();
+				showMessage(`Seek Step: ${v}s`);
+				break;
+			}
+			case 'playlist_save_format': {
+				const v = config.cycle('playlistSaveFormat', PLAYLIST_FORMAT_OPTIONS);
+				showMessage(`Playlist Save Format: ${v}`);
+				break;
+			}
+			case 'albumart_style': {
+				const v = config.cycle('albumArtStyle', ART_STYLES);
+				onArtStyleChanged();
+				showMessage(`Album Art Style: ${v}`);
+				break;
+			}
+			case 'visualizer_quality': {
+				const v = config.cycle('visualizerQuality', Object.keys(VIZ_BARS));
+				analyzer.updateQualitySettings();
+				syncVizNeeds();
+				showMessage(`Visualizer Quality: ${v}`);
+				break;
+			}
+			case 'visualizer_fps': {
+				const v = config.cycle('visualizerFPS', FPS_OPTIONS);
+				startVisualizer();
+				showMessage(`Visualizer FPS: ${v}`);
+				break;
+			}
+			case 'visualizer_smoothing': {
+				const v = config.cycle('visualizerSmoothing', SMOOTHING_OPTIONS);
+				analyzer.updateQualitySettings();
+				showMessage(`Visualizer Smoothing: ${v}`);
+				break;
+			}
+			case 'show_fps': {
+				const enabled = !config.get('showFPS');
+				config.set('showFPS', enabled);
+				config.save();
+				showMessage(`FPS Counter: ${enabled ? 'ON' : 'OFF'}`);
+				break;
+			}
+			case 'library_rescan': {
+				if (!library.isConfigured()) {
+					showMessage('No library dirs — press L in the browser first');
+					break;
+				}
+				rescanLibrary();
+				break;
+			}
+			case 'library_dirs':
+				descendIntoDirs();
+				break;
+			case 'library_scan_start': {
+				const enabled = !config.get('libraryScanOnStart');
+				config.set('libraryScanOnStart', enabled);
+				config.save();
+				showMessage(`Scan on Start: ${enabled ? 'ON' : 'OFF'}`);
+				break;
+			}
+		}
+	}
+
 	return {
 		render,
 		rows,
-		// Path of the row under the cursor — applySetting keys on it. Undefined
-		// while drilled: root rows are not settings paths.
+		// Path of the row under the cursor — applySelected keys on it.
+		// Undefined while drilled: root rows are not settings paths.
 		selectedPath: () =>
 			drill.active ? undefined : activeView().rows[getCursor()]?.[0],
 		cycleView: (delta) => subtabs.cycle(delta),
@@ -191,5 +299,6 @@ export function createSettingsPanel({
 		openDirEntry,
 		removeSelected,
 		confirmKey,
+		applySelected,
 	};
 }

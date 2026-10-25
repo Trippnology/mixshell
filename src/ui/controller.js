@@ -1,30 +1,10 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
-import path from 'node:path';
-
 import { saveSession } from '../components/session.js';
-import {
-	AUDIO_ENGINES,
-	extensionOf,
-	FPS_OPTIONS,
-	KEYS,
-	PLAYLIST_FORMAT_OPTIONS,
-	SCREENS,
-	SEEK_STEP_OPTIONS,
-	SMOOTHING_OPTIONS,
-	VOLUME_STEP_OPTIONS,
-} from '../constants.js';
+import { KEYS, SCREENS } from '../constants.js';
 import { AudioAnalyzer } from '../utils/audioAnalyzer.js';
 import { DBG } from '../utils/debug.js';
 import { formatTime } from '../utils/format.js';
-import {
-	filterLoadable,
-	readPlaylistFile,
-	serializeM3u,
-	serializePls,
-} from '../utils/playlistIO.js';
 import { createArtPane } from './artPane.js';
 import {
-	ART_STYLES,
 	GLOBAL_SHORTCUTS,
 	SETTINGS_DIR_SHORTCUTS,
 	TABS,
@@ -36,18 +16,9 @@ import {
 import { makeEl } from './dom.js';
 import { createLibraryPanel } from './libraryPanel.js';
 import { createListView } from './listView.js';
+import { createPlaylistPanel } from './playlistPanel.js';
 import { createSettingsPanel } from './settingsPanel.js';
 import { Visualizer } from './visualizer.js';
-
-// Keys the playlist save prompt swallows without acting — they would
-// otherwise drive list navigation / tab switching mid-edit. Left/Right/
-// Home/End are NOT here: the prompt's cursor consumes them.
-const PROMPT_PARKED_KEYS = new Set([
-	'ArrowUp',
-	'ArrowDown',
-	'PageUp',
-	'PageDown',
-]);
 
 export function init(term, app, attachReady) {
 	const { document } = term;
@@ -99,9 +70,6 @@ export function init(term, app, attachReady) {
 		currentTime: 0,
 		duration: 0,
 		debugMessages: [],
-		// Playlist save prompt (issues/028): null or { text } — while set,
-		// printable keys edit the target path instead of firing shortcuts.
-		savePrompt: null,
 		toastTimer: null,
 		vizInterval: null,
 		vizHandler: null,
@@ -274,6 +242,9 @@ export function init(term, app, attachReady) {
 	const settingsPanel = createSettingsPanel({
 		config,
 		library,
+		browser,
+		analyzer,
+		syncVizNeeds,
 		els,
 		el,
 		getCursor: () => cursor(),
@@ -283,6 +254,25 @@ export function init(term, app, attachReady) {
 		refreshShortcuts: () => renderShortcuts(),
 		onScanError: handleError,
 		renderList: listView.render,
+		applyTheme,
+		onArtStyleChanged: () => {
+			if (vizMode() === 'albumart' && state.currentSong?.images?.length) {
+				artPane.renderArt(state.currentSong);
+			}
+		},
+		startVisualizer,
+	});
+
+	// --- Playlist panel -----------------------------------------------------------
+	// Save prompt + open flow (issues/028) live in playlistPanel.js; the
+	// controller renders the prompt line and routes keys through the panel.
+	const playlistPanel = createPlaylistPanel({
+		playlist,
+		library,
+		browser,
+		config,
+		showMessage,
+		switchTab,
 	});
 
 	// Terminal cell aspect (0.2.1 measureCell — issues/018 resolution):
@@ -457,8 +447,9 @@ export function init(term, app, attachReady) {
 	}
 
 	function renderPlaylist() {
-		if (state.savePrompt) {
-			const { text, pos } = state.savePrompt;
+		const prompt = playlistPanel.getPrompt();
+		if (prompt) {
+			const { text, pos } = prompt;
 			els.playlistInfo.textContent = `Save playlist (Enter: save · Esc: cancel): ${text.slice(0, pos)}▌${text.slice(pos)}`;
 		} else {
 			els.playlistInfo.textContent =
@@ -486,8 +477,8 @@ export function init(term, app, attachReady) {
 	function switchTab(name) {
 		if (state.activeTab === name) return;
 		// Leaving the playlist tab cancels an open save prompt (issues/028).
-		if (state.activeTab === SCREENS.PLAYLIST && state.savePrompt) {
-			state.savePrompt = null;
+		if (state.activeTab === SCREENS.PLAYLIST) {
+			playlistPanel.cancelPrompt();
 		}
 		state.activeTab = name;
 		els.tabs.forEach((tab) => {
@@ -536,6 +527,8 @@ export function init(term, app, attachReady) {
 	}
 
 	function startVisualizer() {
+		// Paused/idle starts are no-ops (settings FPS row, event handlers).
+		if (!player.isPlaying || player.isPaused) return;
 		stopVisualizer();
 		if (vizMode() === 'albumart') return;
 
@@ -631,7 +624,7 @@ export function init(term, app, attachReady) {
 	function openBrowserEntry() {
 		const selected = browser.getSelected();
 		if (selected?.isPlaylist) {
-			openPlaylistFile(selected.path);
+			playlistPanel.openFile(selected.path);
 			return;
 		}
 		const result = browser.openSelected();
@@ -702,148 +695,6 @@ export function init(term, app, attachReady) {
 		}
 	}
 
-	// --- Playlist file I/O (issues/028) ---------------------------------------
-
-	// YYYYMMDD-HHMMSS — unique, sortable, no metadata dependency.
-	function timestampSlug() {
-		const pad = (n) => String(n).padStart(2, '0');
-		const now = new Date();
-		return `${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
-	}
-
-	function saveFormat() {
-		const format = config.get('playlistSaveFormat');
-		return PLAYLIST_FORMAT_OPTIONS.includes(format) ? format : 'm3u';
-	}
-
-	// `w` opens the save prompt pre-filled with the browsed directory; Enter
-	// commits, Esc cancels. Editing mirrors the library search input mode,
-	// plus a cursor so the pre-filled path can be edited in place.
-	function startSavePrompt() {
-		if (playlist.isEmpty) {
-			showMessage('Playlist is empty — nothing to save');
-			return;
-		}
-		const text = path.join(
-			browser.currentDirectory,
-			`playlist-${timestampSlug()}.${saveFormat()}`,
-		);
-		state.savePrompt = { text, pos: text.length };
-		render();
-	}
-
-	function commitSavePrompt() {
-		const target = state.savePrompt.text.trim();
-		state.savePrompt = null;
-		if (!target) {
-			showMessage('Save cancelled');
-			return;
-		}
-		const format = saveFormat();
-		const filePath =
-			extensionOf(target) === format ? target : `${target}.${format}`;
-		try {
-			const baseDir = path.dirname(filePath);
-			mkdirSync(baseDir, { recursive: true });
-			const lookup = library.trackInfoByPaths(
-				playlist.tracks.map((track) => track.path),
-			);
-			const serialize = format === 'pls' ? serializePls : serializeM3u;
-			writeFileSync(filePath, serialize(playlist.tracks, { baseDir, lookup }));
-			DBG(`playlist saved: ${filePath} (${playlist.length} tracks, ${format})`);
-			showMessage(`Saved ${playlist.length} tracks → ${filePath}`);
-		} catch (error) {
-			DBG(`playlist save failed: ${error?.message ?? error}`);
-			showMessage(`Save failed: ${error.message}`);
-		}
-	}
-
-	// Key capture for the save prompt. Returns true when consumed; run
-	// before every other handler so filenames can contain q/w/s/d etc.
-	// The prompt owns a cursor (state.savePrompt.pos): Left/Right move it,
-	// Backspace/Delete edit around it, Home/End jump.
-	function savePromptKey(e) {
-		const key = e.key;
-		const prompt = state.savePrompt;
-		if (key === 'Enter') {
-			commitSavePrompt();
-			return true;
-		}
-		if (key === 'Escape') {
-			state.savePrompt = null;
-			showMessage('Save cancelled');
-			return true;
-		}
-		if (key === 'Backspace') {
-			if (prompt.pos > 0) {
-				prompt.text =
-					prompt.text.slice(0, prompt.pos - 1) + prompt.text.slice(prompt.pos);
-				prompt.pos--;
-			}
-			return true;
-		}
-		if (key === 'Delete') {
-			if (prompt.pos < prompt.text.length) {
-				prompt.text =
-					prompt.text.slice(0, prompt.pos) + prompt.text.slice(prompt.pos + 1);
-			}
-			return true;
-		}
-		if (key === 'ArrowLeft') {
-			prompt.pos = Math.max(0, prompt.pos - 1);
-			return true;
-		}
-		if (key === 'ArrowRight') {
-			prompt.pos = Math.min(prompt.text.length, prompt.pos + 1);
-			return true;
-		}
-		if (key === 'Home') {
-			prompt.pos = 0;
-			return true;
-		}
-		if (key === 'End') {
-			prompt.pos = prompt.text.length;
-			return true;
-		}
-		// Park the rest of the navigation keys so the list stays quiet.
-		if (PROMPT_PARKED_KEYS.has(key)) return true;
-		if (key.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
-			prompt.text =
-				prompt.text.slice(0, prompt.pos) + key + prompt.text.slice(prompt.pos);
-			prompt.pos++;
-			return true;
-		}
-		return false;
-	}
-
-	// `o` opens the picker: the browser tab, wherever the user left it —
-	// playlist files are visible (≡) and Enter loads them from any
-	// directory (issues/028). Save defaults to the same browsed directory.
-	// Re-read the listing first: a playlist written since the last
-	// loadDirectory (e.g. by `w` moments ago) is not in stale entries.
-	function openPlaylistBrowser() {
-		browser.loadDirectory(browser.currentDirectory, true);
-		switchTab(SCREENS.BROWSER);
-	}
-
-	// Open = replace the queue, park the cursor on track 1, never autoplay.
-	// Missing/foreign entries skip with a count instead of failing.
-	function openPlaylistFile(filePath) {
-		try {
-			const entries = readPlaylistFile(filePath);
-			const { tracks, skipped } = filterLoadable(entries);
-			playlist.loadTracks(tracks);
-			const skippedNote = skipped > 0 ? `, skipped ${skipped}` : '';
-			DBG(
-				`playlist loaded: ${filePath} (${tracks.length} tracks${skippedNote})`,
-			);
-			showMessage(`Loaded ${tracks.length} tracks${skippedNote}`);
-		} catch (error) {
-			DBG(`playlist load failed: ${error?.message ?? error}`);
-			showMessage(`Load failed: ${error.message}`);
-		}
-	}
-
 	function moveTrack(delta) {
 		const index = cursor();
 		if (delta < 0 && index > 0) {
@@ -852,107 +703,6 @@ export function init(term, app, attachReady) {
 		} else if (delta > 0 && index >= 0 && index < playlist.length - 1) {
 			playlist.moveDown(index);
 			setCursor(index + 1);
-		}
-	}
-
-	// Keyed on the selected settings row's path (settingsPanel resolves it
-	// through the active sub-screen), not the positional index — positional
-	// cases break silently when rows reorder.
-	function applySetting() {
-		const path = settingsPanel.selectedPath();
-		if (!path) return;
-		switch (path) {
-			case 'default_dir':
-				config.set('mediaDirectory', browser.currentDirectory);
-				config.save();
-				showMessage('Default directory set to current directory');
-				break;
-			case 'theme': {
-				const v = config.cycle('theme', THEMES);
-				applyTheme();
-				showMessage(`Theme: ${v}`);
-				break;
-			}
-			case 'audio_engine': {
-				const v = config.cycle('audioEngine', AUDIO_ENGINES);
-				showMessage(`Audio Engine: ${v} (next play)`);
-				break;
-			}
-			case 'volume_step': {
-				const v = config.cycle('volumeStep', VOLUME_STEP_OPTIONS);
-				showMessage(`Volume Step: ${v}%`);
-				break;
-			}
-			case 'seek_step': {
-				const v = config.cycle('seekStep', SEEK_STEP_OPTIONS);
-				renderShortcuts();
-				showMessage(`Seek Step: ${v}s`);
-				break;
-			}
-			case 'playlist_save_format': {
-				const v = config.cycle('playlistSaveFormat', PLAYLIST_FORMAT_OPTIONS);
-				showMessage(`Playlist Save Format: ${v}`);
-				break;
-			}
-			case 'albumart_style': {
-				const v = config.cycle('albumArtStyle', ART_STYLES);
-				if (vizMode() === 'albumart' && state.currentSong?.images?.length) {
-					artPane.renderArt(state.currentSong);
-				}
-				showMessage(`Album Art Style: ${v}`);
-				break;
-			}
-			case 'visualizer_quality': {
-				const v = config.cycle('visualizerQuality', Object.keys(VIZ_BARS));
-				analyzer.updateQualitySettings();
-				syncVizNeeds();
-				showMessage(`Visualizer Quality: ${v}`);
-				break;
-			}
-			case 'visualizer_fps': {
-				const v = config.cycle('visualizerFPS', FPS_OPTIONS);
-				if (player.isPlaying && !player.isPaused) {
-					startVisualizer();
-				}
-				showMessage(`Visualizer FPS: ${v}`);
-				break;
-			}
-			case 'visualizer_smoothing': {
-				const v = config.cycle('visualizerSmoothing', SMOOTHING_OPTIONS);
-				analyzer.updateQualitySettings();
-				showMessage(`Visualizer Smoothing: ${v}`);
-				break;
-			}
-			case 'show_fps': {
-				const enabled = !config.get('showFPS');
-				config.set('showFPS', enabled);
-				config.save();
-				showMessage(`FPS Counter: ${enabled ? 'ON' : 'OFF'}`);
-				break;
-			}
-			case 'library_rescan': {
-				if (!library.isConfigured()) {
-					showMessage('No library dirs — press L in the browser first');
-					break;
-				}
-				if (library.scanning) {
-					showMessage('Scan already running');
-					break;
-				}
-				showMessage('Scanning library…');
-				library.scan().catch(handleError);
-				break;
-			}
-			case 'library_dirs':
-				settingsPanel.descendIntoDirs();
-				break;
-			case 'library_scan_start': {
-				const enabled = !config.get('libraryScanOnStart');
-				config.set('libraryScanOnStart', enabled);
-				config.save();
-				showMessage(`Scan on Start: ${enabled ? 'ON' : 'OFF'}`);
-				break;
-			}
 		}
 	}
 
@@ -1000,12 +750,11 @@ export function init(term, app, attachReady) {
 		}
 
 		// Playlist save prompt (issues/028): consumes everything so the
-		// typed path can contain shortcut keys (q, w, s, digits…).
-		if (state.activeTab === SCREENS.PLAYLIST && state.savePrompt) {
-			if (savePromptKey(e)) {
-				render();
-				return;
-			}
+		// typed path can contain shortcut keys (q, w, s, digits…). key()
+		// is false when no prompt is open.
+		if (state.activeTab === SCREENS.PLAYLIST && playlistPanel.key(e)) {
+			render();
+			return;
 		}
 
 		if (key >= '1' && key <= '6') {
@@ -1087,8 +836,8 @@ export function init(term, app, attachReady) {
 				else if (key === 'u') moveTrack(-1);
 				else if (key === 'd') moveTrack(1);
 				else if (key === 'c') playlist.clear();
-				else if (key === 'w') startSavePrompt();
-				else if (key === 'o') openPlaylistBrowser();
+				else if (key === 'w') playlistPanel.startSavePrompt();
+				else if (key === 'o') playlistPanel.openBrowser();
 				else if (key === 'r') playlist.toggleRepeat();
 				else if (key === 'h') playlist.toggleShuffle();
 				break;
@@ -1111,7 +860,7 @@ export function init(term, app, attachReady) {
 				else if (key === ']') settingsPanel.cycleView(1);
 				else if (key === KEYS.SELECT && settingsPanel.isDrilled())
 					settingsPanel.openDirEntry();
-				else if (key === KEYS.SELECT) applySetting();
+				else if (key === KEYS.SELECT) settingsPanel.applySelected();
 				else if (key === KEYS.NAVIGATE_LEFT) settingsPanel.ascend();
 				else if (key === KEYS.DELETE) settingsPanel.removeSelected();
 				break;
