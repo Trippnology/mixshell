@@ -913,7 +913,10 @@ export function init(term, app, attachReady) {
 		showMessage(`${count} unreadable tracks — stopped`);
 	});
 	player.on('error', handleError);
-	player.on('debug', log);
+	// Engine/player debug chatter (spawn lines, format, sync-lead
+	// estimates, viz pool stats) goes to the debug file only — the footer
+	// is for user-visible status.
+	player.on('debug', (msg) => DBG(msg));
 
 	library.on('scanProgress', (done, total) => {
 		showMessage(`Scanning library: ${done}/${total}`);

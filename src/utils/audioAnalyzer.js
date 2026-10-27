@@ -15,9 +15,16 @@ export const QUALITY_PRESETS = {
 const DEFAULT_FFT_SIZE = 1024; // 512 frequency bins
 
 export class AudioAnalyzer extends EventEmitter {
-	constructor(config) {
+	constructor(config, { now = Date.now } = {}) {
 		super();
 		this.config = config;
+		this._now = now;
+		// Wall-clock anchor for ballistics: smoothing steps are scaled by
+		// the time actually elapsed since the last chunk, not by chunk
+		// count — the analysis tap can deliver windows in lumps (the
+		// extractor paces emission against sink behavior), and per-window
+		// steps would turn each lump into one huge visual jump.
+		this._lastProcessAt = null;
 
 		this.fftSize = DEFAULT_FFT_SIZE;
 		this.numBins = this.fftSize / 2;
@@ -91,17 +98,22 @@ export class AudioAnalyzer extends EventEmitter {
 		// rate), so an unadjusted factor makes High's bars 8x slower in
 		// wall-clock terms than Low's (44100/256 ≈ 172 windows/s vs
 		// 44100/2048 ≈ 21.5). Geometric compensation —
-		// f_eff = 1 - (1 - f)^scale with scale = (sampleRate / 44100) *
-		// (fftSize / 1024) — pins the time constant to the medium preset at
-		// the reference rate the smoothing setting was calibrated at:
-		// stepRate * ln(1 - f_eff) is then constant across fftSizes and
-		// sample rates.
+		// f_eff = 1 - (1 - f)^(scale · dtSec · windows/sec) — pins the time
+		// constant to the medium preset at the reference rate the smoothing
+		// setting was calibrated at AND to wall time (process() supplies
+		// dtSec): stepRate · ln(1 - f_eff) is then constant across
+		// fftSizes, sample rates, and lumped vs even window arrival.
+		this._windowsPerSec = this.sampleRate / this.fftSize;
 		const scale = (this.sampleRate / 44100) * (this.fftSize / 1024);
-		this.attackFactor = 1 - (1 - this.smoothingFactor) ** scale;
-		this.releaseFactor = Math.min(
-			1,
-			1 - (1 - Math.min(1, this.smoothingFactor * 2)) ** scale,
-		);
+		this._ballisticScale = scale;
+		this._attackBase = this.smoothingFactor;
+		this._releaseBase = Math.min(1, this.smoothingFactor * 2);
+	}
+
+	// Ballistic factor for one smoothing step spanning dtSec of wall time.
+	_ballisticStep(base, dtSec) {
+		const exponent = this._ballisticScale * dtSec * this._windowsPerSec;
+		return 1 - (1 - base) ** exponent;
 	}
 
 	/**
@@ -112,21 +124,32 @@ export class AudioAnalyzer extends EventEmitter {
 		const samples = this.readSamples(chunk);
 		if (samples.length === 0) return;
 
+		// Wall time since the last chunk drives every smoothing step this
+		// call makes (see constructor). First call: one nominal window.
+		const now = this._now();
+		const dtSec =
+			this._lastProcessAt == null
+				? this.fftSize / this.sampleRate
+				: Math.min(0.5, Math.max(0, (now - this._lastProcessAt) / 1000));
+		this._lastProcessAt = now;
+
 		// Calculate amplitude (RMS)
-		this.calculateAmplitude(samples);
+		this.calculateAmplitude(samples, dtSec);
 
 		// Silent chunks (quiet passages / decoder padding) decay smoothly to
 		// zero instead of freezing the last analysis on screen. Bins fall
 		// faster than amplitude: log10 compression in the renderer makes
-		// slow bin decay read as bars stuck above the baseline.
+		// slow bin decay read as bars stuck above the baseline. Decay rates
+		// are wall-time normalized like the ballistics below.
 		const maxSample = maxAbs(samples);
 		if (maxSample < 0.01) {
 			if (this.spectrumEnabled) {
+				const decay = 0.5 ** (dtSec * this._windowsPerSec);
 				for (let i = 0; i < this.numBins; i++) {
-					this.smoothedBins[i] *= 0.5;
+					this.smoothedBins[i] *= decay;
 				}
 			}
-			this.smoothedAmplitude *= 0.8;
+			this.smoothedAmplitude *= 0.8 ** (dtSec * this._windowsPerSec);
 			this.emitAnalysis();
 			return;
 		}
@@ -136,13 +159,16 @@ export class AudioAnalyzer extends EventEmitter {
 			// ~0.4s per chunk, so consuming one window per call would
 			// analyse audio that is seconds stale and leave the buffer
 			// growing forever. The smoothing below integrates each window;
-			// we emit once per chunk with the freshest state.
+			// we emit once per chunk with the freshest state. The chunk's
+			// wall time is divided evenly across the windows analyzed, so a
+			// lump of N windows steps the ballistics exactly as much as N
+			// evenly spaced windows would.
 			for (
 				let offset = 0;
 				offset + this.fftSize <= samples.length;
 				offset += this.fftSize
 			) {
-				this.analyzeWindow(samples, offset);
+				this.analyzeWindow(samples, offset, dtSec);
 			}
 			// Carry the sub-window remainder across chunks
 			const start = samples.length - (samples.length % this.fftSize);
@@ -150,7 +176,7 @@ export class AudioAnalyzer extends EventEmitter {
 				this.buffer.push(samples[i]);
 			}
 			while (this.buffer.length >= this.fftSize) {
-				this.analyzeWindow(this.buffer, 0);
+				this.analyzeWindow(this.buffer, 0, dtSec);
 				this.buffer.splice(0, this.fftSize);
 			}
 		}
@@ -158,8 +184,11 @@ export class AudioAnalyzer extends EventEmitter {
 	}
 
 	// One FFT over samples[offset, offset + fftSize): mean removal kills the
-	// DC offset, the Hann window controls spectral leakage.
-	analyzeWindow(samples, offset) {
+	// DC offset, the Hann window controls spectral leakage. dtSec is this
+	// window's share of the chunk's wall time.
+	analyzeWindow(samples, offset, dtSec) {
+		const attack = this._ballisticStep(this._attackBase, dtSec);
+		const release = this._ballisticStep(this._releaseBase, dtSec);
 		const windowed = new Array(this.fftSize);
 		let mean = 0;
 		for (let i = 0; i < this.fftSize; i++) {
@@ -183,10 +212,7 @@ export class AudioAnalyzer extends EventEmitter {
 			const re = this.fftOutput[i * 2];
 			const im = this.fftOutput[i * 2 + 1];
 			const magnitude = Math.sqrt(re * re + im * im) / this.fftSize;
-			const factor =
-				magnitude > this.smoothedBins[i]
-					? this.attackFactor
-					: this.releaseFactor;
+			const factor = magnitude > this.smoothedBins[i] ? attack : release;
 			const smoothed = this.smoothedBins[i] * (1 - factor) + magnitude * factor;
 			this.smoothedBins[i] = Number.isFinite(smoothed) ? smoothed : 0;
 		}
@@ -223,7 +249,7 @@ export class AudioAnalyzer extends EventEmitter {
 		return samples;
 	}
 
-	calculateAmplitude(samples) {
+	calculateAmplitude(samples, dtSec) {
 		if (samples.length === 0) return;
 
 		// Calculate RMS amplitude
@@ -238,15 +264,15 @@ export class AudioAnalyzer extends EventEmitter {
 		// Scale and clamp amplitude
 		const normalizedAmplitude = Math.min(rms * 15, 1);
 
-		// Smooth the amplitude with the same asymmetric ballistics as the
-		// bins (analyzeWindow): attack at the configured smoothing, release
-		// at twice the rate. Waveform and minimal render from this envelope,
-		// so symmetric smoothing here rounded off transients in those modes.
-		const release = Math.min(1, this.smoothingFactor * 2);
+		// Smooth the amplitude with the same asymmetric, wall-time
+		// normalized ballistics as the bins (analyzeWindow): attack at the
+		// configured smoothing, release at twice the rate. Waveform and
+		// minimal render from this envelope, so symmetric smoothing here
+		// rounded off transients in those modes.
 		const factor =
 			normalizedAmplitude > this.smoothedAmplitude
-				? this.smoothingFactor
-				: release;
+				? this._ballisticStep(this._attackBase, dtSec)
+				: this._ballisticStep(this._releaseBase, dtSec);
 		const smoothed =
 			this.smoothedAmplitude * (1 - factor) + normalizedAmplitude * factor;
 		this.smoothedAmplitude = Number.isFinite(smoothed) ? smoothed : 0;
@@ -258,6 +284,7 @@ export class AudioAnalyzer extends EventEmitter {
 		this.smoothedAmplitude = 0;
 		this.detectedFormat = 'int16';
 		this.sampleRate = 44100;
+		this._lastProcessAt = null;
 		this.updateQualitySettings();
 	}
 }

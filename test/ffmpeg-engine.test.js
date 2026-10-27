@@ -13,6 +13,19 @@ import {
 import { createAudioEngine } from '../src/engines/index.js';
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+// Controllable wall clock for the lead estimator — advance() stands in
+// for real playback time so tests stay instant and deterministic.
+function fakeClock(start = 1_000_000) {
+	let t = start;
+	return {
+		now: () => t,
+		advance: (ms) => {
+			t += ms;
+		},
+	};
+}
 
 function fakeChild() {
 	const child = new EventEmitter();
@@ -49,7 +62,7 @@ class FakeSink extends EventEmitter {
 	}
 }
 
-function makeEngine() {
+function makeEngine(clock) {
 	const spawns = [];
 	const engine = new FFmpegEngine({
 		spawnFn: (_path, args) => {
@@ -58,6 +71,7 @@ function makeEngine() {
 			return child;
 		},
 		Speaker: FakeSink,
+		...(clock && { now: clock.now }),
 	});
 	return { engine, spawns };
 }
@@ -135,6 +149,107 @@ describe('ffmpeg engine', () => {
 		});
 	});
 
+	describe('sink-lead sync', () => {
+		// Drive the estimator: τ≈4s EMA with a 24KB apply hysteresis needs
+		// a run of samples to move the learned value.
+		function sample(engine, times) {
+			for (let i = 0; i < times; i++) {
+				engine._sampleLead();
+			}
+		}
+
+		it('converges on the true lead (bytes pushed − wall-clock playing time)', async () => {
+			const clock = fakeClock();
+			const { engine, spawns } = makeEngine(clock);
+			engine.play({ path: 'a.mp3' });
+			clock.advance(5000); // 5s audible
+			spawns[0].child.stdout.write(Buffer.alloc(PCM_BYTES_PER_SECOND * 6));
+			await settle();
+			sample(engine, 80); // raw lead 1s; converges to within the 24KB
+			// apply hysteresis (~139ms) of the EMA's asymptote.
+			assert(Math.abs(engine.position - 5) < 0.15);
+			engine.stop();
+		});
+
+		it('gates samples on warmup so a filling sink reads no lead', async () => {
+			const clock = fakeClock();
+			const { engine, spawns } = makeEngine(clock);
+			engine.play({ path: 'a.mp3' });
+			clock.advance(1000); // < LEAD_WARMUP_MS
+			spawns[0].child.stdout.write(Buffer.alloc(PCM_BYTES_PER_SECOND * 2));
+			await settle();
+			sample(engine, 20);
+			assert.strictEqual(engine.leadBytes, 0);
+			engine.stop();
+		});
+
+		it('clamps the sample at zero when audio lags the clock', async () => {
+			const clock = fakeClock();
+			const { engine, spawns } = makeEngine(clock);
+			engine.play({ path: 'a.mp3' });
+			clock.advance(5000);
+			spawns[0].child.stdout.write(Buffer.alloc(PCM_BYTES_PER_SECOND));
+			await settle();
+			sample(engine, 40); // 1s pushed vs 5s played → raw −4s → clamped 0
+			assert.strictEqual(engine.leadBytes, 0);
+			assert.strictEqual(engine.position, 1);
+			engine.stop();
+		});
+
+		it('excludes paused wall time from the play clock', async () => {
+			const clock = fakeClock();
+			const { engine, spawns } = makeEngine(clock);
+			engine.play({ path: 'a.mp3' });
+			clock.advance(2000);
+			engine.pause();
+			clock.advance(3000); // paused — must not count
+			engine.resume();
+			clock.advance(1000);
+			spawns[0].child.stdout.write(Buffer.alloc(PCM_BYTES_PER_SECOND * 4));
+			await settle();
+			// 4s pushed vs 3s played → raw lead 1s. Had the paused 3s
+			// counted, the sample would clamp to 0 and stay there.
+			sample(engine, 80);
+			assert(engine.leadBytes > PCM_BYTES_PER_SECOND / 2);
+			engine.stop();
+		});
+
+		it('seeds the position correction across a seek respawn', async () => {
+			const clock = fakeClock();
+			const { engine, spawns } = makeEngine(clock);
+			engine.leadBytes = PCM_BYTES_PER_SECOND / 2; // learned earlier
+			engine.play({ path: 'a.mp3' });
+			await settle();
+			engine.seek(30);
+			spawns[1].child.stdout.write(Buffer.alloc(PCM_BYTES_PER_SECOND / 2));
+			await settle();
+			// 0.5s pushed − 0.5s lead = nothing audible past the target yet.
+			assert.strictEqual(engine.position, 30);
+			engine.stop();
+		});
+
+		it('clamps the corrected position at zero while the sink fills', () => {
+			const { engine } = makeEngine(fakeClock());
+			engine.leadBytes = PCM_BYTES_PER_SECOND;
+			engine.play({ path: 'a.mp3' });
+			assert.strictEqual(engine.position, 0, 'nothing audible yet');
+			engine.stop();
+		});
+
+		it('ramps a fresh pipeline at floor 0 even with a learned lead', async () => {
+			const clock = fakeClock();
+			const { engine, spawns } = makeEngine(clock);
+			engine.leadBytes = PCM_BYTES_PER_SECOND; // learned from earlier tracks
+			engine.play({ path: 'a.mp3' });
+			const slices = [];
+			engine.on('pcmData', (d) => slices.push(d.length));
+			spawns[0].child.stdout.write(Buffer.alloc(8192));
+			await sleep(60);
+			engine.stop();
+			assert(slices.length > 0, 'analysis gated until pool filled');
+		});
+	});
+
 	describe('seek respawn', () => {
 		it('kills the old child and respawns with -ss before -i', async () => {
 			const { engine, spawns } = makeEngine();
@@ -189,6 +304,37 @@ describe('ffmpeg engine', () => {
 			await settle();
 			spawns[0].child.emit('close', 0);
 			assert.strictEqual(ended, true);
+		});
+
+		it('delays ended by the learned lead so the tail plays out', async () => {
+			const { engine, spawns } = makeEngine();
+			let ended = false;
+			engine.on('ended', () => {
+				ended = true;
+			});
+			engine.leadBytes = Math.round(0.05 * PCM_BYTES_PER_SECOND); // 50ms tail
+			engine.play({ path: 'a.mp3' });
+			await settle();
+			spawns[0].child.emit('close', 0);
+			assert.strictEqual(ended, false, 'waiting out the sink tail');
+			await sleep(120);
+			assert.strictEqual(ended, true);
+		});
+
+		it('cancels a pending ended on stop', async () => {
+			const { engine, spawns } = makeEngine();
+			let ended = false;
+			engine.on('ended', () => {
+				ended = true;
+			});
+			engine.leadBytes = PCM_BYTES_PER_SECOND; // 1s tail
+			engine.play({ path: 'a.mp3' });
+			await settle();
+			spawns[0].child.emit('close', 0);
+			engine.stop();
+			assert.strictEqual(engine._endedTimer, null, 'timer torn down');
+			await sleep(60);
+			assert.strictEqual(ended, false);
 		});
 
 		it('maps a non-zero exit to error with the stderr tail', async () => {
@@ -332,20 +478,91 @@ describe('ffmpeg engine', () => {
 			assert.deepStrictEqual(slices, [2048, 2048, 2048, 2048]);
 		});
 
-		it('spreads a burst arrival over timer ticks instead of one emit', async () => {
+		it('paces a burst arrival by the due clock instead of avalanching', async () => {
 			const extractor = new AudioDataExtractor();
 			const stamps = [];
 			extractor.on('audioData', () => stamps.push(Date.now()));
 			for (let i = 0; i < 8; i++) {
 				extractor.write(Buffer.alloc(4096));
 			}
-			await sleep(250);
+			await sleep(300);
 			extractor.destroy();
+			// A sink with a deep queue accepts ~a second of audio per write;
+			// pacing by arrival admission would dump all 16 slices in one
+			// tick-avalanche (~1fps bars). The due clock spreads them at the
+			// realtime rate (~1 slice/tick, ≈200ms span).
 			assert.strictEqual(stamps.length, 16);
 			const span = stamps.at(-1) - stamps[0];
 			assert(
-				span >= 50,
-				`16 slices emitted within ${span}ms — no timer spread`,
+				span >= 80,
+				`16 slices emitted within ${span}ms — avalanche, not cadence`,
+			);
+		});
+
+		it('emits an exact contiguous prefix of the decoded stream', async () => {
+			const extractor = new AudioDataExtractor();
+			extractor.setLeadBytes(8192);
+			const emitted = [];
+			extractor.on('audioData', (d) => emitted.push(d));
+			const input = Buffer.alloc(96 * 1024);
+			for (let i = 0; i < input.length; i++) {
+				input[i] = i & 0xff;
+			}
+			// Bursty arrival, like ffmpeg's backpressure quanta.
+			for (let off = 0; off < input.length; off += 16 * 1024) {
+				extractor.write(input.subarray(off, off + 16 * 1024));
+			}
+			await sleep(300);
+			extractor.destroy();
+			const out = Buffer.concat(emitted);
+			assert(out.length > 8192, `only ${out.length} bytes emitted`);
+			assert(
+				out.equals(input.subarray(0, out.length)),
+				'analysis stream is not a contiguous prefix — seam',
+			);
+		});
+
+		it('does not truncate the pool when the lead shrinks', async () => {
+			const extractor = new AudioDataExtractor();
+			extractor.setLeadBytes(16 * 1024);
+			const emitted = [];
+			extractor.on('audioData', (d) => emitted.push(d));
+			const input = Buffer.alloc(48 * 1024);
+			for (let i = 0; i < input.length; i++) {
+				input[i] = i & 0xff;
+			}
+			extractor.write(input);
+			await sleep(40);
+			extractor.setLeadBytes(4096); // shrink mid-stream
+			await sleep(200);
+			extractor.destroy();
+			const out = Buffer.concat(emitted);
+			assert.ok(out.length > 0, 'nothing emitted');
+			assert(
+				out.equals(input.subarray(0, out.length)),
+				'shrink cut a seam into the analysis stream',
+			);
+		});
+
+		it('holds emission behind the lead depth, stalest bytes first', async () => {
+			const extractor = new AudioDataExtractor();
+			extractor.setLeadBytes(8192);
+			const slices = [];
+			const heads = [];
+			extractor.on('audioData', (d) => {
+				slices.push(d.length);
+				heads.push(d[0]);
+			});
+			extractor.write(Buffer.alloc(8192, 0xaa));
+			extractor.write(Buffer.alloc(4096, 0xbb));
+			await sleep(120);
+			extractor.destroy();
+			// Drainable while pending − 2048 ≥ 8192 → two 0xaa slices; the
+			// 0xbb tail stays un-analyzed as the lead pool.
+			assert.deepStrictEqual(slices, [2048, 2048]);
+			assert(
+				heads.every((b) => b === 0xaa),
+				'lead pool withheld',
 			);
 		});
 	});

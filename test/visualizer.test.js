@@ -24,6 +24,18 @@ const cfg = {
 	get: (k) => ({ visualizerQuality: 'medium', visualizerSmoothing: 0.3 })[k],
 };
 
+// Controllable clock: ballistics are wall-time normalized, so tests
+// advance simulated playback time per chunk.
+function fakeClock() {
+	let t = 1_000_000;
+	return {
+		now: () => t,
+		advance: (ms) => {
+			t += ms;
+		},
+	};
+}
+
 // int16 stereo PCM sub-chunk, mono downmixed by the analyzer
 function subChunk(signalFn) {
 	const buf = Buffer.alloc(SUB_CHUNK_SAMPLES * 4);
@@ -36,11 +48,13 @@ function subChunk(signalFn) {
 }
 
 function freshAnalyzer() {
-	return new AudioAnalyzer(cfg);
+	const clock = fakeClock();
+	const analyzer = new AudioAnalyzer(cfg, { now: clock.now });
+	return { analyzer, clock };
 }
 
 // Drive the analyzer for `ms` with a signal, return the last analysis
-function run(a, signalFn, ms) {
+function run(a, signalFn, ms, clock) {
 	let last = null;
 	const handler = (d) => {
 		last = d;
@@ -51,6 +65,7 @@ function run(a, signalFn, ms) {
 	for (let c = 0; c < chunks; c++) {
 		a.process(subChunk((n) => signalFn(t + n)));
 		t += SUB_CHUNK_SAMPLES;
+		clock.advance(SUB_CHUNK_MS);
 	}
 	a.off('analysis', handler);
 	return last;
@@ -113,11 +128,12 @@ describe('visualizer pipeline', () => {
 			for (let bar = 0; bar < NUM_BARS; bar++) {
 				const midBin = (edges[bar] + edges[bar + 1] - 1) / 2;
 				const freq = midBin * HZ_PER_BIN;
-				const a = freshAnalyzer();
+				const { analyzer, clock } = freshAnalyzer();
 				const last = run(
-					a,
+					analyzer,
 					(n) => 0.5 * Math.sin((2 * Math.PI * freq * n) / SR),
 					700,
+					clock,
 				);
 				const values = viz.barValues(last.frequencyBins, NUM_BARS);
 				const max = Math.max(...values);
@@ -131,8 +147,8 @@ describe('visualizer pipeline', () => {
 
 	describe('loud full-spectrum response', () => {
 		it('pushes bars to ≥ 70% without pinning', () => {
-			const a = freshAnalyzer();
-			const last = run(a, noise(1.0), 700);
+			const { analyzer, clock } = freshAnalyzer();
+			const last = run(analyzer, noise(1.0), 700, clock);
 			const values = viz.barValues(last.frequencyBins, NUM_BARS);
 			const max = Math.max(...values);
 			const pinned = values.filter((v) => v >= 0.999).length;
@@ -149,12 +165,13 @@ describe('visualizer pipeline', () => {
 
 	describe('transient response', () => {
 		it('lifts a bar to ≥ 50% within two windows (~46ms)', () => {
-			const a = freshAnalyzer();
-			run(a, () => 0, SUB_CHUNK_MS * 10);
+			const { analyzer, clock } = freshAnalyzer();
+			run(analyzer, () => 0, SUB_CHUNK_MS * 10, clock);
 			const last = run(
-				a,
+				analyzer,
 				(n) => 0.5 * Math.sin((2 * Math.PI * 440 * n) / SR),
 				SUB_CHUNK_MS * 2,
+				clock,
 			);
 			const values = viz.barValues(last.frequencyBins, NUM_BARS);
 			assert(
@@ -166,21 +183,23 @@ describe('visualizer pipeline', () => {
 
 	describe('decay', () => {
 		it('settles on a quiet passage within 200ms', () => {
-			const a = freshAnalyzer();
+			const { analyzer, clock } = freshAnalyzer();
 			const plateau = run(
-				a,
+				analyzer,
 				(n) => 0.5 * Math.sin((2 * Math.PI * 440 * n) / SR),
 				700,
+				clock,
 			);
 			const values = viz.barValues(plateau.frequencyBins, NUM_BARS);
 			const peakBar = values.indexOf(Math.max(...values));
 			// -20dB under log scaling lands at its own plateau, not near zero;
 			// measure convergence to the new level.
-			const q = freshAnalyzer();
+			const { analyzer: q, clock: qClock } = freshAnalyzer();
 			const quietSettled = run(
 				q,
 				(n) => 0.05 * Math.sin((2 * Math.PI * 440 * n) / SR),
 				700,
+				qClock,
 			);
 			const quietTarget = viz.barValues(quietSettled.frequencyBins, NUM_BARS)[
 				peakBar
@@ -190,7 +209,7 @@ describe('visualizer pipeline', () => {
 			let steps = 0;
 			let last;
 			while (steps < 40) {
-				last = run(a, quiet, SUB_CHUNK_MS * 4);
+				last = run(analyzer, quiet, SUB_CHUNK_MS * 4, clock);
 				steps += 4;
 				if (
 					viz.barValues(last.frequencyBins, NUM_BARS)[peakBar] <=
@@ -206,11 +225,12 @@ describe('visualizer pipeline', () => {
 		});
 
 		it('falls below 10% of plateau within 200ms on silence', () => {
-			const a = freshAnalyzer();
+			const { analyzer, clock } = freshAnalyzer();
 			const plateau = run(
-				a,
+				analyzer,
 				(n) => 0.5 * Math.sin((2 * Math.PI * 440 * n) / SR),
 				700,
+				clock,
 			);
 			const values = viz.barValues(plateau.frequencyBins, NUM_BARS);
 			const peakBar = values.indexOf(Math.max(...values));
@@ -219,7 +239,7 @@ describe('visualizer pipeline', () => {
 			let steps = 0;
 			let last;
 			while (steps < 40) {
-				last = run(a, () => 0, SUB_CHUNK_MS * 4);
+				last = run(analyzer, () => 0, SUB_CHUNK_MS * 4, clock);
 				steps += 4;
 				if (
 					viz.barValues(last.frequencyBins, NUM_BARS)[peakBar] <
@@ -237,23 +257,26 @@ describe('visualizer pipeline', () => {
 
 	describe('amplitude ballistics', () => {
 		it('releases twice as fast as it attacks', () => {
-			const a = freshAnalyzer();
+			const { analyzer, clock } = freshAnalyzer();
 			// One loud step from silence: attack covers `smoothing` of the gap
 			const rise = run(
-				a,
+				analyzer,
 				(n) => 0.5 * Math.sin((2 * Math.PI * 440 * n) / SR),
 				SUB_CHUNK_MS,
+				clock,
 			);
 			// Settle loud, then one quiet step: release covers 2× smoothing
 			const settled = run(
-				a,
+				analyzer,
 				(n) => 0.5 * Math.sin((2 * Math.PI * 440 * n) / SR),
 				700,
+				clock,
 			);
 			const fall = run(
-				a,
+				analyzer,
 				(n) => 0.05 * Math.sin((2 * Math.PI * 440 * n) / SR),
 				SUB_CHUNK_MS,
+				clock,
 			);
 			const riseGap = rise.amplitude / Math.max(1e-6, settled.amplitude);
 			// Release progress toward the quiet level, attack progress toward
@@ -368,18 +391,18 @@ describe('visualizer pipeline', () => {
 
 	describe('cadence', () => {
 		it('emits once per sub-chunk with a bounded buffer', () => {
-			const a = freshAnalyzer();
+			const { analyzer } = freshAnalyzer();
 			let emits = 0;
-			a.on('analysis', () => emits++);
+			analyzer.on('analysis', () => emits++);
 			for (let i = 0; i < 43; i++) {
-				a.process(
+				analyzer.process(
 					subChunk(
 						(n) => 0.4 * Math.sin((2 * Math.PI * 440 * (i * 1024 + n)) / SR),
 					),
 				);
 			}
 			assert.strictEqual(emits, 43);
-			assert(a.buffer.length < FFT, `buffer ${a.buffer.length}`);
+			assert(analyzer.buffer.length < FFT, `buffer ${analyzer.buffer.length}`);
 		});
 	});
 });

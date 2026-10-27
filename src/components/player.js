@@ -249,8 +249,11 @@ export class Player extends EventEmitter {
 		this.engine.seek(clamped);
 		// MPRIS needs the discontinuity signal (issues/029); the UI ignores it.
 		this.emit('seek', clamped);
-		// Immediate update so the display responds on the keypress.
-		this.emit('timeUpdate', this.engine.position, this.duration);
+		// Immediate update so the display responds on the keypress. The
+		// clamped target, not engine.position: right after the respawn the
+		// engine's position still sits below the target while the sink
+		// refills (the lead correction is already baked into it).
+		this.emit('timeUpdate', clamped, this.duration);
 	}
 
 	setVolume(level) {
