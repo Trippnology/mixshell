@@ -192,6 +192,12 @@ export function createSettingsPanel({
 		return false;
 	}
 
+	// Path of the row under the cursor — applySelected keys on it.
+	// Undefined while drilled: root rows are not settings paths.
+	function selectedPath() {
+		return drill.active ? undefined : activeView().rows[getCursor()]?.[0];
+	}
+
 	// Keyed on the selected row's path, not the positional index —
 	// positional cases break silently when rows reorder. View-key-only
 	// side effects (theme body class, art repaint) stay in the controller
@@ -288,10 +294,7 @@ export function createSettingsPanel({
 	return {
 		render,
 		rows,
-		// Path of the row under the cursor — applySelected keys on it.
-		// Undefined while drilled: root rows are not settings paths.
-		selectedPath: () =>
-			drill.active ? undefined : activeView().rows[getCursor()]?.[0],
+		selectedPath,
 		cycleView: (delta) => subtabs.cycle(delta),
 		descendIntoDirs,
 		ascend,
