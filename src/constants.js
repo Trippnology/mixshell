@@ -96,7 +96,7 @@ export const DEFAULT_CONFIG = {
 	// Phase 2.1: Performance settings for visualizer
 	visualizerQuality: 'medium', // 'low', 'medium', 'high' - controls FFT size and bar count
 	visualizerFPS: 30, // Frame rate: 5, 7, 10, 15, 30, or 60 FPS. 30 suits the ~43Hz spectrum refresh; 60 matches desktop monitors and feeds waveform/minimal off the ~86Hz analysis stream
-	visualizerSmoothing: 0.3, // Smoothing factor: 0.1 (less smooth) to 0.9 (more smooth)
+	visualizerSmoothing: 0.3, // Bar responsiveness: 0.1 (slow, very smooth) to 0.9 (instant)
 	showFPS: false, // FPS counter overlay on the visualizer canvas
 
 	// Media library (issues/023): scanned roots and whether startup triggers

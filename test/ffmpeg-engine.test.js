@@ -236,7 +236,7 @@ describe('ffmpeg engine', () => {
 			engine.stop();
 		});
 
-		it('ramps a fresh pipeline at floor 0 even with a learned lead', async () => {
+		it('reads immediately on a fresh pipeline regardless of a learned lead', async () => {
 			const clock = fakeClock();
 			const { engine, spawns } = makeEngine(clock);
 			engine.leadBytes = PCM_BYTES_PER_SECOND; // learned from earlier tracks
@@ -456,6 +456,19 @@ describe('ffmpeg engine', () => {
 	describe('AudioDataExtractor', () => {
 		const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
+		// Controllable wall clock for the read pointer — advance() stands
+		// in for playing time so tests call _drain() directly and stay
+		// instant and deterministic.
+		function tapClock(start = 50_000) {
+			let t = start;
+			return {
+				now: () => t,
+				advance: (ms) => {
+					t += ms;
+				},
+			};
+		}
+
 		it('passes audio chunks through unchanged', async () => {
 			const extractor = new AudioDataExtractor();
 			const received = [];
@@ -468,40 +481,93 @@ describe('ffmpeg engine', () => {
 			assert.ok(received[0].equals(chunk));
 		});
 
-		it('emits exactly-2048 analysis slices on the timer, remainder held', async () => {
-			const extractor = new AudioDataExtractor();
+		it('emits 2048-aligned reads at the wall-time position, remainder held', () => {
+			const clock = tapClock();
+			const extractor = new AudioDataExtractor({ now: clock.now });
 			const slices = [];
 			extractor.on('audioData', (d) => slices.push(d.length));
 			extractor.write(Buffer.alloc(4096 * 2 + 100));
-			await sleep(120);
+			clock.advance(12); // ~2117B audible → one 2048 grid step
+			extractor._drain();
+			clock.advance(12); // ~24ms total → 4096B read so far, +1 step
+			extractor._drain();
 			extractor.destroy();
-			assert.deepStrictEqual(slices, [2048, 2048, 2048, 2048]);
+			assert.deepStrictEqual(slices, [2048, 2048]);
 		});
 
-		it('paces a burst arrival by the due clock instead of avalanching', async () => {
-			const extractor = new AudioDataExtractor();
+		it('paces reads by the playing clock regardless of burst arrivals', () => {
+			const clock = tapClock();
+			const extractor = new AudioDataExtractor({ now: clock.now });
 			const stamps = [];
-			extractor.on('audioData', () => stamps.push(Date.now()));
+			extractor.on('audioData', () => stamps.push(clock.now()));
 			for (let i = 0; i < 8; i++) {
 				extractor.write(Buffer.alloc(4096));
 			}
-			await sleep(300);
+			// 32KB arrived at once; reads track wall time (~one slice per
+			// tick), so the last slice lands ~180ms into the stream — not
+			// in a per-arrival avalanche.
+			for (let i = 0; i < 25; i++) {
+				clock.advance(12);
+				extractor._drain();
+			}
 			extractor.destroy();
-			// A sink with a deep queue accepts ~a second of audio per write;
-			// pacing by arrival admission would dump all 16 slices in one
-			// tick-avalanche (~1fps bars). The due clock spreads them at the
-			// realtime rate (~1 slice/tick, ≈200ms span).
 			assert.strictEqual(stamps.length, 16);
-			const span = stamps.at(-1) - stamps[0];
 			assert(
-				span >= 80,
-				`16 slices emitted within ${span}ms — avalanche, not cadence`,
+				stamps.at(-1) - stamps[0] >= 80,
+				`16 slices read within ${stamps.at(-1) - stamps[0]}ms of stream time — avalanche, not cadence`,
+			);
+		});
+
+		it('reads at the audible position (playing wall time), not arrival time', () => {
+			const clock = tapClock();
+			const extractor = new AudioDataExtractor({ now: clock.now });
+			const slices = [];
+			extractor.on('audioData', (d) => slices.push(d));
+			extractor.write(Buffer.alloc(24 * 1024, 0xaa)); // one instant burst
+			clock.advance(40); // ~7056B audible
+			extractor._drain();
+			extractor.destroy();
+			// Only the audible prefix is read (on the 2048 grid), from the
+			// very start of the stream — sync needs no lead.
+			assert.strictEqual(slices.length, 1);
+			assert.strictEqual(slices[0].length, 6144);
+			assert.strictEqual(slices[0][0], 0xaa);
+		});
+
+		it('holds reads while paused and resumes with the clock', () => {
+			const clock = tapClock();
+			const extractor = new AudioDataExtractor({ now: clock.now });
+			const slices = [];
+			extractor.on('audioData', (d) => slices.push(d.length));
+			extractor.write(Buffer.alloc(16 * 1024));
+			extractor.hold();
+			clock.advance(100);
+			extractor._drain();
+			assert.deepStrictEqual(slices, [], 'no reads while paused');
+			extractor.resumeClock();
+			clock.advance(50); // 50ms audible → 8820B → 4 grid steps
+			extractor._drain();
+			extractor.destroy();
+			assert.deepStrictEqual(slices, [8192]);
+		});
+
+		it('bounds the pool when the read pointer stalls', () => {
+			const clock = tapClock();
+			const extractor = new AudioDataExtractor({ now: clock.now });
+			extractor.write(Buffer.alloc(1000)); // starts the clock
+			extractor.hold(); // pointer frozen
+			for (let i = 0; i < 5; i++) {
+				extractor.write(Buffer.alloc(PCM_BYTES_PER_SECOND)); // 5s arrives
+			}
+			extractor.destroy();
+			assert(
+				extractor._bytes <= PCM_BYTES_PER_SECOND * 3 + PCM_BYTES_PER_SECOND,
+				`pool ${extractor._bytes}B unbounded under a stalled pointer`,
 			);
 		});
 
 		it('emits an exact contiguous prefix of the decoded stream', async () => {
 			const extractor = new AudioDataExtractor();
-			extractor.setLeadBytes(8192);
 			const emitted = [];
 			extractor.on('audioData', (d) => emitted.push(d));
 			const input = Buffer.alloc(96 * 1024);
@@ -522,47 +588,28 @@ describe('ffmpeg engine', () => {
 			);
 		});
 
-		it('does not truncate the pool when the lead shrinks', async () => {
+		it('keeps the stream contiguous across arrival gaps and pool trims', async () => {
 			const extractor = new AudioDataExtractor();
-			extractor.setLeadBytes(16 * 1024);
 			const emitted = [];
 			extractor.on('audioData', (d) => emitted.push(d));
-			const input = Buffer.alloc(48 * 1024);
+			const input = Buffer.alloc(128 * 1024);
 			for (let i = 0; i < input.length; i++) {
 				input[i] = i & 0xff;
 			}
-			extractor.write(input);
-			await sleep(40);
-			extractor.setLeadBytes(4096); // shrink mid-stream
-			await sleep(200);
+			// The reader catches up during each gap and the next write
+			// trims the pool down to the read pointer — gathered reads
+			// must still stitch into one seamless prefix.
+			for (let off = 0; off < input.length; off += 32 * 1024) {
+				extractor.write(input.subarray(off, off + 32 * 1024));
+				await sleep(80);
+			}
+			await sleep(50);
 			extractor.destroy();
 			const out = Buffer.concat(emitted);
 			assert.ok(out.length > 0, 'nothing emitted');
 			assert(
 				out.equals(input.subarray(0, out.length)),
-				'shrink cut a seam into the analysis stream',
-			);
-		});
-
-		it('holds emission behind the lead depth, stalest bytes first', async () => {
-			const extractor = new AudioDataExtractor();
-			extractor.setLeadBytes(8192);
-			const slices = [];
-			const heads = [];
-			extractor.on('audioData', (d) => {
-				slices.push(d.length);
-				heads.push(d[0]);
-			});
-			extractor.write(Buffer.alloc(8192, 0xaa));
-			extractor.write(Buffer.alloc(4096, 0xbb));
-			await sleep(120);
-			extractor.destroy();
-			// Drainable while pending − 2048 ≥ 8192 → two 0xaa slices; the
-			// 0xbb tail stays un-analyzed as the lead pool.
-			assert.deepStrictEqual(slices, [2048, 2048]);
-			assert(
-				heads.every((b) => b === 0xaa),
-				'lead pool withheld',
+				'trim or an arrival gap cut a seam into the analysis stream',
 			);
 		});
 	});

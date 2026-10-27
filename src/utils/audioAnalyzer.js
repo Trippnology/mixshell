@@ -94,8 +94,8 @@ export class AudioAnalyzer extends EventEmitter {
 
 		// Time-normalized ballistics. The EMA steps once per completed
 		// window and windows/sec = sampleRate / fftSize (ffmpeg output is
-		// fixed s16le stereo at 44100; webaudio reports its actual context
-		// rate), so an unadjusted factor makes High's bars 8x slower in
+		// fixed s16le stereo at 44100; webaudio reports its actual
+		// context rate), so an unadjusted factor makes High's bars 8x slower in
 		// wall-clock terms than Low's (44100/256 ≈ 172 windows/s vs
 		// 44100/2048 ≈ 21.5). Geometric compensation —
 		// f_eff = 1 - (1 - f)^(scale · dtSec · windows/sec) — pins the time
@@ -106,8 +106,17 @@ export class AudioAnalyzer extends EventEmitter {
 		this._windowsPerSec = this.sampleRate / this.fftSize;
 		const scale = (this.sampleRate / 44100) * (this.fftSize / 1024);
 		this._ballisticScale = scale;
-		this._attackBase = this.smoothingFactor;
-		this._releaseBase = Math.min(1, this.smoothingFactor * 2);
+		// The smoothing setting maps onto responsiveness (higher =
+		// snappier): the tap reads at the audible position on a smooth
+		// timer (issues/034), so this factor engages on every window and
+		// the raw setting read sluggish at the default 0.3 (~140ms attack
+		// τ). ×2/×3 puts the default's attack τ ≈ 60ms; release stays
+		// faster than attack (≥1.5×, test-pinned) so bars punch up and
+		// fall cleanly. Capped at 0.95 — base 1 means zero integration
+		// (raw per-window magnitudes, flickery) and rides the 0 ** 0 = 1
+		// JS quirk on same-millisecond calls.
+		this._attackBase = Math.min(0.95, this.smoothingFactor * 2);
+		this._releaseBase = Math.min(0.95, this.smoothingFactor * 3);
 	}
 
 	// Ballistic factor for one smoothing step spanning dtSec of wall time.
@@ -153,22 +162,30 @@ export class AudioAnalyzer extends EventEmitter {
 			this.emitAnalysis();
 			return;
 		}
-
 		if (this.spectrumEnabled) {
 			// Analyze every full window in the chunk — the decoder hands us
 			// ~0.4s per chunk, so consuming one window per call would
 			// analyse audio that is seconds stale and leave the buffer
-			// growing forever. The smoothing below integrates each window;
-			// we emit once per chunk with the freshest state. The chunk's
-			// wall time is divided evenly across the windows analyzed, so a
-			// lump of N windows steps the ballistics exactly as much as N
-			// evenly spaced windows would.
+			// growing forever. The chunk's wall time is divided evenly
+			// across the windows analyzed (counted up front, remainder
+			// carry included), so a lump of N windows in one chunk steps
+			// the ballistics exactly as much as N evenly spaced windows
+			// would. The remainder carry is UNCONDITIONAL — it must
+			// accumulate across calls regardless of whether this chunk
+			// completed a window, or sub-window chunks never reach a full
+			// window and the FFT path goes silent (issues/034 freeze).
+			const totalWindows =
+				Math.floor(samples.length / this.fftSize) +
+				Math.floor(
+					(this.buffer.length + (samples.length % this.fftSize)) / this.fftSize,
+				);
+			const dtPerWindow = dtSec / Math.max(1, totalWindows);
 			for (
 				let offset = 0;
 				offset + this.fftSize <= samples.length;
 				offset += this.fftSize
 			) {
-				this.analyzeWindow(samples, offset, dtSec);
+				this.analyzeWindow(samples, offset, dtPerWindow);
 			}
 			// Carry the sub-window remainder across chunks
 			const start = samples.length - (samples.length % this.fftSize);
@@ -176,7 +193,7 @@ export class AudioAnalyzer extends EventEmitter {
 				this.buffer.push(samples[i]);
 			}
 			while (this.buffer.length >= this.fftSize) {
-				this.analyzeWindow(this.buffer, 0, dtSec);
+				this.analyzeWindow(this.buffer, 0, dtPerWindow);
 				this.buffer.splice(0, this.fftSize);
 			}
 		}
@@ -203,11 +220,11 @@ export class AudioAnalyzer extends EventEmitter {
 
 		// Magnitude of each frequency bin, normalized so a full-scale sine
 		// reads ~0.5 regardless of fftSize. Ballistics are asymmetric —
-		// attack uses the configured smoothing, release runs at twice the
-		// rate — so bars punch up with the music but fall fast enough to
-		// track it (log10 compression in the renderer makes symmetric decay
-		// read as sluggish). Both factors are time-normalized per
-		// fftSize in updateQualitySettings.
+		// attack uses the configured smoothing, release runs faster (see
+		// updateQualitySettings) — so bars punch up with the music but
+		// fall fast enough to track it (log10 compression in the renderer
+		// makes symmetric decay read as sluggish). Both factors are
+		// time-normalized per fftSize in updateQualitySettings.
 		for (let i = 0; i < this.numBins; i++) {
 			const re = this.fftOutput[i * 2];
 			const im = this.fftOutput[i * 2 + 1];
@@ -266,7 +283,7 @@ export class AudioAnalyzer extends EventEmitter {
 
 		// Smooth the amplitude with the same asymmetric, wall-time
 		// normalized ballistics as the bins (analyzeWindow): attack at the
-		// configured smoothing, release at twice the rate. Waveform and
+		// configured smoothing, release faster. Waveform and
 		// minimal render from this envelope, so symmetric smoothing here
 		// rounded off transients in those modes.
 		const factor =

@@ -17,6 +17,7 @@ export function createArtPane({ els, win, document, config, visualizer, log }) {
 	let vizKey = null;
 	const vizFrames = [];
 	let vizDrawMs = 0;
+	let vizDrawCalls = 0;
 
 	function getArtGrid() {
 		if (!artGrid) {
@@ -114,6 +115,12 @@ export function createArtPane({ els, win, document, config, visualizer, log }) {
 		// Mutual exclusion with a pending art paint: bumping the token
 		// orphans any in-flight renderArt callback.
 		artToken++;
+		vizDrawCalls++;
+		if (vizDrawCalls % 250 === 0) {
+			DBG(
+				`viz draw: calls=${vizDrawCalls} grid=${Boolean(artGrid)} box=${!els.artBox.classList.contains('hidden')}`,
+			);
+		}
 		// Every viz mode draws on the art canvas's cellgrid: cellgrid fills
 		// are direct cell writes, while a 2d fillRect rasterizes a
 		// full-canvas mask — 32+ bars at 1440p starved the event loop

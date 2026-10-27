@@ -41,44 +41,36 @@ export function buildFfmpegArgs(filePath, seekSeconds = 0) {
 // arrives in backpressure quanta — up to seconds of audio in one burst —
 // and slicing `audioData` synchronously in _transform made the analysis
 // cadence match the bursts (~2-3 visible bar updates/sec no matter the
-// render FPS). The audio path is a plain passthrough; analysis bytes
-// queue in a chunk deque (never concatenated — a lead-deep pool is
-// megabytes and per-chunk memcpy/GC stalls the drain timer) and a
-// wall-clock due gate paces emission: a slice is due every
-// ANALYSIS_SLICE_MS of PLAYING time, so ~86 evenly spaced updates/sec no
-// matter how lumpy the arrivals are (a sink with a ~1s queue accepts
-// about a second of audio per write — pacing by arrival admission turns
-// that into one avalanche of updates per second, reading as a ~1fps
-// visualizer). Two gates must pass: due (cadence) and the pool floor
-// (sync, below). DRAIN_MAX_SLICES bounds catch-up after event-loop
-// stalls. 2048 bytes is a multiple of every PCM stereo frame size (4 or
-// 8 bytes), so a slice never splits a sample pair.
+// render FPS). The audio path is a plain passthrough; analysis is
+// position-addressed (issues/034): a 12ms timer reads the stream at the
+// audible position, which is playing wall time by construction — the
+// sink queue (the engine's learned `leadBytes`) is exactly the amount by
+// which the arrival head runs ahead of the wall clock, so wall time in
+// stream coordinates IS what is audible now, no matter how burstily
+// bytes arrive. The pool (chunk deque, never concatenated) only has to
+// span the arrival head's lead over the read pointer; _trim drops what
+// the pointer has passed. Cadence is smooth by construction (gated by
+// nothing but the timer) and sync is exact by construction (device and
+// wall clocks share a rate; the ppm-level drift is invisible on bars).
+// 2048 bytes is a multiple of every PCM stereo frame size (4 or 8
+// bytes), so the read grid never splits a sample pair.
 const ANALYSIS_SLICE_BYTES = 2048;
 const ANALYSIS_SLICE_MS = 12;
-const ANALYSIS_MAX_PENDING = PCM_BYTES_PER_SECOND; // staleness cap beyond the lead
-// Per-tick emission bound. In queue-shrink phases the pool sits at the
-// floor and the due gate is slack (it banked credit while emission was
-// material-starved), so each arrival chunk would otherwise be admitted
-// in a single tick — 8-13 windows stepping the bars in one visible jump,
-// ~10 jumps/sec. Two slices per tick spreads a chunk across ~4-7 ticks,
-// roughly its own arrival interval, and still recovers a stalled event
-// loop fast enough (24ms of audio per tick).
-const DRAIN_MAX_SLICES = 2;
+// Memory bound, not a pacing gate: the pool normally holds only the
+// arrival head's lead over the read pointer (~LEAD_MAX_MS at worst); the
+// cap only matters if the pointer stalls (bars are cosmetic and must not
+// hold memory forever).
+const ANALYSIS_MAX_POOL_BYTES = PCM_BYTES_PER_SECOND * 3;
 
 // Sink-latency sync (issues: visualizer ~1s ahead of the audio). The
 // audible output lags the decode tap by everything buffered downstream —
 // stream pipe highWaterMarks, the speaker's queue, the device buffer —
 // which varies per machine/audio setup. The engine measures that lead
-// directly (raw byte position minus wall-clock playing time) and feeds it
-// back here: slices are only emitted once the pending pool exceeds the
-// lead depth, so the analysis stream trails decode by exactly the sink's
-// buffering and the bars line up with what is heard. A fresh pipeline
-// starts with a 0 floor and ramps there (immediate bars, sliding into
-// sync over the first ~lead seconds) instead of freezing until the pool
-// fills. A lead shrink never truncates the pool — the floor just lets the
-// drain catch down naturally; a truncation would cut a discontinuity into
-// the analysis stream (a broadband impulse reads as flat, equal-height
-// bars).
+// directly (raw byte position minus wall-clock playing time) and uses it
+// for the position clock and the 'ended' tail delay. The analysis tap
+// needs no correction: reading at playing wall time already reads what
+// is audible now, because the lead is by definition how far the arrival
+// head is ahead of the wall clock (issues/034).
 const LEAD_SAMPLE_MS = 250;
 const LEAD_WARMUP_MS = 1500;
 // τ ≈ 4s: heavy smoothing on purpose. The raw sample sawtooths with the
@@ -98,26 +90,24 @@ export class AudioDataExtractor extends Transform {
 		this._chunks = [];
 		this._bytes = 0;
 		this._timer = null;
-		this._leadBytes = 0;
 		this._now = now;
-		// Playing wall-clock accounting for the due gate: accumulates only
+		// Playing wall clock — the read pointer's drive. Accumulates only
 		// while unpaused (hold()/resumeClock() bracket engine pauses), so
-		// the cadence never runs ahead of what can be analyzed.
+		// reads never run ahead of what is audible.
 		this._accMs = 0;
 		this._startedAt = null;
-		this._emitted = 0;
+		// Stream-coordinate counters: _inBytes arrived, _readPtr handed to
+		// analysis. _readPtr is monotonic — lead moves and clock quirks
+		// can never make it regress (a regression would duplicate
+		// material; a skip just loses a few ms of bars). (Not `_read`:
+		// that name is stream-machinery internal.)
+		this._inBytes = 0;
+		this._readPtr = 0;
 		this._ticks = 0;
 	}
 
-	// New lead depth takes effect on the next drain; only an over-cap pool
-	// (lead + staleness cap) loses bytes.
-	setLeadBytes(bytes) {
-		this._leadBytes = Math.max(0, Math.round(bytes));
-		this._trim();
-	}
-
-	// Freeze the due clock (engine paused): analysis cadence holds with
-	// the audio instead of banking catch-up credit during silence.
+	// Freeze the read clock (engine paused): analysis cadence holds with
+	// the audio instead of running ahead during silence.
 	hold() {
 		if (this._startedAt != null) {
 			this._accMs += this._now() - this._startedAt;
@@ -139,6 +129,7 @@ export class AudioDataExtractor extends Transform {
 		if (this._startedAt == null) this.resumeClock();
 		this._chunks.push(chunk);
 		this._bytes += chunk.length;
+		this._inBytes += chunk.length;
 		this._trim();
 		if (!this._timer) {
 			this._timer = setInterval(() => this._drain(), ANALYSIS_SLICE_MS);
@@ -147,10 +138,15 @@ export class AudioDataExtractor extends Transform {
 		callback();
 	}
 
-	// Drop the stalest audio beyond the staleness cap: bars are cosmetic
-	// and must not lag forever if arrivals outpace the drain.
+	// Drop material the read pointer has passed; fall back to the
+	// absolute cap if the pointer stalls. Keeps the pool base at/below
+	// _readPtr, which is the invariant _gather relies on.
 	_trim() {
-		let excess = this._bytes - (this._leadBytes + ANALYSIS_MAX_PENDING);
+		const keep = Math.max(
+			this._readPtr,
+			this._inBytes - ANALYSIS_MAX_POOL_BYTES,
+		);
+		let excess = keep - (this._inBytes - this._bytes);
 		while (excess > 0 && this._chunks.length) {
 			const head = this._chunks[0];
 			if (head.length <= excess) {
@@ -166,63 +162,56 @@ export class AudioDataExtractor extends Transform {
 	}
 
 	_drain() {
-		// Due = playing wall time decoded at the fixed rate. Emission
-		// never outpaces it (no running ahead of realtime) and the floor
-		// gate keeps leadBytes of decoded audio un-analyzed (bars trail
-		// decode by exactly the sink's playback delay). DRAIN_MAX_SLICES
-		// spreads arrival chunks across ticks so the bars step every tick
-		// instead of in per-chunk jumps.
-		const due = (this._elapsedMs / 1000) * PCM_BYTES_PER_SECOND;
-		let n = 0;
-		while (
-			n < DRAIN_MAX_SLICES &&
-			this._emitted + ANALYSIS_SLICE_BYTES <= due &&
-			this._bytes - ANALYSIS_SLICE_BYTES >= this._leadBytes
-		) {
-			this.emit('audioData', this._shift(ANALYSIS_SLICE_BYTES));
-			this._emitted += ANALYSIS_SLICE_BYTES;
-			n++;
+		// Read target = the audible position in stream coordinates:
+		// playing wall time, rounded down to the 2048-byte read grid,
+		// clamped to what has actually arrived (slow decode or a cold
+		// first burst: read what exists now, catch up on later ticks —
+		// never wait, never skip). One gathered chunk per tick; a stalled
+		// event loop widens the next chunk and the analyzer's
+		// wall-time-normalized ballistics absorb the lump.
+		const target = Math.min(
+			Math.floor(
+				((this._elapsedMs / 1000) * PCM_BYTES_PER_SECOND) /
+					ANALYSIS_SLICE_BYTES,
+			) * ANALYSIS_SLICE_BYTES,
+			Math.floor(this._inBytes / ANALYSIS_SLICE_BYTES) * ANALYSIS_SLICE_BYTES,
+		);
+		if (target > this._readPtr) {
+			this.emit('audioData', this._gather(this._readPtr, target));
+			this._readPtr = target;
 		}
 		if (++this._ticks % 250 === 0) {
 			this.emit(
 				'debug',
-				`viz pool ${this._bytes}B floor ${this._leadBytes}B emitted ${this._emitted}B due ${Math.round(due)}B`,
+				`viz pool ${this._bytes}B read ${this._readPtr}B in ${this._inBytes}B`,
 			);
 		}
 	}
 
-	// Remove exactly n bytes from the front of the deque, returning them
-	// as one buffer. Whole-chunk and view cases allocate nothing.
-	_shift(n) {
-		const head = this._chunks[0];
-		if (head.length > n) {
-			this._chunks[0] = head.subarray(n);
-			this._bytes -= n;
-			return head.subarray(0, n);
-		}
-		if (head.length === n) {
-			this._chunks.shift();
-			this._bytes -= n;
-			return head;
-		}
-		const parts = [head];
-		let got = head.length;
-		this._chunks.shift();
-		while (got < n) {
-			const next = this._chunks.shift();
-			if (got + next.length <= n) {
-				parts.push(next);
-				got += next.length;
-			} else {
-				parts.push(next.subarray(0, n - got));
-				this._chunks.unshift(next.subarray(n - got));
-				got = n;
+	// Gather stream range [from, to) from the deque as one buffer.
+	// Whole-chunk and view cases allocate nothing; only a range spanning
+	// chunk boundaries allocates (read-sized, a few KB). _trim keeps the
+	// pool base at/below _readPtr, so from is always inside the pool.
+	_gather(from, to) {
+		let skip = Math.max(0, from - (this._inBytes - this._bytes));
+		let need = to - from;
+		const parts = [];
+		for (let i = 0; need > 0 && i < this._chunks.length; i++) {
+			const chunk = this._chunks[i];
+			if (skip >= chunk.length) {
+				skip -= chunk.length;
+				continue;
 			}
+			const take = Math.min(need, chunk.length - skip);
+			parts.push(
+				skip === 0 && take === chunk.length
+					? chunk
+					: chunk.subarray(skip, skip + take),
+			);
+			need -= take;
+			skip = 0;
 		}
-		this._bytes -= n;
-		// Only reached when the head chunk was smaller than the slice —
-		// rare, and the concat is slice-sized (2KB).
-		return Buffer.concat(parts);
+		return parts.length === 1 ? parts[0] : Buffer.concat(parts);
 	}
 
 	_destroy(err, callback) {
@@ -289,7 +278,9 @@ export class GainTransform extends Transform {
 // ÷ byte rate — no wall clock in the byte counter; backpressure freezes
 // the count while paused. The lead estimate is the only wall-clock input:
 // it measures how far the pushed stream runs ahead of the audible output
-// so the position clock and the analysis tap match what is heard.
+// so the position clock and the 'ended' tail match what is heard. The
+// analysis tap reads at playing wall time, which is the audible position
+// by the same identity (issues/034).
 export class FFmpegEngine extends EventEmitter {
 	constructor({
 		spawnFn = nodeSpawn,
@@ -460,8 +451,10 @@ export class FFmpegEngine extends EventEmitter {
 	// applied value would deadlock below the apply hysteresis), is clamped
 	// to [0, LEAD_MAX_MS], warmup-gated (right after a respawn the sink is
 	// still filling and the raw sample reads low), and only moves
-	// leadBytes — the extractor floor and the position clock — in
-	// LEAD_UPDATE_BYTES steps. Learned value survives tracks and seeks
+	// leadBytes — the position clock and the 'ended' tail — in
+	// LEAD_UPDATE_BYTES steps. The analysis tap needs no lead: it reads at
+	// playing wall time, which is the audible position by the same
+	// identity (issues/034). Learned value survives tracks and seeks
 	// (device property).
 	_sampleLead() {
 		if (this._playStartedAt == null || !this.gain) return;
@@ -477,7 +470,6 @@ export class FFmpegEngine extends EventEmitter {
 		const bytes = Math.round(this._leadEmaSec * PCM_BYTES_PER_SECOND);
 		if (Math.abs(bytes - this.leadBytes) >= LEAD_UPDATE_BYTES) {
 			this.leadBytes = bytes;
-			this.extractor?.setLeadBytes(bytes);
 			this.emit(
 				'debug',
 				`sync lead: ${Math.round((bytes / PCM_BYTES_PER_SECOND) * 1000)}ms`,
@@ -486,8 +478,8 @@ export class FFmpegEngine extends EventEmitter {
 	}
 
 	_startPipeline() {
-		// Real wall clock: the due gate paces against actual time; only
-		// the lead estimator above takes the injectable clock.
+		// Real wall clock: the analysis reader reads at playing wall time;
+		// only the lead estimator above takes the injectable clock.
 		this.extractor = new AudioDataExtractor();
 		this.extractor.on('audioData', (data) => this.emit('pcmData', data));
 		this.extractor.on('debug', (msg) => this.emit('debug', msg));

@@ -73,6 +73,10 @@ export function init(term, app, attachReady) {
 		toastTimer: null,
 		vizInterval: null,
 		vizHandler: null,
+		vizTicks: 0,
+		vizDraws: 0,
+		vizEvents: 0,
+		vizBin: 0,
 	};
 
 	const analyzer = new AudioAnalyzer(config);
@@ -528,22 +532,41 @@ export function init(term, app, attachReady) {
 
 	function startVisualizer() {
 		// Paused/idle starts are no-ops (settings FPS row, event handlers).
+		DBG(
+			`viz start: playing=${player.isPlaying} paused=${player.isPaused} tab=${state.activeTab} mode=${vizMode()}`,
+		);
 		if (!player.isPlaying || player.isPaused) return;
 		stopVisualizer();
 		if (vizMode() === 'albumart') return;
 
-		state.vizHandler = (data) => visualizer.update(data);
+		state.vizHandler = (data) => {
+			state.vizEvents++;
+			state.vizBin = data.frequencyBins[3] ?? -1;
+			visualizer.update(data);
+		};
 		analyzer.on('analysis', state.vizHandler);
 
 		const fps = config.get('visualizerFPS') || 30;
+		state.vizDraws = 0;
+		state.vizTicks = 0;
+		state.vizEvents = 0;
 		state.vizInterval = setInterval(
 			() => {
+				state.vizTicks++;
+				if (state.vizTicks % 150 === 0) {
+					DBG(
+						`viz tick: tab=${state.activeTab} playing=${player.isPlaying} paused=${player.isPaused} mode=${vizMode()} draws=${state.vizDraws}/150 events=${state.vizEvents}/150 bin3=${Number(state.vizBin).toFixed(4)}`,
+					);
+					state.vizDraws = 0;
+					state.vizEvents = 0;
+				}
 				if (
 					state.activeTab === SCREENS.MAIN &&
 					player.isPlaying &&
 					!player.isPaused
 				) {
 					if (vizMode() !== 'albumart') {
+						state.vizDraws++;
 						artPane.drawViz();
 					}
 				}

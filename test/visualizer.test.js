@@ -5,8 +5,8 @@
 //   2. loud full-spectrum passages push bars to ≥ 70% without pinning
 //   3. transients reach the analysis in ≤ 2 windows (~46ms)
 //   4. decay tracks the music — bars fall within 200ms of a level drop
-//   5. amplitude ballistics are asymmetric (release = 2× attack), shared
-//      by waveform and minimal via the analyzer envelope
+//   5. amplitude ballistics are asymmetric (release faster than attack),
+//      shared by waveform and minimal via the analyzer envelope
 //   6. the waveform window spans the canvas at analysis cadence
 //   7. cadence: one emit per fed sub-chunk, buffer bounded
 import assert from 'node:assert';
@@ -179,6 +179,42 @@ describe('visualizer pipeline', () => {
 				`peak bar ${Math.max(...values).toFixed(2)} after 46ms`,
 			);
 		});
+
+		it('analyzes windows assembled from sub-window chunks (carry)', () => {
+			// Regression (issues/034 freeze): the remainder carry must
+			// accumulate across process() calls even when a call completes
+			// no window — at high quality a 2048-byte chunk is a quarter
+			// window, and dropping the carry silenced the FFT path
+			// entirely.
+			const high = new Map([
+				['visualizerQuality', 'high'],
+				['visualizerSmoothing', 0.9],
+			]);
+			let t = 1e6;
+			const analyzer = new AudioAnalyzer(
+				{ get: (k) => high.get(k) },
+				{ now: () => t },
+			);
+			analyzer.setFormat({ float: false, sampleRate: SR });
+			const sine = (n) => 0.5 * Math.sin((2 * Math.PI * 440 * n) / SR);
+			// 512-sample chunks (2048B), a quarter of the 2048-sample
+			// window — 12 chunks = 3 windows' worth of material.
+			for (let c = 0; c < 12; c++) {
+				t += 11.6;
+				const buf = Buffer.alloc(2048);
+				for (let i = 0; i < 512; i++) {
+					const s = Math.round(sine(c * 512 + i) * 32767);
+					buf.writeInt16LE(s, i * 4);
+					buf.writeInt16LE(s, i * 4 + 2);
+				}
+				analyzer.process(buf);
+			}
+			const peak = Math.max(...analyzer.smoothedBins);
+			assert(
+				peak > 0.05,
+				`no window ever analyzed from sub-window chunks: peak bin ${peak.toFixed(4)}`,
+			);
+		});
 	});
 
 	describe('decay', () => {
@@ -256,16 +292,16 @@ describe('visualizer pipeline', () => {
 	});
 
 	describe('amplitude ballistics', () => {
-		it('releases twice as fast as it attacks', () => {
+		it('releases faster than it attacks', () => {
 			const { analyzer, clock } = freshAnalyzer();
-			// One loud step from silence: attack covers `smoothing` of the gap
+			// One loud step from silence: attack covers 2× smoothing of the gap
 			const rise = run(
 				analyzer,
 				(n) => 0.5 * Math.sin((2 * Math.PI * 440 * n) / SR),
 				SUB_CHUNK_MS,
 				clock,
 			);
-			// Settle loud, then one quiet step: release covers 2× smoothing
+			// Settle loud, then one quiet step: release covers 3× smoothing
 			const settled = run(
 				analyzer,
 				(n) => 0.5 * Math.sin((2 * Math.PI * 440 * n) / SR),
