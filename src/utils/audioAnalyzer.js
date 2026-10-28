@@ -38,8 +38,7 @@ export class AudioAnalyzer extends EventEmitter {
 
 		this.smoothingFactor = this.config?.get('visualizerSmoothing') ?? 1;
 
-		// Spectrum off = amplitude-only mode feeding (waveform, minimal):
-		// the FFT is skipped and the payload carries empty bins. The flag
+		// Spectrum off = amplitude-only mode feeding (minimal): the FFT is skipped and the payload carries empty bins. The flag
 		// is mode-agnostic on purpose — the controller decides who needs
 		// bins; this module knows nothing about modes.
 		this.spectrumEnabled = true;

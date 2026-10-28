@@ -525,7 +525,9 @@ export function init(term, app, attachReady) {
 	// into the spectrum by editing the mode check here; the analyzer stays
 	// mode-agnostic.
 	function syncVizNeeds() {
-		analyzer.setSpectrumEnabled(vizMode() === 'bars');
+		analyzer.setSpectrumEnabled(
+			vizMode() === 'bars' || vizMode() === 'waveform',
+		);
 		const quality = config.get('visualizerQuality');
 		visualizer.setMaxBars(VIZ_BARS[quality] || VIZ_BARS.medium);
 	}

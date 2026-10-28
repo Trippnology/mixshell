@@ -8,9 +8,6 @@ export class Visualizer {
 	constructor() {
 		this.mode = 'bars'; // bars, waveform, minimal, albumart
 		this.data = { frequencyBins: [], amplitude: 0 };
-		this.waveformBuffer = [];
-		// cells; drawWaveformCells re-derives this from the grid every frame
-		this.maxWaveformWidth = 80;
 		this.peak = 0.0001;
 		// Render-detail cap from the controller (quality → bar count).
 		// 0 = uncapped: fill the width at the standard stride.
@@ -19,9 +16,6 @@ export class Visualizer {
 
 	setMode(mode) {
 		this.mode = mode;
-		if (mode !== 'waveform') {
-			this.waveformBuffer = [];
-		}
 	}
 
 	setMaxBars(n) {
@@ -30,12 +24,6 @@ export class Visualizer {
 
 	update(data) {
 		this.data = data;
-		if (this.mode === 'waveform') {
-			this.waveformBuffer.push(data.amplitude);
-			while (this.waveformBuffer.length > this.maxWaveformWidth) {
-				this.waveformBuffer.shift();
-			}
-		}
 		this.peak = Math.max(this.peak * 0.995, Math.abs(data.amplitude), 0.0001);
 	}
 
@@ -154,38 +142,58 @@ export class Visualizer {
 		}
 	}
 
-	// Scrolling symmetric waveform on the grid, right aligned: short
-	// buffers grow in from the right edge. One sample per cell — pushed per
-	// analysis event — so horizontal distance is time at a fixed cadence.
-	// The 2d version's filled polygon + stroke become body columns (accent)
-	// with a playing-colour cap at each extremum; the grid has no alpha,
-	// so the body reads solid.
+	// Mirrored spectrum on the grid, "waveform" mode: contiguous 1-cell
+	// columns, low frequencies left → high frequencies right, from the
+	// same barValues bands as bars. Each column grows from the mid row
+	// outward in both directions, so the bars gradient folds: band 0
+	// (accent, the bars' base colour) sits at the centre and the playing
+	// colour caps the top and bottom extremes symmetrically. No bars
+	// stride/gap and no maxBars cap — the cap exists to stretch gapped
+	// bars, while contiguous columns already fill the width.
 	drawWaveformCells(grid, colors) {
 		grid.clearRect(0, 0, grid.cols, grid.rows);
-		if (this.waveformBuffer.length === 0 || grid.rows < 3) {
+		const { frequencyBins } = this.data;
+		if (!frequencyBins || frequencyBins.length === 0) {
+			return;
+		}
+		const cols = grid.cols;
+		const rows = grid.rows;
+		if (cols < 4 || rows < 3) {
 			return;
 		}
 
-		this.maxWaveformWidth = grid.cols;
-		// Slice guards the first paint after a shrink: the update-side trim
-		// converges an update later than the draw.
-		const buffer = this.waveformBuffer.slice(-this.maxWaveformWidth);
-		const mid = Math.floor(grid.rows / 2);
-		// amp = mid - 1: a full-scale column spans mid-amp..mid+amp, and
-		// amp = mid would paint one row past the grid (rows+1 tall body).
-		const amp = mid - 1;
-		const n = buffer.length;
-		for (let i = 0; i < n; i++) {
-			const col = grid.cols - n + i;
-			const value = Math.min(1, Math.abs(buffer[i]) / this.peak);
-			const half = Math.round(value * amp);
-			// Caps first: at half=0 the body overpaints both mid caps, so a
-			// near-silent sample still reads as one accent cell.
-			grid.fillStyle = colors.playing;
-			grid.fillRect(col, mid - half, 1, 1);
-			grid.fillRect(col, mid + half, 1, 1);
-			grid.fillStyle = colors.accent;
-			grid.fillRect(col, mid - half, 1, half * 2 + 1);
+		const mid = Math.floor(rows / 2);
+		// Full-scale half-height: a column spans mid-amp..mid+amp and must
+		// stay in-grid — odd row counts reach both edges, even counts
+		// (no exact centre row) stop one short of the top.
+		const amp = rows - mid - 1;
+
+		const values = this.barValues(frequencyBins, cols);
+		// Bands over the half-height, mirrored: band k spans distances
+		// [d0, d1) from the centre line. Bounds share edges, so adjacent
+		// bands meet with no gap.
+		const bands = gradientBands(
+			colors.accent,
+			colors.playing,
+			Math.min(amp, 12),
+		);
+		const bandBounds = bands.map((_, k) => [
+			Math.round((k * amp) / bands.length),
+			Math.round(((k + 1) * amp) / bands.length),
+		]);
+
+		for (let i = 0; i < cols; i++) {
+			const half = Math.round(values[i] * amp);
+			for (let k = 0; k < bands.length; k++) {
+				const d0 = bandBounds[k][0];
+				const dTop = Math.min(half, bandBounds[k][1]);
+				if (dTop <= d0) continue;
+				// Mirror each band above and below the centre line; the two
+				// fills overlap one same-colour cell on the mid row.
+				grid.fillStyle = bands[k];
+				grid.fillRect(i, mid - dTop, 1, dTop - d0 + 1);
+				grid.fillRect(i, mid + d0, 1, dTop - d0 + 1);
+			}
 		}
 	}
 

@@ -6,8 +6,10 @@
 //   3. transients reach the analysis in ≤ 2 windows (~46ms)
 //   4. decay tracks the music — bars fall within 200ms of a level drop
 //   5. amplitude ballistics are asymmetric (release faster than attack),
-//      shared by waveform and minimal via the analyzer envelope
-//   6. the waveform window spans the canvas at analysis cadence
+//      shared by minimal via the analyzer envelope
+//   6. the waveform mode mirrors the bars spectrum about the mid row:
+//      contiguous columns, low left / high right, base colour at the
+//      centre, playing colour at both extremes
 //   7. cadence: one emit per fed sub-chunk, buffer bounded
 import assert from 'node:assert';
 import { Visualizer } from '../src/ui/visualizer.js';
@@ -328,30 +330,72 @@ describe('visualizer pipeline', () => {
 		});
 	});
 
-	describe('waveform window', () => {
-		it('spans the grid with one sample per cell', () => {
+	describe('waveform mirrored spectrum', () => {
+		const COLS = 40;
+		const ROWS = 21; // odd: exact centre row
+		const MID = 10;
+		const AMP = ROWS - MID - 1;
+
+		function drawWith(bins) {
 			const v = new Visualizer();
 			v.setMode('waveform');
-			const cols = 56;
-			const grid = mockGrid(cols, 20);
-			// Feed far more samples than the window holds (peak normalizes to 1)
-			for (let i = 0; i < 200; i++) {
-				v.update({ frequencyBins: [], amplitude: 1 });
-			}
-			v.drawWaveformCells(grid, { accent: 'a', playing: 'p' });
-			assert.strictEqual(v.maxWaveformWidth, cols);
-			const colsTouched = new Set(grid.fills.map((f) => f.x));
-			assert.strictEqual(colsTouched.size, cols);
-			assert(Math.min(...colsTouched) === 0, 'leftmost column drawn');
-			assert(Math.max(...colsTouched) === cols - 1, 'rightmost column drawn');
-			// Full-scale samples must stay inside the grid (amp = mid - 1)
+			v.data = { frequencyBins: bins, amplitude: 0 };
+			const grid = mockGrid(COLS, ROWS);
+			v.drawWaveformCells(grid, {
+				accent: '#f87a52',
+				playing: '#9ece6a',
+			});
+			return grid;
+		}
+
+		it('paints contiguous full-width columns', () => {
+			// 0.1 bins are full-scale: log10(0.1 * 125 + 1) > 1
+			const grid = drawWith(new Array(FFT / 2).fill(0.1));
+			const touched = new Set(grid.fills.map((f) => f.x));
+			assert.strictEqual(touched.size, COLS);
+		});
+
+		it('maps low frequencies left, high right', () => {
+			const bins = new Array(FFT / 2).fill(0);
+			for (let b = 1; b <= 20; b++) bins[b] = 0.1;
+			const grid = drawWith(bins);
+			const touched = [...new Set(grid.fills.map((f) => f.x))];
+			assert(touched.includes(0), 'leftmost column painted');
 			assert(
-				grid.fills.every((f) => f.y >= 0 && f.y + f.h <= grid.rows),
+				touched.every((x) => x < COLS - 1),
+				`right edge must stay silent (touched up to ${Math.max(...touched)})`,
+			);
+		});
+
+		it('mirrors full-scale columns about the mid row', () => {
+			const grid = drawWith(new Array(FFT / 2).fill(0.1));
+			const ys = new Set();
+			for (const f of grid.fills) {
+				if (f.x !== 0) continue;
+				for (let y = f.y; y < f.y + f.h; y++) ys.add(y);
+			}
+			for (let y = MID - AMP; y <= MID + AMP; y++) {
+				assert(ys.has(y), `row ${y} unpainted at full scale`);
+			}
+			assert(
+				grid.fills.every((f) => f.y >= 0 && f.y + f.h <= ROWS),
 				'paint outside the grid',
 			);
-			// Subsequent updates trim the buffer to the visible window
-			v.update({ frequencyBins: [], amplitude: 1 });
-			assert(v.waveformBuffer.length <= cols);
+		});
+
+		it('puts the base colour at the centre, extremes at both edges', () => {
+			const grid = drawWith(new Array(FFT / 2).fill(0.1));
+			const at = (x, y) =>
+				grid.fills.find((f) => f.x === x && y >= f.y && y < f.y + f.h)?.color;
+			// 10 bands over amp=10: band 0 is pure accent, band 9 pure playing
+			assert.strictEqual(at(0, MID), '#f87a52', 'centre row');
+			assert.strictEqual(at(0, 0), '#9ece6a', 'top extreme');
+			assert.strictEqual(at(0, ROWS - 1), '#9ece6a', 'bottom extreme');
+		});
+
+		it('clears without painting on empty bins', () => {
+			const grid = drawWith([]);
+			assert.strictEqual(grid.fills.length, 0);
 		});
 	});
 
