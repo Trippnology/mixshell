@@ -71,7 +71,16 @@ export const PLAYLIST_FORMAT_OPTIONS = ['m3u', 'pls'];
 
 // Settings-panel cycle options.
 export const FPS_OPTIONS = [5, 7, 10, 15, 30, 60];
-export const SMOOTHING_OPTIONS = [0.1, 0.3, 0.5, 0.7, 0.9];
+export const SMOOTHING_OPTIONS = [1, 0.9, 0.7, 0.5, 0.3, 0.1];
+// Display names for SMOOTHING_OPTIONS (higher value = less smoothing).
+export const SMOOTHING_LABELS = {
+	1: 'Off',
+	0.9: 'Very low',
+	0.7: 'Low',
+	0.5: 'Medium',
+	0.3: 'High',
+	0.1: 'Very high',
+};
 // Volume step is percent of full volume; seek step is seconds.
 export const VOLUME_STEP_OPTIONS = [1, 2, 5, 10];
 export const SEEK_STEP_OPTIONS = [5, 10, 15, 30];
@@ -96,7 +105,7 @@ export const DEFAULT_CONFIG = {
 	// Phase 2.1: Performance settings for visualizer
 	visualizerQuality: 'medium', // 'low', 'medium', 'high' - controls FFT size and bar count
 	visualizerFPS: 30, // Frame rate: 5, 7, 10, 15, 30, or 60 FPS. 30 suits the ~43Hz spectrum refresh; 60 matches desktop monitors and feeds waveform/minimal off the ~86Hz analysis stream
-	visualizerSmoothing: 0.3, // Bar responsiveness: 0.1 (slow, very smooth) to 0.9 (instant)
+	visualizerSmoothing: 1, // Bar smoothing (SMOOTHING_LABELS): 1 = Off (instant) to 0.1 = Very high (slow, very smooth)
 	showFPS: false, // FPS counter overlay on the visualizer canvas
 
 	// Media library (issues/023): scanned roots and whether startup triggers

@@ -3,6 +3,7 @@ import {
 	FPS_OPTIONS,
 	PLAYLIST_FORMAT_OPTIONS,
 	SEEK_STEP_OPTIONS,
+	SMOOTHING_LABELS,
 	SMOOTHING_OPTIONS,
 	VOLUME_STEP_OPTIONS,
 } from '../constants.js';
@@ -260,7 +261,7 @@ export function createSettingsPanel({
 			case 'visualizer_smoothing': {
 				const v = config.cycle('visualizerSmoothing', SMOOTHING_OPTIONS);
 				analyzer.updateQualitySettings();
-				showMessage(`Visualizer Smoothing: ${v}`);
+				showMessage(`Visualizer Smoothing: ${SMOOTHING_LABELS[v] ?? v}`);
 				break;
 			}
 			case 'show_fps': {

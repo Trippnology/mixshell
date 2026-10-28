@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 
-import { CONFIG_FILE, DEFAULT_CONFIG } from '../constants.js';
+import { CONFIG_FILE, DEFAULT_CONFIG, SMOOTHING_LABELS } from '../constants.js';
 
 export class Config {
 	constructor() {
@@ -87,7 +87,10 @@ export class Config {
 					['visualizer_fps', `Visualizer FPS: ${this.get('visualizerFPS')}`],
 					[
 						'visualizer_smoothing',
-						`Visualizer Smoothing: ${this.get('visualizerSmoothing')}`,
+						`Visualizer Smoothing: ${
+							SMOOTHING_LABELS[this.get('visualizerSmoothing')] ??
+							this.get('visualizerSmoothing')
+						}`,
 					],
 					['show_fps', `FPS Counter: ${this.get('showFPS') ? 'ON' : 'OFF'}`],
 				],

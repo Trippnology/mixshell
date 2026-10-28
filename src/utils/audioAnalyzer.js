@@ -36,7 +36,7 @@ export class AudioAnalyzer extends EventEmitter {
 
 		this.smoothedAmplitude = 0;
 
-		this.smoothingFactor = this.config?.get('visualizerSmoothing') ?? 0.3;
+		this.smoothingFactor = this.config?.get('visualizerSmoothing') ?? 1;
 
 		// Spectrum off = amplitude-only mode feeding (waveform, minimal):
 		// the FFT is skipped and the payload carries empty bins. The flag
@@ -90,7 +90,7 @@ export class AudioAnalyzer extends EventEmitter {
 		}
 
 		// Update smoothing factor
-		this.smoothingFactor = this.config?.get('visualizerSmoothing') ?? 0.3;
+		this.smoothingFactor = this.config?.get('visualizerSmoothing') ?? 1;
 
 		// Time-normalized ballistics. The EMA steps once per completed
 		// window and windows/sec = sampleRate / fftSize (ffmpeg output is
@@ -109,12 +109,13 @@ export class AudioAnalyzer extends EventEmitter {
 		// The smoothing setting maps onto responsiveness (higher =
 		// snappier): the tap reads at the audible position on a smooth
 		// timer (issues/034), so this factor engages on every window and
-		// the raw setting read sluggish at the default 0.3 (~140ms attack
-		// τ). ×2/×3 puts the default's attack τ ≈ 60ms; release stays
-		// faster than attack (≥1.5×, test-pinned) so bars punch up and
-		// fall cleanly. Capped at 0.95 — base 1 means zero integration
-		// (raw per-window magnitudes, flickery) and rides the 0 ** 0 = 1
-		// JS quirk on same-millisecond calls.
+		// the raw setting read sluggish at the old 0.3 default (~140ms
+		// attack τ; the shipped default is now 1 = Off). ×2/×3 puts 0.3's
+		// attack τ ≈ 60ms; release stays faster than attack (≥1.5×,
+		// test-pinned) so bars punch up and fall cleanly. Capped at 0.95 —
+		// base 1 means zero integration (raw per-window magnitudes,
+		// flickery) and rides the 0 ** 0 = 1 JS quirk on same-millisecond
+		// calls, so Off lands one notch short of truly raw.
 		this._attackBase = Math.min(0.95, this.smoothingFactor * 2);
 		this._releaseBase = Math.min(0.95, this.smoothingFactor * 3);
 	}
