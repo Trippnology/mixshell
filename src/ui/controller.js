@@ -196,8 +196,8 @@ export function init(term, app, attachReady) {
 	// and change only on tab switch / visualizer mode change.
 
 	// --- Windowed lists ---------------------------------------------------------
-	// Windowing, the scroll listeners and the wheel edge guard live in
-	// listView.js; this switch resolves the active list container.
+	// Windowing and the scroll listeners live in listView.js; this switch
+	// resolves the active list container.
 	function activeListContainer() {
 		switch (state.activeTab) {
 			case SCREENS.BROWSER:
@@ -738,8 +738,8 @@ export function init(term, app, attachReady) {
 		// TermDOM 0.2.0 scrolls the active panel (or the document) on Space and
 		// the up/down/page keys unless the keydown handler cancels them. We own
 		// the screen: cancel every key we consume so lists don't scroll under
-		// the app. Load-bearing, like the wheel guard below — without this the
-		// engine double-actions play/volume/page presses with panel scrolls.
+		// the app — without this the engine double-actions play/volume/page
+		// presses with panel scrolls.
 		// Ctrl/alt/meta combos are left alone so Ctrl-C/Ctrl-Z keep their
 		// engine defaults (exit 130 / suspend).
 		if (

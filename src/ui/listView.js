@@ -3,7 +3,7 @@ import { makeEl } from './dom.js';
 
 // Windowed lists: only a slice of rows lives in the DOM; two spacers
 // (px height == rows) keep the active panel (the engine scroll container)
-// at the full list height so element scrollTop clamping and wheel chaining
+// at the full list height so element scrollTop clamping and edge reveals
 // behave as with a fully rendered list. Selection renders re-derive the
 // window and reveal via scrollIntoView; each panel's scroll listener
 // re-derives the window from the panel's scrollTop and never writes it
@@ -142,32 +142,6 @@ export function createListView({
 		// The reveal scrolls; re-settle so it isn't read as user movement.
 		st.scroll = container.parentElement.scrollTop;
 	}
-
-	// Wheel edge guard: a tick no scroll container can consume chains out of
-	// the document to the terminal's own scrollback (TermDOM scrollByWheel),
-	// which turns mouse reporting off — the terminal then scrolls MixShell's
-	// frame off the screen, and since 0.1.10 the document also goes hidden
-	// until the next keystroke. preventDefault opts out of the handoff, but
-	// it also skips the engine's own scroll, so swallow only the ticks
-	// nothing can move: either edge of the active panel's scroller, and
-	// anywhere the pointer is not over a panel. Every list-bearing panel
-	// carries the scroll-container role on its inner .panel-scroll wrapper
-	// (a non-scrolling panel would read top=0/max=0 here and swallow every
-	// tick); the main panel has no wrapper and no list, so the panel
-	// fallback stays.
-	document.addEventListener(
-		'wheel',
-		(event) => {
-			const panel = event.target.closest('.panel.active');
-			const scroller = panel?.querySelector('.panel-scroll') || panel;
-			const top = scroller ? scroller.scrollTop : 0;
-			const max = scroller ? scroller.scrollHeight - scroller.clientHeight : 0;
-			if (event.deltaY < 0 ? top <= 0 : top >= max) {
-				event.preventDefault();
-			}
-		},
-		{ passive: false },
-	);
 
 	// Scroll-driven render. The engine applies the offset synchronously in the
 	// scrollTop setter and dispatches scroll after the paint, so scrollTop is
