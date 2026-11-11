@@ -75,8 +75,11 @@ Defined in `src/constants.js` (screens: main, browser, playlist, library, settin
 
 ### TermDOM notes
 
-Running on `@b9g/termdom` 0.2.5.
+Running on `@b9g/termdom` 0.2.6.
 
+- 0.2.6 kitty graphics: in kitty/Ghostty, images and canvases draw as real pixels instead of half blocks (new engine default; `images: "cells"` / `canvas: "cells"` on `new TermDOM()` opts out; tmux needs `allow-passthrough`). MixShell's art pipeline is still entirely cellgrid — issue 035 investigates whether a plain 2d canvas now rides the pixel path for native-res album art.
+- 0.2.6 color readback: computed colours come back as CSS Color 4 writes (`#f00` → `rgb(255, 0, 0)`). `vizColor()` in `src/ui/artPane.js` passes readbacks straight to canvas `fillStyle`, which parses either form — never compare a readback against a literal hex. The `#000000` = engine "default fg" theme gotcha (Theming) concerns writes; re-verify the terminal-theme inverse-video selection after any engine upgrade.
+- 0.2.6 keys: Escape, Ctrl+Enter, Shift+Enter and Ctrl+Tab arrive as distinct keys on kitty-protocol/tmux/xterm terminals (Alt remains the only universally safe modifier — issue 036 covers reviving the 025 bindings, gated on verifying legacy terminals report no spurious modifiers); Shift+A–Z report `shiftKey` everywhere. 0.2.6 also dropped the `linebreak`/`bidi-js`/`arabic-persian-reshaper` deps (smaller install).
 - Key names are DOM-style: `' '`, `'Enter'`, `'ArrowUp'`, `'PageUp'`, `'Delete'`
 - Never `await term.attach()` before registering keydown listeners
 - Cell size is public API: `await term.measureCell()` resolves `{width, height}` or `null` (never the engine's 8×16 guess), and a `cellchange` event announces every new measurement. Caveat: returns `null` until the attach settles, so `app.js` passes the un-awaited `term.attach()` promise into the controller, which chains `measureCell()` on it. The controller holds the aspect in `state.cellRatio` (default 2) and re-fits art/viz on change.

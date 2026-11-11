@@ -26,7 +26,7 @@
 	"author": "Rikki Tripp - Trippnology",
 	"license": "MIT",
 	"dependencies": {
-		"@b9g/termdom": "0.2.5",
+		"@b9g/termdom": "0.2.6",
 		"@ffmpeg-installer/ffmpeg": "1.1.0",
 		"better-sqlite3": "13.0.3",
 		"commander": "15.0.0",
