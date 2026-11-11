@@ -33,6 +33,7 @@ export function init(term, app, attachReady) {
 		headerInfo: $('#headerInfo'),
 		artBox: $('#artBox'),
 		artCanvas: $('#artCanvas'),
+		vizCanvas: $('#vizCanvas'),
 		trackMeta: $('#trackMeta'),
 		noTrack: $('#noTrack'),
 		browserPath: $('#browserPath'),
@@ -290,7 +291,7 @@ export function init(term, app, attachReady) {
 		log(
 			`Cell ${px.width}×${px.height} px → ratio ${ratio.toFixed(3)} (${source})`,
 		);
-		artPane.setCellRatio(ratio);
+		artPane.setCellRatio(ratio, px);
 		if (state.activeTab === SCREENS.MAIN) renderMain();
 	}
 

@@ -97,9 +97,12 @@ export const DEFAULT_CONFIG = {
 	// Audio backend ('ffmpeg' | 'webaudio', issues/020/021).
 	audioEngine: 'ffmpeg',
 	visualizerMode: 'albumart', // bars, waveform, minimal, albumart
-	// Album art style: 'blocks' draws the bitmap on the cellgrid with the
-	// engine's native half blocks; the rest are luminance charsets drawn as
-	// per-cell glyphs on the same canvas.
+	// Album art style: 'blocks' drawImage's the bitmap onto the art
+	// canvas's plain 2d context — the engine ships that bitmap as a kitty
+	// graphics image on kitty/Ghostty and rasterizes it to half blocks
+	// elsewhere (issues/035; there is no renderer setting — TermDOM's
+	// auto fallback is the capability layer). The charset styles are
+	// luminance glyphs drawn per cell on the shared cellgrid canvas.
 	albumArtStyle: 'blocks',
 
 	// Phase 2.1: Performance settings for visualizer

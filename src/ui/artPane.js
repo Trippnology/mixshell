@@ -1,40 +1,48 @@
 import { cellAspect, sampleCells, sniffImageMime } from '../utils/cellart.js';
 import { DBG } from '../utils/debug.js';
 
-// Album art / visualizer canvas: #artCanvas carries the termdom-cellgrid
-// context shared by album art ('blocks' via drawImage — native half
-// blocks — charset art as per-cell fillText) and every visualizer mode
-// (bars/waveform/minimal): cellgrid fills are direct cell writes, while a
-// 2d fillRect rasterizes a full-canvas mask per rect. Album art and the
-// viz are mutually exclusive modes, so one canvas serves both.
+// Album art / visualizer canvases (issues/035). A canvas holds exactly one
+// context for life, so the two roles own separate nodes inside #artBox.
+// #artCanvas always takes a plain 2d context: its bitmap is what the engine
+// ships as a kitty graphics image on kitty/Ghostty (full native pixel
+// resolution, zlib-deflated RGBA, cached per version) and rasterizes to
+// half blocks on every other terminal — TermDOM's auto fallback IS the
+// capability layer, there is no renderer setting. #vizCanvas always
+// carries the termdom-cellgrid context (direct cell writes; the
+// 2d-fillRect mask cost is why the cellgrid won — see visualizer.js) and
+// serves both the visualizer modes and the charset album-art styles (the
+// glyph grid is cell-native; per-cell text on the 2d context would land
+// as terminal text runs with no resolution gain). Art and viz are
+// mutually exclusive modes, so only one canvas is visible at a time.
+
 export function createArtPane({ els, win, document, config, visualizer, log }) {
-	// Cellgrid context and the offscreen 2d sampler canvas, created lazily —
-	// both live as long as the document.
-	let artGrid = null;
+	// The offscreen 2d sampler canvas lives as long as the document.
 	let artSampler = null;
 	let artToken = 0;
 	let cellRatio = 2;
+	let cellPx = null; // measureCell's {width, height} device px, for bitmap sizing
 	let vizKey = null;
 	const vizFrames = [];
 	let vizDrawMs = 0;
 	let vizDrawCalls = 0;
 
-	function getArtGrid() {
-		if (!artGrid) {
-			artGrid = els.artCanvas.getContext('termdom-cellgrid');
-		}
-		return artGrid;
-	}
-
-	function showCanvas() {
+	// The cellgrid canvas is shared by the visualizer modes and the charset
+	// album-art styles — the controller never runs both at once (viz modes
+	// and art mode are exclusive). getContext is a per-canvas cache lookup,
+	// not a constructor, so no memoization is needed.
+	function showCanvas(front) {
 		els.artBox.classList.remove('hidden');
-		els.artCanvas.classList.remove('hidden');
+		for (const canvas of [els.artCanvas, els.vizCanvas]) {
+			canvas.classList.toggle('hidden', canvas !== front);
+		}
 	}
 
 	function hide() {
 		artToken++;
 		els.artBox.classList.add('hidden');
-		els.artCanvas.classList.add('hidden');
+		for (const canvas of [els.artCanvas, els.vizCanvas]) {
+			canvas.classList.add('hidden');
+		}
 	}
 
 	// Fit an art aspect (w × h in cell space) into the main panel: 80% of
@@ -83,8 +91,8 @@ export function createArtPane({ els, win, document, config, visualizer, log }) {
 		return { cols, rows, boxRows };
 	}
 
-	// Refit the wrapper to the window. The wrapper is the box the art
-	// canvas fills (4:1 for the viz); the engine's cellgrid follows it.
+	// Refit the wrapper to the window. The wrapper is the box the canvases
+	// fill (4:1 for the viz); the engine's cellgrid follows it.
 	function fitVizBox() {
 		const key = `${win.innerWidth}x${win.innerHeight}`;
 		if (vizKey === key) return;
@@ -116,19 +124,18 @@ export function createArtPane({ els, win, document, config, visualizer, log }) {
 		// orphans any in-flight renderArt callback.
 		artToken++;
 		vizDrawCalls++;
+		// The visualizer always draws on the cellgrid (issues/035): the kitty
+		// path re-uploads the whole canvas bitmap every frame — one-shot fine
+		// for album art, ruinous at animation cadence — while cellgrid fills
+		// stay cheap per-cell writes.
+		const grid = els.vizCanvas.getContext('termdom-cellgrid');
+		if (!grid) return;
 		if (vizDrawCalls % 250 === 0) {
 			DBG(
-				`viz draw: calls=${vizDrawCalls} grid=${Boolean(artGrid)} box=${!els.artBox.classList.contains('hidden')}`,
+				`viz draw: calls=${vizDrawCalls} grid=${Boolean(grid)} box=${!els.artBox.classList.contains('hidden')}`,
 			);
 		}
-		// Every viz mode draws on the art canvas's cellgrid: cellgrid fills
-		// are direct cell writes, while a 2d fillRect rasterizes a
-		// full-canvas mask — 32+ bars at 1440p starved the event loop
-		// (audio included). Album art and the viz are mutually exclusive
-		// modes, so the grid is free.
-		const grid = getArtGrid();
-		if (!grid) return;
-		showCanvas();
+		showCanvas(els.vizCanvas);
 		fitVizBox();
 		const colors = vizColors();
 		const t0 = performance.now();
@@ -159,20 +166,14 @@ export function createArtPane({ els, win, document, config, visualizer, log }) {
 		});
 	}
 
-	// Draw the bitmap at the fitted cols × rows, centered vertically at
-	// `dy` inside the (possibly taller) box grid — never stretched to the
-	// grid, or the letterbox rows become image distortion.
-	function drawArt(bitmap, style, cols, rows, dy) {
-		const ctx = getArtGrid();
+	// Charset-style draw on the shared cellgrid canvas at the fitted
+	// cols × rows, centered vertically at `dy` inside the (possibly taller)
+	// box grid — never stretched to the grid, or the letterbox rows become
+	// image distortion.
+	function drawArtCells(bitmap, style, cols, rows, dy) {
+		const ctx = els.vizCanvas.getContext('termdom-cellgrid');
 		if (cols < 1 || rows < 1) return;
 		ctx.clearRect(0, 0, ctx.cols, ctx.rows);
-
-		if (style === 'blocks') {
-			// The fit already matches the bitmap's cell aspect; the engine
-			// draws it as native half blocks, two pixels a cell.
-			ctx.drawImage(bitmap, 0, dy, cols, rows);
-			return;
-		}
 
 		// Upstream #82 sampler: one pixel per cell — drawImage averages the
 		// bitmap pixels each pixel covers — then luminance picks the charset
@@ -194,16 +195,38 @@ export function createArtPane({ els, win, document, config, visualizer, log }) {
 		}
 	}
 
+	// Album-art draw (issues/035): the bitmap goes onto the art canvas's
+	// plain 2d context at device-pixel size (cols × measured cell px), so
+	// the engine's kitty path ships it as a full-resolution graphics image;
+	// on non-kitty terminals the engine rasterizes that same bitmap to half
+	// blocks. The bitmap is version-stamped and the engine rescales it on
+	// relayout, so there is no grid-wait poll here — the cellgrid path
+	// needs one only because its grid re-derives a frame or more after the
+	// wrapper resizes.
+	function drawArtPixels(bitmap, cols, rows, boxRows) {
+		if (cols < 1 || rows < 1) return;
+		const ctx = els.artCanvas.getContext('2d');
+		const px = cellPx ?? { width: 10, height: 10 * cellRatio };
+		// Bitmap = the box's device pixels; the +2 gives the wrapper's side
+		// padding the same slack the cellgrid canvas's grid carries.
+		els.artCanvas.width = (cols + 2) * px.width;
+		els.artCanvas.height = boxRows * px.height;
+		ctx.clearRect(0, 0, els.artCanvas.width, els.artCanvas.height);
+		const dy = ((boxRows - rows) / 2) * px.height;
+		ctx.drawImage(bitmap, 0, dy, cols * px.width, rows * px.height);
+	}
+
 	function renderArt(song) {
 		if (!song?.images?.length) {
 			hide();
 			return;
 		}
-		showCanvas();
-		const ctx = getArtGrid();
-		ctx.clearRect(0, 0, ctx.cols, ctx.rows);
 		const token = ++artToken;
+		// Charset styles are cell-native glyphs (luminance ramps per cell) —
+		// they draw on the shared cellgrid canvas; 'blocks' is the only
+		// bitmap style and gets the native-pixel 2d path.
 		const style = config.get('albumArtStyle') || 'blocks';
+		showCanvas(style === 'blocks' ? els.artCanvas : els.vizCanvas);
 		decodeArtBitmap(song).then(
 			(bitmap) => {
 				if (token !== artToken) return;
@@ -215,6 +238,10 @@ export function createArtPane({ els, win, document, config, visualizer, log }) {
 					aspect.width,
 					aspect.height,
 				);
+				if (style === 'blocks') {
+					drawArtPixels(bitmap, cols, rows, boxRows);
+					return;
+				}
 				const dy = (boxRows - rows) >> 1;
 				// The engine relayouts the replaced canvas a frame or more after
 				// the wrapper resizes; wait for the grid to match the box before
@@ -222,12 +249,12 @@ export function createArtPane({ els, win, document, config, visualizer, log }) {
 				let tries = 0;
 				const paint = () => {
 					if (token !== artToken) return;
-					const ctx = getArtGrid();
+					const ctx = els.vizCanvas.getContext('termdom-cellgrid');
 					if ((ctx.cols !== cols || ctx.rows !== boxRows) && ++tries < 30) {
 						win.requestAnimationFrame(paint);
 						return;
 					}
-					drawArt(bitmap, style, cols, rows, dy);
+					drawArtCells(bitmap, style, cols, rows, dy);
 				};
 				win.requestAnimationFrame(paint);
 			},
@@ -240,10 +267,12 @@ export function createArtPane({ els, win, document, config, visualizer, log }) {
 		);
 	}
 
-	// Terminal cell aspect changed (measureCell / cellchange): the viz
-	// refits against the new ratio on next draw.
-	function setCellRatio(ratio) {
+	// Terminal cell size changed (measureCell / cellchange): the viz refits
+	// against the new ratio on next draw, and the bitmap art canvas resizes
+	// to the new device pixels.
+	function setCellRatio(ratio, px) {
 		cellRatio = ratio;
+		cellPx = px;
 		vizKey = null;
 	}
 

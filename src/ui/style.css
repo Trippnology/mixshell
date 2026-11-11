@@ -217,15 +217,18 @@ kbd {
 }
 
 /* Album art: a plain wrapper carries border + side padding (the engine's
- * box model is unreliable on replaced elements); it holds the cellgrid
- * <canvas> shared by album art (blocks/charsets) and every visualizer
- * mode (bars/waveform/minimal) — the modes are mutually exclusive, so one
- * canvas serves both. The controller sets the wrapper's width/height
- * inline: width snug around the art, height every row the panel has left
- * under the track meta — no flex-grow, whose unknown stretched height
- * would make the canvas grid unpredictable (the art is drawn centered at
- * its fitted size instead). Cellgrid fillText defaults to the element's
- * color. */
+ * box model is unreliable on replaced elements); it holds the two role
+ * canvases (issues/035): #artCanvas is always a plain 2d context (the
+ * engine ships its bitmap as kitty pixels on kitty/Ghostty and rasterizes
+ * to half blocks elsewhere — no capability switching here), #vizCanvas is
+ * always the termdom-cellgrid and serves both the visualizer modes and
+ * the charset album-art styles. Art and viz are mutually exclusive modes;
+ * only one canvas is visible. The controller sets the wrapper's
+ * width/height inline: width snug around the art, height every row the
+ * panel has left under the track meta — no flex-grow, whose unknown
+ * stretched height would make the canvas grid unpredictable (the art is
+ * drawn centered at its fitted size instead). Cellgrid fillText defaults
+ * to the element's color. */
 .art {
 	color: var(--muted);
 	border: 1px solid var(--border);
