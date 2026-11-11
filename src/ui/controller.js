@@ -3,6 +3,7 @@ import { KEYS, SCREENS } from '../constants.js';
 import { AudioAnalyzer } from '../utils/audioAnalyzer.js';
 import { DBG } from '../utils/debug.js';
 import { formatTime } from '../utils/format.js';
+import { graphicsLabel } from '../utils/terminalGraphics.js';
 import { createArtPane } from './artPane.js';
 import {
 	GLOBAL_SHORTCUTS,
@@ -468,6 +469,7 @@ export function init(term, app, attachReady) {
 		renderMeta(els.systemInfo, [
 			['Node', process.version],
 			['Platform', process.platform],
+			['Graphics', graphicsLabel()],
 			[
 				'Memory',
 				`${Math.round(process.memoryUsage().heapUsed / 1024 / 1024)} MB`,
