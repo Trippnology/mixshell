@@ -238,7 +238,7 @@ describe('Playlist shuffle', () => {
 		const playlist = makePlaylist(4);
 		playlist.toggleShuffle();
 
-		playlist.moveDown(playlist.currentIndex);
+		playlist.move(playlist.currentIndex, 1);
 
 		assert.strictEqual(playlist.shuffleOrder.length, 4);
 		assert.strictEqual(new Set(playlist.shuffleOrder).size, 4);

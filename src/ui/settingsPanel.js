@@ -295,7 +295,6 @@ export function createSettingsPanel({
 	return {
 		render,
 		rows,
-		selectedPath,
 		cycleView: (delta) => subtabs.cycle(delta),
 		descendIntoDirs,
 		ascend,

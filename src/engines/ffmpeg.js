@@ -103,7 +103,6 @@ export class AudioDataExtractor extends Transform {
 		// that name is stream-machinery internal.)
 		this._inBytes = 0;
 		this._readPtr = 0;
-		this._ticks = 0;
 	}
 
 	// Freeze the read clock (engine paused): analysis cadence holds with
@@ -179,12 +178,6 @@ export class AudioDataExtractor extends Transform {
 		if (target > this._readPtr) {
 			this.emit('audioData', this._gather(this._readPtr, target));
 			this._readPtr = target;
-		}
-		if (++this._ticks % 250 === 0) {
-			this.emit(
-				'debug',
-				`viz pool ${this._bytes}B read ${this._readPtr}B in ${this._inBytes}B`,
-			);
 		}
 	}
 

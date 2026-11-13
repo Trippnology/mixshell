@@ -1,6 +1,5 @@
 import { saveSession } from '../components/session.js';
 import { KEYS, SCREENS } from '../constants.js';
-import { AudioAnalyzer } from '../utils/audioAnalyzer.js';
 import { DBG } from '../utils/debug.js';
 import { formatTime } from '../utils/format.js';
 import { graphicsLabel } from '../utils/terminalGraphics.js';
@@ -24,7 +23,7 @@ import { Visualizer } from './visualizer.js';
 export function init(term, app, attachReady) {
 	const { document } = term;
 	const win = term.window;
-	const { player, playlist, browser, config, library } = app;
+	const { player, playlist, browser, config, library, analyzer } = app;
 
 	const $ = (sel) => document.querySelector(sel);
 	const els = {
@@ -75,14 +74,8 @@ export function init(term, app, attachReady) {
 		toastTimer: null,
 		vizInterval: null,
 		vizHandler: null,
-		vizTicks: 0,
-		vizDraws: 0,
-		vizEvents: 0,
-		vizBin: 0,
 	};
 
-	const analyzer = new AudioAnalyzer(config);
-	player.setAnalyzer(analyzer);
 	const visualizer = new Visualizer();
 	visualizer.setMode(vizMode());
 	syncVizNeeds();
@@ -162,9 +155,9 @@ export function init(term, app, attachReady) {
 					audio: entry.isAudio,
 				}));
 			case SCREENS.PLAYLIST:
-				return playlist.menu.map((entry, index) => ({
+				return playlist.tracks.map((track, index) => ({
 					icon: index === playlist.currentIndex ? '►' : '',
-					text: entry.name,
+					text: track.name,
 					current: index === playlist.currentIndex,
 					audio: true,
 				}));
@@ -391,34 +384,25 @@ export function init(term, app, attachReady) {
 		els.status.textContent = line;
 	}
 
-	function renderMeta(container, pairs) {
+	// Label/value rows. columns=2 renders the main panel's two-column
+	// block layout — each column is its own block, so column 2 starts at
+	// one fixed offset no matter how long the values in column 1 run.
+	function renderMeta(container, pairs, columns = 1) {
 		container.replaceChildren();
-		for (const [label, value] of pairs) {
-			const row = el('div', 'meta-row');
-			row.appendChild(el('span', 'meta-label', label));
-			row.appendChild(el('span', 'meta-value', value ?? ''));
-			container.appendChild(row);
-		}
-	}
-
-	// Two columns of label/value pairs (main panel track info). Each column
-	// is its own block, so column 2 starts at one fixed offset no matter how
-	// long the values in column 1 run.
-	function renderMetaColumns(container, pairs) {
-		container.replaceChildren();
-		const wrap = el('div', 'meta-cols');
-		const half = Math.ceil(pairs.length / 2);
-		for (let i = 0; i < 2; i++) {
-			const column = el('div', 'meta-col');
-			for (const [label, value] of pairs.slice(i * half, (i + 1) * half)) {
-				const pair = el('div', 'meta-pair');
+		const two = columns === 2;
+		const wrap = two ? el('div', 'meta-cols') : container;
+		const half = Math.ceil(pairs.length / columns);
+		for (let c = 0; c < columns; c++) {
+			const column = two ? el('div', 'meta-col') : wrap;
+			for (const [label, value] of pairs.slice(c * half, (c + 1) * half)) {
+				const pair = el('div', two ? 'meta-pair' : 'meta-row');
 				pair.appendChild(el('span', 'meta-label', label));
 				pair.appendChild(el('span', 'meta-value', value ?? ''));
 				column.appendChild(pair);
 			}
-			wrap.appendChild(column);
+			if (two) wrap.appendChild(column);
 		}
-		container.appendChild(wrap);
+		if (two) container.appendChild(wrap);
 	}
 
 	function renderMain() {
@@ -430,14 +414,18 @@ export function init(term, app, attachReady) {
 
 		if (state.currentSong) {
 			// Column-major: first half fills column 1, second half column 2.
-			renderMetaColumns(els.trackMeta, [
-				['Artist', state.currentSong.artist],
-				['Album', state.currentSong.album],
-				['Genre', state.currentSong.genre],
-				['Title', state.currentSong.title],
-				['Track', state.currentSong.trackNumber],
-				['Year', state.currentSong.year],
-			]);
+			renderMeta(
+				els.trackMeta,
+				[
+					['Artist', state.currentSong.artist],
+					['Album', state.currentSong.album],
+					['Genre', state.currentSong.genre],
+					['Title', state.currentSong.title],
+					['Track', state.currentSong.trackNumber],
+					['Year', state.currentSong.year],
+				],
+				2,
+			);
 		}
 
 		if (mode !== 'albumart' && playing) {
@@ -544,34 +532,18 @@ export function init(term, app, attachReady) {
 		stopVisualizer();
 		if (vizMode() === 'albumart') return;
 
-		state.vizHandler = (data) => {
-			state.vizEvents++;
-			state.vizBin = data.frequencyBins[3] ?? -1;
-			visualizer.update(data);
-		};
+		state.vizHandler = (data) => visualizer.update(data);
 		analyzer.on('analysis', state.vizHandler);
 
 		const fps = config.get('visualizerFPS') || 30;
-		state.vizDraws = 0;
-		state.vizTicks = 0;
-		state.vizEvents = 0;
 		state.vizInterval = setInterval(
 			() => {
-				state.vizTicks++;
-				if (state.vizTicks % 150 === 0) {
-					DBG(
-						`viz tick: tab=${state.activeTab} playing=${player.isPlaying} paused=${player.isPaused} mode=${vizMode()} draws=${state.vizDraws}/150 events=${state.vizEvents}/150 bin3=${Number(state.vizBin).toFixed(4)}`,
-					);
-					state.vizDraws = 0;
-					state.vizEvents = 0;
-				}
 				if (
 					state.activeTab === SCREENS.MAIN &&
 					player.isPlaying &&
 					!player.isPaused
 				) {
 					if (vizMode() !== 'albumart') {
-						state.vizDraws++;
 						artPane.drawViz();
 					}
 				}
@@ -727,12 +699,8 @@ export function init(term, app, attachReady) {
 
 	function moveTrack(delta) {
 		const index = cursor();
-		if (delta < 0 && index > 0) {
-			playlist.moveUp(index);
-			setCursor(index - 1);
-		} else if (delta > 0 && index >= 0 && index < playlist.length - 1) {
-			playlist.moveDown(index);
-			setCursor(index + 1);
+		if (playlist.move(index, delta)) {
+			setCursor(index + delta);
 		}
 	}
 

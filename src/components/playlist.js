@@ -3,6 +3,10 @@ import path from 'node:path';
 
 import { isAudioFile } from '../constants.js';
 
+function makeTrack(filePath) {
+	return { path: filePath, name: path.basename(filePath) };
+}
+
 export class Playlist extends EventEmitter {
 	constructor() {
 		super();
@@ -23,10 +27,6 @@ export class Playlist extends EventEmitter {
 
 	get length() {
 		return this.tracks.length;
-	}
-
-	get menu() {
-		return this.tracks.map((track) => ({ name: track.name }));
 	}
 
 	buildShuffleOrder() {
@@ -73,10 +73,7 @@ export class Playlist extends EventEmitter {
 	add(filePath) {
 		if (!isAudioFile(filePath)) return;
 		if (this.tracks.findIndex((track) => track.path === filePath) === -1) {
-			const track = {
-				path: filePath,
-				name: path.basename(filePath),
-			};
+			const track = makeTrack(filePath);
 			this.tracks.push(track);
 
 			// If this is the first track added, set current index
@@ -99,10 +96,7 @@ export class Playlist extends EventEmitter {
 	replaceAll(filePaths) {
 		this.tracks = filePaths
 			.filter((filePath) => isAudioFile(filePath))
-			.map((filePath) => ({
-				path: filePath,
-				name: path.basename(filePath),
-			}));
+			.map(makeTrack);
 		this.currentIndex = -1;
 		this.shuffleOrder = this.shuffle ? [] : null;
 		this.emit('updated');
@@ -116,10 +110,7 @@ export class Playlist extends EventEmitter {
 		if (!isAudioFile(filePath)) return;
 		if (this.tracks.some((track) => track.path === filePath)) return;
 
-		const track = {
-			path: filePath,
-			name: path.basename(filePath),
-		};
+		const track = makeTrack(filePath);
 
 		if (this.currentIndex === -1 || this.isEmpty) {
 			this.tracks.push(track);
@@ -146,10 +137,7 @@ export class Playlist extends EventEmitter {
 				isAudioFile(filePath) &&
 				this.tracks.findIndex((track) => track.path === filePath) === -1
 			) {
-				const track = {
-					path: filePath,
-					name: path.basename(filePath),
-				};
+				const track = makeTrack(filePath);
 				this.tracks.push(track);
 				addedTracks.push(track);
 			}
@@ -200,40 +188,31 @@ export class Playlist extends EventEmitter {
 		}
 	}
 
-	moveUp(index) {
-		if (index > 0 && index < this.tracks.length) {
-			// Swap with previous track
-			const temp = this.tracks[index];
-			this.tracks[index] = this.tracks[index - 1];
-			this.tracks[index - 1] = temp;
-
-			// Adjust currentIndex if needed
-			if (this.currentIndex === index) {
-				this.currentIndex = index - 1;
-			} else if (this.currentIndex === index - 1) {
-				this.currentIndex = index;
-			}
-
-			this.emit('updated');
+	// Reorder: swap the track at `index` with its neighbour at
+	// index + delta (delta -1 = up, +1 = down). Returns whether the swap
+	// happened. The shuffle order holds the same track objects, so the
+	// swap keeps it consistent untouched; currentIndex rides the moving
+	// track either way.
+	move(index, delta) {
+		const target = index + delta;
+		if (
+			index < 0 ||
+			index >= this.tracks.length ||
+			target < 0 ||
+			target >= this.tracks.length
+		) {
+			return false;
 		}
-	}
-
-	moveDown(index) {
-		if (index >= 0 && index < this.tracks.length - 1) {
-			// Swap with next track
-			const temp = this.tracks[index];
-			this.tracks[index] = this.tracks[index + 1];
-			this.tracks[index + 1] = temp;
-
-			// Adjust currentIndex if needed
-			if (this.currentIndex === index) {
-				this.currentIndex = index + 1;
-			} else if (this.currentIndex === index + 1) {
-				this.currentIndex = index;
-			}
-
-			this.emit('updated');
+		const temp = this.tracks[index];
+		this.tracks[index] = this.tracks[target];
+		this.tracks[target] = temp;
+		if (this.currentIndex === index) {
+			this.currentIndex = target;
+		} else if (this.currentIndex === target) {
+			this.currentIndex = index;
 		}
+		this.emit('updated');
+		return true;
 	}
 
 	clear() {

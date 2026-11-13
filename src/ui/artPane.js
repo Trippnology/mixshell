@@ -24,7 +24,6 @@ export function createArtPane({ els, win, document, config, visualizer, log }) {
 	let vizKey = null;
 	const vizFrames = [];
 	let vizDrawMs = 0;
-	let vizDrawCalls = 0;
 
 	// The cellgrid canvas is shared by the visualizer modes and the charset
 	// album-art styles — the controller never runs both at once (viz modes
@@ -123,18 +122,12 @@ export function createArtPane({ els, win, document, config, visualizer, log }) {
 		// Mutual exclusion with a pending art paint: bumping the token
 		// orphans any in-flight renderArt callback.
 		artToken++;
-		vizDrawCalls++;
 		// The visualizer always draws on the cellgrid (issues/035): the kitty
 		// path re-uploads the whole canvas bitmap every frame — one-shot fine
 		// for album art, ruinous at animation cadence — while cellgrid fills
 		// stay cheap per-cell writes.
 		const grid = els.vizCanvas.getContext('termdom-cellgrid');
 		if (!grid) return;
-		if (vizDrawCalls % 250 === 0) {
-			DBG(
-				`viz draw: calls=${vizDrawCalls} grid=${Boolean(grid)} box=${!els.artBox.classList.contains('hidden')}`,
-			);
-		}
 		showCanvas(els.vizCanvas);
 		fitVizBox();
 		const colors = vizColors();

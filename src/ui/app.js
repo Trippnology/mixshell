@@ -6,7 +6,7 @@ import { init } from './controller.js';
 
 /**
  * Boot the TermDOM interface for the given app components.
- * @param {{player: object, playlist: object, browser: object, config: object, library: object}} app
+ * @param {{player: object, playlist: object, browser: object, config: object, library: object, analyzer: object}} app
  * @returns {Promise<{log: Function, showMessage: Function, cleanup: Function}>}
  */
 export async function startUI(app) {

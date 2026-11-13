@@ -12,6 +12,7 @@ import { Playlist } from './components/playlist.js';
 import { restoreSession, saveSession } from './components/session.js';
 import { CONFIG_FILE, LIBRARY_DB_FILE, STATE_DIR } from './constants.js';
 import { startUI } from './ui/app.js';
+import { AudioAnalyzer } from './utils/audioAnalyzer.js';
 import { DBG } from './utils/debug.js';
 import { filterLoadable, readPlaylistFile } from './utils/playlistIO.js';
 
@@ -44,7 +45,8 @@ const mediaDirectory = options.directory || config.get('mediaDirectory');
 
 // Initialize player and playlist
 const playlist = new Playlist();
-const player = new Player(playlist, config);
+const analyzer = new AudioAnalyzer(config);
+const player = new Player(playlist, config, analyzer);
 
 // Load playlist if specified; otherwise restore the last session
 // (issues/027) — an explicit -p wins over the stored queue. Restore happens
@@ -81,7 +83,14 @@ const browser = new Browser(mediaDirectory);
 const library = new Library({ config });
 
 // Initialize UI with all components
-const ui = await startUI({ player, playlist, browser, config, library });
+const ui = await startUI({
+	player,
+	playlist,
+	browser,
+	config,
+	library,
+	analyzer,
+});
 
 // Desktop integration (issues/029): MPRIS2 on Linux — media keys, playerctl,
 // tray controls. Fire-and-forget: never blocks startup, and every failure

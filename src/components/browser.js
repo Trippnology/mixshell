@@ -3,6 +3,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 import { isAudioFile, isPlaylistFile } from '../constants.js';
+import { DBG } from '../utils/debug.js';
 
 export class Browser extends EventEmitter {
 	constructor(initialDirectory) {
@@ -21,7 +22,7 @@ export class Browser extends EventEmitter {
 		try {
 			// Check if the directory exists
 			if (!fs.existsSync(dirPath) || !fs.statSync(dirPath).isDirectory()) {
-				this.emit('error', `Invalid directory: ${dirPath}`);
+				DBG(`browser: invalid directory: ${dirPath}`);
 				return false;
 			}
 
@@ -94,8 +95,7 @@ export class Browser extends EventEmitter {
 			this.emit('directoryLoaded', dirPath, this.entries);
 			return true;
 		} catch (error) {
-			console.error('Error loading directory:', error);
-			this.emit('error', `Error loading directory: ${error.message}`);
+			DBG(`browser: load failed: ${error.message}`);
 			return false;
 		}
 	}

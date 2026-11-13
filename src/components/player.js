@@ -4,7 +4,7 @@ import { createAudioEngine } from '../engines/index.js';
 import { readMetadata } from '../utils/id3.js';
 
 export class Player extends EventEmitter {
-	constructor(playlist, config) {
+	constructor(playlist, config, analyzer = null) {
 		super();
 		this.playlist = playlist;
 		this.config = config;
@@ -15,7 +15,7 @@ export class Player extends EventEmitter {
 		this.volume = config.get('volume');
 		this.metadata = null;
 		this.duration = 0;
-		this.analyzer = null;
+		this.analyzer = analyzer;
 		// Mute (issues/029): engine gain goes to 0 directly — never through
 		// setVolume, which would persist 0 into the config (issues/027 owns
 		// volume persistence; mute itself does not survive a restart).
@@ -98,7 +98,6 @@ export class Player extends EventEmitter {
 			}
 		});
 		this.engine.on('ended', () => {
-			this.emit('trackEnded');
 			this.stop();
 			const nextTrack = this.playlist.next();
 			if (nextTrack) {
@@ -122,10 +121,6 @@ export class Player extends EventEmitter {
 
 	get position() {
 		return this.engine.position;
-	}
-
-	setAnalyzer(analyzer) {
-		this.analyzer = analyzer;
 	}
 
 	async play() {
