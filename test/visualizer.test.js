@@ -467,6 +467,106 @@ describe('visualizer pipeline', () => {
 			const colors = new Set(grid.fills.map((f) => f.color));
 			assert.strictEqual(colors.size, 1, `${colors.size} bands`);
 		});
+
+		// Regression: x = round(i*stride) made inter-bar gaps vary 0-3
+		// cells, and floor(stride*⅔) flipped to 1-cell bars just under the
+		// 3-cell stride boundary — a 131-col terminal drew 1-cell bars
+		// where an 87-col one drew 2-cell bars. Placement now distributes
+		// the non-gap cells exactly: 1-cell gaps everywhere, widths ±1.
+		function barRuns(grid) {
+			const covered = new Set();
+			for (const f of grid.fills) {
+				for (let c = f.x; c < f.x + f.w; c++) covered.add(c);
+			}
+			const xs = [...covered].sort((a, b) => a - b);
+			const runs = [];
+			let start = xs[0];
+			for (let i = 1; i <= xs.length; i++) {
+				if (xs[i] !== xs[i - 1] + 1) {
+					runs.push({ start, end: xs[i - 1] });
+					start = xs[i];
+				}
+			}
+			return runs;
+		}
+
+		it('spaces bars evenly: 1-cell gaps, widths within one cell', () => {
+			for (const [cols, maxBars] of [
+				[131, 0],
+				[87, 0],
+				[284, 32],
+				[40, 0],
+				[61, 20],
+			]) {
+				const v = new Visualizer();
+				v.setMaxBars(maxBars);
+				v.data = { frequencyBins: new Array(512).fill(0.1) };
+				const grid = mockGrid(cols, 30);
+				v.drawBarsCells(grid, { accent: '#f87a52', playing: '#9ece6a' });
+				const runs = barRuns(grid);
+				const label = `cols=${cols} maxBars=${maxBars}`;
+				assert(runs.length >= 2, `${label}: ${runs.length} bars`);
+				assert.strictEqual(runs[0].start, 0, `${label}: left margin`);
+				assert.strictEqual(runs.at(-1).end, cols - 1, `${label}: right margin`);
+				const widths = runs.map((r) => r.end - r.start + 1);
+				assert(
+					Math.max(...widths) - Math.min(...widths) <= 1,
+					`${label}: widths ${widths.join(',')}`,
+				);
+				for (let i = 1; i < runs.length; i++) {
+					const gap = runs[i].start - runs[i - 1].end - 1;
+					assert.strictEqual(gap, 1, `${label}: gap ${gap} before bar ${i}`);
+				}
+			}
+		});
+
+		it('keeps bar width consistent across terminal widths', () => {
+			// The konsole/kitty pair from the bug report: 87 cols drew
+			// 2-cell bars, 131 cols drew 1-cell bars.
+			const widths = (cols) => {
+				const v = new Visualizer();
+				v.data = { frequencyBins: new Array(512).fill(0.1) };
+				const grid = mockGrid(cols, 30);
+				v.drawBarsCells(grid, { accent: '#f87a52', playing: '#9ece6a' });
+				return barRuns(grid).map((r) => r.end - r.start + 1);
+			};
+			assert.strictEqual(Math.min(...widths(131)), 2, 'wide cols');
+			assert.strictEqual(Math.min(...widths(87)), 2, 'narrow cols');
+		});
+
+		it('renders uniform bar widths at the 3n-1 cols the pane fits', () => {
+			// fitVizBox sizes the wrapper to cols = 3n-1 (2-cell bar + 1-cell
+			// gap stride); drawBarsCells must divide those cols into
+			// identical bars — the contract that makes the box sized to the
+			// bars, not the bars to the box.
+			for (const cap of [16, 32, 64, 0]) {
+				for (const fit of [10, 29, 44, 64]) {
+					// What the pane fits: numBars = min(cap, stride-fit), cols
+					// built around that count.
+					const n = Math.min(cap || fit, fit);
+					const v = new Visualizer();
+					v.setMaxBars(cap);
+					v.data = { frequencyBins: new Array(512).fill(0.1) };
+					const grid = mockGrid(3 * n - 1, 30);
+					v.drawBarsCells(grid, {
+						accent: '#f87a52',
+						playing: '#9ece6a',
+					});
+					const runs = barRuns(grid);
+					const widths = runs.map((r) => r.end - r.start + 1);
+					assert.strictEqual(
+						new Set(widths).size,
+						1,
+						`cap=${cap} fit=${fit}: widths ${widths.join(',')}`,
+					);
+					assert.strictEqual(
+						widths.length,
+						n,
+						`cap=${cap} fit=${fit}: ${widths.length} bars`,
+					);
+				}
+			}
+		});
 	});
 
 	describe('cadence', () => {

@@ -100,12 +100,17 @@ export class Visualizer {
 
 		// Fit the width at the standard stride (2-cell bar + 1-cell gap),
 		// then apply the render-detail cap. A capped count stretches: the
-		// stride grows so the bars still fill the full width — fewer,
-		// wider bars, quantized to whole cells.
+		// bars grow so they still fill the full width — fewer, wider bars.
+		// Placement distributes cols across bars exactly (each bar takes
+		// its Bresenham share of the non-gap cells, widths ±1): rounding
+		// stride×i per bar instead made gaps vary 0-3 cells, and
+		// floor(stride×⅔) flipped to 1-cell bars near the 3-cell stride
+		// boundary, so terminals with slightly different cols rendered
+		// visibly different widths.
 		const fitBars = Math.max(1, Math.floor((cols + 1) / 3));
 		const numBars = Math.max(1, Math.min(this.maxBars || fitBars, fitBars));
-		const stride = cols / numBars;
-		const barWidth = Math.max(1, Math.floor((stride * 2) / 3));
+		const gaps = numBars - 1;
+		const barCells = cols - gaps;
 		const maxRows = rows - 1;
 
 		const heights = this.barValues(frequencyBins, numBars).map((v) =>
@@ -124,13 +129,16 @@ export class Visualizer {
 		]);
 
 		grid.clearRect(0, 0, cols, rows);
+		// Width prefix of bars 0..i-1 — the Bresenham share each bar takes
+		// of barCells, so widths differ by at most one cell.
+		let cellsBefore = 0;
 		for (let i = 0; i < numBars; i++) {
 			const barHeight = heights[i];
+			const cellsThrough = Math.floor(((i + 1) * barCells) / numBars);
+			const width = Math.max(1, cellsThrough - cellsBefore);
+			const x = cellsBefore + i;
+			cellsBefore = cellsThrough;
 			if (barHeight <= 0) continue;
-			const x = Math.round(i * stride);
-			// The last bar absorbs the rounding remainder so the row fills
-			// edge to edge — no dead margin on the right.
-			const width = i === numBars - 1 ? cols - x : barWidth;
 			const top = rows - barHeight;
 			for (let k = 0; k < bands.length; k++) {
 				const [bandTop, bottom] = bandBounds[k];

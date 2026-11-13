@@ -60,14 +60,14 @@ export function createArtPane({ els, win, document, config, visualizer, log }) {
 	// with the least aspect error wins. A candidate that exceeds the box
 	// height is refit from the clamped rows instead.
 	function fitArtSize(w, h) {
-		const availW = Math.max(4, Math.floor((win.innerWidth - 8) * 0.8) - 4);
-		const boxRows = Math.max(2, win.innerHeight - 13);
+		const availW = artAvailW();
+		const box = boxRows();
 		let best = null;
 		for (let cols = availW; cols >= Math.max(1, availW - 3); cols--) {
 			let rows = Math.round((cols * h) / w);
 			let fitCols = cols;
-			if (rows > boxRows) {
-				rows = boxRows;
+			if (rows > box) {
+				rows = box;
 				fitCols = Math.max(1, Math.round((rows * w) / h));
 			}
 			rows = Math.max(1, rows);
@@ -76,8 +76,14 @@ export function createArtPane({ els, win, document, config, visualizer, log }) {
 				best = { cols: fitCols, rows, err };
 			}
 		}
-		return { cols: best.cols, rows: best.rows, boxRows };
+		return { cols: best.cols, rows: best.rows, boxRows: box };
 	}
+
+	// The box budgets, measured from the window: width = 80% of the usable
+	// width minus slack; height = every row left under the track meta.
+	const artAvailW = () =>
+		Math.max(4, Math.floor((win.innerWidth - 8) * 0.8) - 4);
+	const boxRows = () => Math.max(2, win.innerHeight - 13);
 
 	// Size the wrapper: width snug around the art (border + side padding),
 	// height the full leftover under the track meta (border only — .art has
@@ -90,13 +96,26 @@ export function createArtPane({ els, win, document, config, visualizer, log }) {
 		return { cols, rows, boxRows };
 	}
 
-	// Refit the wrapper to the window. The wrapper is the box the canvases
-	// fill (4:1 for the viz); the engine's cellgrid follows it.
+	// Refit the wrapper for the visualizer: the box is sized to the bars,
+	// not the bars to the box. numBars = the bar count (quality cap vs the
+	// standard 2-cell bar + 1-cell gap stride) that fits the width budget,
+	// then cols = 3n-1 exactly — drawBarsCells splits the leftover evenly,
+	// so every bar renders the same width instead of a 2/3-cell mix. The
+	// wrapper must be its own width budget (cols+4) so grid.cols lands on
+	// 3n-1; the panel centers the box in the leftover width. Height stays
+	// the full budget under the track meta. maxBars rides the key: a
+	// quality change must refit even if the terminal didn't resize.
 	function fitVizBox() {
-		const key = `${win.innerWidth}x${win.innerHeight}`;
+		const key = `${win.innerWidth}x${win.innerHeight}x${visualizer.maxBars || 0}`;
 		if (vizKey === key) return;
 		vizKey = key;
-		applyArtSize(56, 14);
+		const fitBars = Math.max(1, Math.floor((artAvailW() + 1) / 3));
+		const numBars = Math.max(
+			1,
+			Math.min(visualizer.maxBars || fitBars, fitBars),
+		);
+		els.artBox.style.width = `${3 * numBars - 1 + 4}px`;
+		els.artBox.style.height = `${boxRows() + 2}px`;
 	}
 
 	// Colors resolve from the CSS vars each draw, so theme cycling recolors
@@ -200,9 +219,11 @@ export function createArtPane({ els, win, document, config, visualizer, log }) {
 		if (cols < 1 || rows < 1) return;
 		const ctx = els.artCanvas.getContext('2d');
 		const px = cellPx ?? { width: 10, height: 10 * cellRatio };
-		// Bitmap = the box's device pixels; the +2 gives the wrapper's side
-		// padding the same slack the cellgrid canvas's grid carries.
-		els.artCanvas.width = (cols + 2) * px.width;
+		// Bitmap = the box's device pixels. .art is border-box: width
+		// cols+4 minus border(2) + side padding(2) leaves exactly cols for
+		// the canvas — a wider bitmap letterboxes inside its CSS box and
+		// shows as a gap at the art's right edge.
+		els.artCanvas.width = cols * px.width;
 		els.artCanvas.height = boxRows * px.height;
 		ctx.clearRect(0, 0, els.artCanvas.width, els.artCanvas.height);
 		const dy = ((boxRows - rows) / 2) * px.height;
@@ -231,6 +252,10 @@ export function createArtPane({ els, win, document, config, visualizer, log }) {
 					aspect.width,
 					aspect.height,
 				);
+				// The wrapper now holds the art fit, not the viz fit — drop the
+				// window-key cache or the next drawViz would keep the art-sized
+				// box whenever the terminal itself hasn't resized.
+				vizKey = null;
 				if (style === 'blocks') {
 					drawArtPixels(bitmap, cols, rows, boxRows);
 					return;
