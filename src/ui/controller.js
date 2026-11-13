@@ -669,7 +669,9 @@ export function init(term, app, attachReady) {
 	}
 
 	// Alt+Enter / Alt+J on audio files queue at the bottom / after the
-	// playing track; non-audio rows do nothing.
+	// playing track; non-audio rows do nothing. Shift+Enter / Ctrl+Enter /
+	// Ctrl+J are alternates (termdom 0.2.6, issues/036); legacy terminals
+	// send bare \r / \n which keeps meaning play / ctrl+j.
 	function queueBrowserSelection(afterCurrent) {
 		const entry = browser.getSelected();
 		if (!entry?.isAudio) return;
@@ -851,9 +853,12 @@ export function init(term, app, attachReady) {
 
 			case SCREENS.BROWSER:
 				if (key === KEYS.NAVIGATE_LEFT) browser.goBack();
-				else if (key === KEYS.SELECT && e.altKey) queueBrowserSelection(false);
+				else if (key === KEYS.SELECT && (e.altKey || e.shiftKey))
+					queueBrowserSelection(false);
+				else if (key === KEYS.SELECT && e.ctrlKey) queueBrowserSelection(true);
 				else if (key === KEYS.SELECT) openBrowserEntry();
-				else if (key === 'j' && e.altKey) queueBrowserSelection(true);
+				else if (key === 'j' && (e.altKey || e.ctrlKey))
+					queueBrowserSelection(true);
 				else if (key === 'a') addAllAudio();
 				else if (key === 'L') addLibraryDir();
 				break;
@@ -873,8 +878,12 @@ export function init(term, app, attachReady) {
 			case SCREENS.LIBRARY:
 				if (key === '[') libraryPanel.cycleView(-1);
 				else if (key === ']') libraryPanel.cycleView(1);
-				else if (key === KEYS.SELECT && e.altKey) libraryPanel.queueSelection();
-				else if (key === 'j' && e.altKey) libraryPanel.queueNext();
+				else if (key === KEYS.SELECT && (e.altKey || e.shiftKey))
+					libraryPanel.queueSelection();
+				else if (
+					key === 'j' ? e.altKey || e.ctrlKey : key === KEYS.SELECT && e.ctrlKey
+				)
+					libraryPanel.queueNext();
 				else if (key === KEYS.SELECT) libraryPanel.openEntry();
 				else if (key === KEYS.NAVIGATE_LEFT) libraryPanel.ascend();
 				else if (key === 'a') libraryPanel.addAll();

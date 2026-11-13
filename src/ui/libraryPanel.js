@@ -210,7 +210,8 @@ export function createLibraryPanel({
 
 	// Queue operations (issues/025): Enter replaces the queue with every
 	// track in the current view and plays the selection; Alt+Enter queues at
-	// the bottom; Alt+J queues after the playing track. replaceAll clears
+	// the bottom; Alt+J queues after the playing track; Shift+Enter /
+	// Ctrl+Enter / Ctrl+J mirror them (issues/036). replaceAll clears
 	// the queue, so the selection's index is its position among the view's
 	// track rows.
 	function trackPaths(rows) {
