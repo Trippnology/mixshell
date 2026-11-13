@@ -36,6 +36,13 @@ Keys are shown in the footer: `Space` play/pause, `n`/`p` next/previous,
 `1`–`6` switch tabs, `q` quit. `Enter` plays what's under the cursor;
 `Alt+Enter` queues it.
 
+Terminals that distinguish modified keys (kitty, Ghostty, tmux, and
+xterm via its extended-keys protocol) also accept `Shift+Enter` and
+`Ctrl+Enter` as queue-at-bottom / queue-after-current, and `Ctrl+J` as
+queue-after-current everywhere. Elsewhere the `Alt` spellings are the
+only ones that work — older terminals can't tell Shift+Enter from plain
+Enter, and mixshell won't guess.
+
 ## Audio engines
 
 MixShell has two playback backends. Switch in **Settings → General →
