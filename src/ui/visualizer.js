@@ -5,13 +5,41 @@
 // audio starvation). Colors arrive as the theme's CSS values; the
 // terminal theme's system names degrade gradients to a single band.
 export class Visualizer {
-	constructor() {
-		this.mode = 'bars'; // bars, waveform, minimal, albumart
+	// `now` injectable: tests drive the circles pulse decay
+	// (same pattern as the analyzer's clock).
+	constructor({ now = () => performance.now() } = {}) {
+		this.mode = 'bars'; // bars, waveform, minimal, circles, albumart
 		this.data = { frequencyBins: [], amplitude: 0 };
 		this.peak = 0.0001;
 		// Render-detail cap from the controller (quality → bar count).
 		// 0 = uncapped: fill the width at the standard stride.
 		this.maxBars = 0;
+		this._now = now;
+		// Circles state: per-band onset detector + pulse level. Bands are
+		// bin fractions (freq / Nyquist); the analyzer stays mode-agnostic.
+		this.cellRatio = 2;
+		this._circlesAt = null;
+		// Floors scale with the band metric's range: the kick's peak-bin
+		// magnitudes run ~25× the snare's band-mean.
+		this.circles = {
+			kick: this._freshBand(0.18, 0.008, 0.006),
+			// Snares are short and snappy — a much faster release than the
+			// kick's thump.
+			snare: this._freshBand(0.08, 0.0015, 0.001),
+		};
+	}
+
+	_freshBand(decayTau, noiseFloor, fluxFloor) {
+		return {
+			pulse: 0,
+			level: 0,
+			top: 0,
+			sustain: 0,
+			hitAt: -1e9,
+			decayTau,
+			noiseFloor,
+			fluxFloor,
+		};
 	}
 
 	setMode(mode) {
@@ -22,15 +50,25 @@ export class Visualizer {
 		this.maxBars = n;
 	}
 
+	// Cell height/width from the controller (measureCell / cellchange);
+	// circles render visually round by trading it for a smaller vertical
+	// radius. Defaults to the 2:1 guess until an answer lands.
+	setCellRatio(ratio) {
+		this.cellRatio = ratio;
+	}
+
 	update(data) {
 		this.data = data;
 		this.peak = Math.max(this.peak * 0.995, Math.abs(data.amplitude), 0.0001);
+		if (this.mode === 'circles') {
+			this.updateCircles(data.frequencyBins, this._now());
+		}
 	}
 
 	/**
 	 * Render the current mode onto the cellgrid.
 	 * @param {CanvasCellGridContext} grid cols/rows in cells, fillRect in cells
-	 * @param {{accent: string, playing: string, muted: string}} colors
+	 * @param {{accent: string, playing: string, muted: string, bg?: string}} colors
 	 */
 	drawCells(grid, colors) {
 		switch (this.mode) {
@@ -43,6 +81,178 @@ export class Visualizer {
 			case 'minimal':
 				this.drawMinimalCells(grid, colors);
 				break;
+			case 'circles':
+				this.drawCirclesCells(grid, colors);
+				break;
+		}
+	}
+
+	// --- Circles mode -----------------------------------------------------------
+
+	// Onset detection for the two pulse bands, run per analysis payload.
+	// Bands are bin fractions (freq / Nyquist), so the Hz range holds at
+	// every quality preset: kick ≈ 40-160Hz, snare ≈ 1.5-6kHz (bass
+	// fundamentals stay out of the kick band, cymbal wash out of the
+	// snare band). The kick is tonal — a couple of hot bins — so its
+	// metric is the band peak; a snare is broadband, energy spread over
+	// ~100 bins each ~25× tinier, so its metric is the band mean.
+	// stepBand does the rest: flux-gated, amplitude-locked onsets (the
+	// band's "top" gates and scales every hit, so quiet and loud mixes
+	// pulse alike), one hit → one pulse via refractory + arming.
+	updateCircles(frequencyBins, now) {
+		const bins = frequencyBins;
+		const n = bins.length;
+		const dtSec =
+			this._circlesAt == null
+				? 0
+				: Math.min(0.5, Math.max(0, (now - this._circlesAt) / 1000));
+		this._circlesAt = now;
+
+		const bandPeak = (lo, hi) => {
+			let peak = 0;
+			for (let b = lo; b <= hi; b++) {
+				if (bins[b] > peak) peak = bins[b];
+			}
+			return peak;
+		};
+		const bandMean = (lo, hi) => {
+			let sum = 0;
+			for (let b = lo; b <= hi; b++) sum += bins[b];
+			return sum / (hi - lo + 1);
+		};
+
+		// Kick: bin 1 .. ~160Hz. At least two bins so one silent bin can't
+		// blank the band at the smallest fftSize.
+		const kickHi = Math.max(2, Math.min(n - 1, Math.round((n * 160) / 22050)));
+		const snareLo = Math.max(
+			kickHi + 1,
+			Math.min(n - 2, Math.round((n * 1500) / 22050)),
+		);
+		const snareHi = Math.max(
+			snareLo + 1,
+			Math.min(n - 1, Math.round((n * 6000) / 22050)),
+		);
+
+		this.stepBand(
+			this.circles.kick,
+			n > 0 ? bandPeak(1, kickHi) : 0,
+			now,
+			dtSec,
+		);
+		this.stepBand(
+			this.circles.snare,
+			n > 0 ? bandMean(snareLo, snareHi) : 0,
+			now,
+			dtSec,
+		);
+	}
+
+	stepBand(band, energy, now, dtSec) {
+		// Positive flux — sustained material rides the level, never gates.
+		const flux = Math.max(0, energy - band.level);
+		// Lock-in reference: the band's most powerful recent amplitude.
+		// Instant attack, τ ≈ 4s decay; gates and strength scale with the
+		// pre-attack value (prevTop) — comparing against the in-flight
+		// attack would make every rising hit read full strength.
+		band.top *= 0.5 ** (dtSec / 4);
+		const prevTop = band.top;
+		if (energy > band.top) {
+			band.top = energy;
+		}
+		const gate = Math.max(band.fluxFloor, prevTop * 0.2);
+		// Armed again once energy dips below the last hit's plateau (or
+		// after a hard timeout) — a sustained tone's slow attack can't
+		// re-trigger past the refractory window.
+		const armed = energy < band.sustain * 0.7 || now - band.hitAt > 400;
+		if (
+			energy > band.noiseFloor &&
+			flux > gate &&
+			energy > band.top * 0.3 &&
+			armed &&
+			now - band.hitAt > 120
+		) {
+			band.hitAt = now;
+			band.sustain = energy;
+			// Strength vs the pre-hit top: the strongest recent hit drives
+			// the full radius, weaker ones proportionally less.
+			band.pulse = Math.max(
+				band.pulse,
+				Math.min(1, Math.max(0.35, energy / Math.max(prevTop, 1e-6))),
+			);
+		}
+		// Fast trailing level (τ ≈ 0.06s): sustained tones stop producing
+		// flux inside the refractory window, dips between hits survive.
+		band.level += (energy - band.level) * (1 - Math.exp(-dtSec / 0.06));
+		// Release back toward the center; snare τ shorter than kick.
+		band.pulse *= 0.5 ** (dtSec / band.decayTau);
+	}
+
+	// Two centered rings (kick accent, snare playing), radii from the
+	// pulse levels, edge fading to theme bg over ~2 cells in three colour
+	// steps (the cellgrid has no alpha). Snare paints last, wins overlap;
+	// idle collapses to a tiny base ring.
+	drawCirclesCells(grid, colors) {
+		const cols = grid.cols;
+		const rows = grid.rows;
+		if (cols < 5 || rows < 5) {
+			return;
+		}
+		grid.clearRect(0, 0, cols, rows);
+
+		const cx = (cols - 1) / 2;
+		const cy = (rows - 1) / 2;
+		// Vertical radius = horizontal / cell aspect — round on tall cells;
+		// the widest ring spans half the height or width budget.
+		const ratio = Math.max(1, this.cellRatio);
+		const maxR = Math.floor(Math.min((cols - 1) / 2, ((rows - 1) / 2) * ratio));
+		const base = 2;
+		const radius = (band) => base + band.pulse * (maxR - base);
+
+		const kickBands = fadeBands(colors.accent, colors.bg);
+		const snareBands = fadeBands(colors.playing, colors.bg);
+		this.paintRing(grid, radius(this.circles.kick), cx, cy, ratio, kickBands);
+		this.paintRing(grid, radius(this.circles.snare), cx, cy, ratio, snareBands);
+	}
+
+	// One ring: per-cell distance test (d = 0 center, 1 on the ring),
+	// |d - 1| quantized against the fade width into a colour band, merged
+	// into row runs — O(cells) tests, O(run) fills.
+	paintRing(grid, r, cx, cy, ratio, fadeColors) {
+		const fade = Math.max(0.5, Math.min(2.5, 2 / Math.max(1, r)));
+		const ry = Math.max(0.5, r / ratio);
+		const x0 = Math.max(0, Math.floor(cx - r - 2));
+		const x1 = Math.min(grid.cols - 1, Math.ceil(cx + r + 2));
+		const y0 = Math.max(0, Math.floor(cy - ry - 2));
+		const y1 = Math.min(grid.rows - 1, Math.ceil(cy + ry + 2));
+		for (let y = y0; y <= y1; y++) {
+			const dy = (y - cy) / ry;
+			let runStart;
+			let runColor = null;
+			for (let x = x0; x <= x1 + 1; x++) {
+				let color = null;
+				if (x <= x1) {
+					const dx = (x - cx) / r;
+					const d = Math.sqrt(dx * dx + dy * dy);
+					const t = 1 - Math.abs(d - 1) / fade;
+					if (t > 0) {
+						color =
+							fadeColors[
+								Math.min(
+									fadeColors.length - 1,
+									Math.floor(t * fadeColors.length),
+								)
+							];
+					}
+				}
+				if (color !== runColor) {
+					if (runColor !== null) {
+						grid.fillStyle = runColor;
+						grid.fillRect(runStart, y, x - runStart, 1);
+					}
+					runColor = color;
+					runStart = x;
+				}
+			}
 		}
 	}
 
@@ -289,4 +499,10 @@ function gradientBands(accent, playing, k) {
 		);
 	}
 	return bands;
+}
+
+// Ring fade: 3 colour steps from the ring colour toward the theme bg;
+// gradientBands' single-band fallback covers unparseable names.
+function fadeBands(ring, bg) {
+	return gradientBands(ring, bg, 3).reverse();
 }

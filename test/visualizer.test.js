@@ -569,6 +569,278 @@ describe('visualizer pipeline', () => {
 		});
 	});
 
+	describe('circles mode', () => {
+		// Full pipeline: analyzer (same harness as above) → visualizer with
+		// a shared controllable clock, mode circles.
+		function circlesHarness() {
+			const { analyzer, clock } = freshAnalyzer();
+			const viz = new Visualizer({ now: clock.now });
+			viz.setMode('circles');
+			analyzer.on('analysis', (d) => viz.update(d));
+			return { analyzer, viz, clock };
+		}
+
+		function pulse(viz) {
+			return {
+				kick: viz.circles.kick.pulse,
+				snare: viz.circles.snare.pulse,
+			};
+		}
+
+		// Raw magnitudes (smoothing Off = the shipped default): burst
+		// tests need transients shorter than a smoothing attack τ.
+		function rawHarness() {
+			const { viz, clock } = circlesHarness();
+			const analyzer = new AudioAnalyzer(
+				{
+					get: (k) =>
+						({ visualizerQuality: 'medium', visualizerSmoothing: 1 })[k],
+				},
+				{ now: clock.now },
+			);
+			analyzer.on('analysis', (d) => viz.update(d));
+			return { analyzer, viz, clock };
+		}
+
+		it('fires kick on a bass hit, not snare', () => {
+			const { analyzer, viz, clock } = circlesHarness();
+			run(analyzer, () => 0, 200, clock); // settle baseline on silence
+			const kick = (n) => 0.5 * Math.sin((2 * Math.PI * 80 * n) / SR);
+			run(analyzer, kick, SUB_CHUNK_MS * 3, clock);
+			const p = pulse(viz);
+			assert(p.kick > 0.3, `kick pulse ${p.kick.toFixed(3)} not fired`);
+			assert(p.snare < 0.05, `snare pulse ${p.snare.toFixed(3)} leaked`);
+		});
+
+		it('fires snare on a mid/high hit, not kick', () => {
+			const { analyzer, viz, clock } = circlesHarness();
+			run(analyzer, () => 0, 200, clock);
+			const snare = (n) => 0.5 * Math.sin((2 * Math.PI * 4400 * n) / SR);
+			run(analyzer, snare, SUB_CHUNK_MS * 3, clock);
+			const p = pulse(viz);
+			assert(p.snare > 0.3, `snare pulse ${p.snare.toFixed(3)} not fired`);
+			assert(p.kick < 0.05, `kick pulse ${p.kick.toFixed(3)} leaked`);
+		});
+
+		it('fires on broadband snare noise over a mix (regression)', () => {
+			// Real snares are broadband: per-bin magnitudes in the snare
+			// band run ~25× below a kick's tonal peak, so the snare band
+			// aggregates with a mean and carries floors scaled to that
+			// range — a noise-burst snare over bass must trigger per hit,
+			// not sink under floors tuned for the kick metric.
+			const { analyzer, viz, clock } = rawHarness();
+			let lseed = 123456789;
+			const noise = () => {
+				lseed = (1103515245 * lseed + 12345) % 2147483648;
+				return 0.5 * ((lseed / 2147483648) * 2 - 1);
+			};
+			// Continuous 90Hz bass; snare noise burst 150ms every 500ms.
+			const mix = (t) => (n) => {
+				const ms = ((t + n) / SR) * 1000;
+				const snare = (ms + 250) % 500 < 150 ? noise() : 0;
+				return 0.15 * Math.sin((2 * Math.PI * 90 * (t + n)) / SR) + snare;
+			};
+			let s = 0;
+			const rises = [];
+			analyzer.on('analysis', () => {
+				const p = viz.circles.snare.pulse;
+				if (p > s + 0.05) rises.push(p);
+				s = p;
+			});
+			let t = 0;
+			for (let i = 0; i < Math.round(2000 / SUB_CHUNK_MS); i++) {
+				analyzer.process(subChunk(mix(t)));
+				t += SUB_CHUNK_SAMPLES;
+				clock.advance(SUB_CHUNK_MS);
+			}
+			assert(
+				rises.length >= 3,
+				`only ${rises.length} snare rises over 2s of 4 hits`,
+			);
+			assert(
+				viz.circles.kick.pulse < 0.2,
+				`kick false-fired on snare noise: ${viz.circles.kick.pulse.toFixed(3)}`,
+			);
+		});
+
+		it('decays the pulse back toward the center', () => {
+			const { analyzer, viz, clock } = circlesHarness();
+			run(analyzer, () => 0, 200, clock);
+			run(
+				analyzer,
+				(n) => 0.5 * Math.sin((2 * Math.PI * 80 * n) / SR),
+				SUB_CHUNK_MS * 3,
+				clock,
+			);
+			const fired = viz.circles.kick.pulse;
+			run(analyzer, () => 0, 500, clock);
+			const settled = viz.circles.kick.pulse;
+			assert(
+				settled < fired * 0.2,
+				`pulse ${settled.toFixed(3)} did not decay from ${fired.toFixed(3)}`,
+			);
+		});
+
+		it('waits out the refractory window between hits', () => {
+			const { analyzer, viz, clock } = circlesHarness();
+			run(analyzer, () => 0, 200, clock);
+			const kick = (n) => 0.5 * Math.sin((2 * Math.PI * 80 * n) / SR);
+			run(analyzer, kick, SUB_CHUNK_MS * 3, clock);
+			const afterFirst = viz.circles.kick.hitAt;
+			// Continuous bass: the flux level catches up inside the
+			// refractory window and sustained energy never re-triggers.
+			run(analyzer, kick, 200, clock);
+			assert.strictEqual(viz.circles.kick.hitAt, afterFirst, 're-triggered');
+		});
+
+		it('kicks through a sustained bass floor (hip-hop/EDM)', () => {
+			const { analyzer, viz, clock } = rawHarness();
+			run(analyzer, () => 0, 200, clock);
+			// Continuous 60Hz bass with a harder 110Hz kick landing every
+			// 200ms (50ms burst) — the flux gate must fire per kick, not
+			// on the floor.
+			const PERIOD = Math.round(SR * 0.2);
+			const BURST = Math.round(SR * 0.05);
+			const kick = (t) => (n) =>
+				0.15 * Math.sin((2 * Math.PI * 60 * (t + n)) / SR) +
+				((t + n) % PERIOD < BURST
+					? 0.5 * Math.sin((2 * Math.PI * 110 * (t + n)) / SR)
+					: 0);
+			let t = 0;
+			const rises = [];
+			let prev = 0;
+			analyzer.on('analysis', () => {
+				const p = viz.circles.kick.pulse;
+				if (p > prev + 0.05) rises.push(p);
+				prev = p;
+			});
+			for (let i = 0; i < Math.round(1000 / SUB_CHUNK_MS); i++) {
+				analyzer.process(subChunk(kick(t)));
+				t += SUB_CHUNK_SAMPLES;
+				clock.advance(SUB_CHUNK_MS);
+			}
+			assert(
+				rises.length >= 3,
+				`only ${rises.length} kick rises over 1s of periodic hits`,
+			);
+		});
+
+		it('locks onto the band amplitude across quiet and loud mixes', () => {
+			const { analyzer, viz, clock } = circlesHarness();
+			run(analyzer, () => 0, 300, clock);
+			// Peak-pulse snapshot: the pulse is already decaying by the end
+			// of a run, so read the max seen while it played.
+			const track = (fn) => {
+				let max = 0;
+				const h = () => {
+					max = Math.max(max, viz.circles.kick.pulse);
+				};
+				analyzer.on('analysis', h);
+				run(analyzer, fn, SUB_CHUNK_MS * 3, clock);
+				analyzer.off('analysis', h);
+				return max;
+			};
+			// Loud hit: full-strength pulse.
+			const loudPulse = track(
+				(n) => 0.6 * Math.sin((2 * Math.PI * 80 * n) / SR),
+			);
+			assert(loudPulse > 0.9, `loud hit pulse ${loudPulse.toFixed(2)}`);
+			// A quieter hit later must still fire (same genre-level within
+			// the gate) at proportionally lower strength.
+			run(analyzer, () => 0, 300, clock);
+			const quietPulse = track(
+				(n) => 0.25 * Math.sin((2 * Math.PI * 80 * n) / SR),
+			);
+			assert(
+				quietPulse > 0.3 && quietPulse < loudPulse * 0.8,
+				`quiet hit strength ${quietPulse.toFixed(2)} not scaled`,
+			);
+		});
+
+		// Render: mock grid, pulses set directly (detection covered above).
+		function drawCircles(pulses, cols = 61, rows = 31, colors) {
+			const v = new Visualizer();
+			v.setMode('circles');
+			v.circles.kick.pulse = pulses.kick;
+			v.circles.snare.pulse = pulses.snare;
+			const grid = mockGrid(cols, rows);
+			v.drawCirclesCells(
+				grid,
+				colors || {
+					accent: '#f87a52',
+					playing: '#9ece6a',
+					bg: '#101010',
+				},
+			);
+			return grid;
+		}
+
+		// Composite the fill list like the real grid would: later fills
+		// overwrite earlier ones cell by cell.
+		function composite(grid) {
+			const cells = new Map();
+			for (const f of grid.fills) {
+				for (let x = f.x; x < f.x + f.w; x++) {
+					for (let y = f.y; y < f.y + f.h; y++) {
+						cells.set(`${x},${y}`, f.color);
+					}
+				}
+			}
+			return cells;
+		}
+
+		it('paints in-bounds cells, centered', () => {
+			const grid = drawCircles({ kick: 1, snare: 0.5 });
+			assert(grid.fills.length > 0, 'no fills');
+			for (const f of grid.fills) {
+				assert(f.x >= 0 && f.x + f.w <= grid.cols, 'x out of grid');
+				assert(f.y >= 0 && f.y + f.h <= grid.rows, 'y out of grid');
+			}
+			const xs = grid.fills.flatMap((f) => [f.x, f.x + f.w - 1]);
+			const midX = (Math.min(...xs) + Math.max(...xs)) / 2;
+			assert(
+				Math.abs(midX - (grid.cols - 1) / 2) <= 2,
+				`ring center x ${midX} off ${(grid.cols - 1) / 2}`,
+			);
+		});
+
+		it('snare ring paints on top of kick (full overlap)', () => {
+			// Equal pulses → equal radii → the snare ring covers the kick
+			// ring exactly; after compositing, no cell may keep kick colour.
+			const grid = drawCircles({ kick: 0.8, snare: 0.8 });
+			const cells = [...composite(grid).values()];
+			assert(cells.includes('#9ece6a'), 'no snare ring painted');
+			assert(!cells.includes('#f87a52'), 'kick ring visible under snare');
+		});
+
+		it('kick ring visible when snare silent', () => {
+			const grid = drawCircles({ kick: 0.8, snare: 0 });
+			assert(
+				[...composite(grid).values()].includes('#f87a52'),
+				'no kick ring painted',
+			);
+		});
+
+		it('idles at a tiny base ring, never empty', () => {
+			const grid = drawCircles({ kick: 0, snare: 0 });
+			assert(grid.fills.length > 0, 'idle draw empty');
+			const covered = grid.fills.reduce((n, f) => n + f.w * f.h, 0);
+			assert(covered < 60, `idle dot too big: ${covered} cells`);
+		});
+
+		it('degrades to flat ring colours on system colour names', () => {
+			const grid = drawCircles({ kick: 0.8, snare: 0.3 }, 61, 31, {
+				accent: 'LinkText',
+				playing: 'CanvasText',
+				bg: 'Canvas',
+			});
+			const colors = new Set(grid.fills.map((f) => f.color));
+			assert(colors.has('LinkText'), 'kick ring lost on fallback');
+			assert(colors.has('CanvasText'), 'snare ring lost on fallback');
+			assert.strictEqual(colors.size, 2, `${colors.size} colours leaked`);
+		});
+	});
+
 	describe('cadence', () => {
 		it('emits once per sub-chunk with a bounded buffer', () => {
 			const { analyzer } = freshAnalyzer();

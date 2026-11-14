@@ -105,10 +105,21 @@ export function createArtPane({ els, win, document, config, visualizer, log }) {
 	// 3n-1; the panel centers the box in the leftover width. Height stays
 	// the full budget under the track meta. maxBars rides the key: a
 	// quality change must refit even if the terminal didn't resize.
+	// Mode-aware: bars size the box to the bar stride; circles want a
+	// visually square box (width = height × cell aspect). The mode and
+	// ratio ride the key so a mode switch or measurement change refits
+	// even when the terminal itself didn't resize.
 	function fitVizBox() {
-		const key = `${win.innerWidth}x${win.innerHeight}x${visualizer.maxBars || 0}`;
+		const key = `${win.innerWidth}x${win.innerHeight}x${visualizer.maxBars || 0}x${visualizer.mode}x${cellRatio}`;
 		if (vizKey === key) return;
 		vizKey = key;
+		if (visualizer.mode === 'circles') {
+			const rows = boxRows();
+			const cols = Math.min(artAvailW(), Math.round(rows * cellRatio));
+			els.artBox.style.width = `${cols + 4}px`;
+			els.artBox.style.height = `${rows + 2}px`;
+			return;
+		}
 		const fitBars = Math.max(1, Math.floor((artAvailW() + 1) / 3));
 		const numBars = Math.max(
 			1,
@@ -134,6 +145,7 @@ export function createArtPane({ els, win, document, config, visualizer, log }) {
 			accent: vizColor('--accent', '#f87a52'),
 			playing: vizColor('--playing', '#9ece6a'),
 			muted: vizColor('--muted', 'gray'),
+			bg: vizColor('--bg', '#101010'),
 		};
 	}
 

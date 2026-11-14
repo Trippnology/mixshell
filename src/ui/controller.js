@@ -285,6 +285,7 @@ export function init(term, app, attachReady) {
 			`Cell ${px.width}×${px.height} px → ratio ${ratio.toFixed(3)} (${source})`,
 		);
 		artPane.setCellRatio(ratio, px);
+		visualizer.setCellRatio(ratio);
 		if (state.activeTab === SCREENS.MAIN) renderMain();
 	}
 
@@ -517,7 +518,9 @@ export function init(term, app, attachReady) {
 	// mode-agnostic.
 	function syncVizNeeds() {
 		analyzer.setSpectrumEnabled(
-			vizMode() === 'bars' || vizMode() === 'waveform',
+			vizMode() === 'bars' ||
+				vizMode() === 'waveform' ||
+				vizMode() === 'circles',
 		);
 		const quality = config.get('visualizerQuality');
 		visualizer.setMaxBars(VIZ_BARS[quality] || VIZ_BARS.medium);
