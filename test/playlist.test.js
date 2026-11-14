@@ -28,10 +28,10 @@ describe('Playlist boundaries', () => {
 		assert.strictEqual(playlist.currentIndex, 0);
 	});
 
-	it('next wraps with repeat on', () => {
+	it('next wraps with repeat all', () => {
 		const playlist = makePlaylist();
 		playlist.select(1);
-		playlist.repeat = true;
+		playlist.repeat = 'all';
 
 		assert.strictEqual(playlist.next(), playlist.tracks[0]);
 		assert.strictEqual(playlist.currentIndex, 0);
@@ -44,9 +44,9 @@ describe('Playlist boundaries', () => {
 		assert.strictEqual(playlist.currentIndex, 0);
 	});
 
-	it('previous wraps with repeat on', () => {
+	it('previous wraps with repeat all', () => {
 		const playlist = makePlaylist();
-		playlist.repeat = true;
+		playlist.repeat = 'all';
 
 		assert.strictEqual(playlist.previous(), playlist.tracks[1]);
 		assert.strictEqual(playlist.currentIndex, 1);
@@ -179,10 +179,10 @@ describe('Playlist shuffle', () => {
 		assert.strictEqual(playlist.currentIndex, 0);
 	});
 
-	it('repeats the only track with repeat on', () => {
+	it('repeats the only track with repeat all', () => {
 		const playlist = makePlaylist(1);
 		playlist.toggleShuffle();
-		playlist.repeat = true;
+		playlist.repeat = 'all';
 
 		assert.strictEqual(playlist.next(), playlist.tracks[0]);
 		assert.strictEqual(playlist.currentIndex, 0);
@@ -197,7 +197,7 @@ describe('Playlist shuffle', () => {
 		playlist.next();
 		assert.strictEqual(playlist.next(), null);
 
-		playlist.repeat = true;
+		playlist.repeat = 'all';
 		assert.notStrictEqual(playlist.next(), null);
 		assert.strictEqual(playlist.currentIndex, firstIndex);
 	});
@@ -212,7 +212,7 @@ describe('Playlist shuffle', () => {
 		assert.strictEqual(playlist.currentIndex, firstIndex);
 		assert.strictEqual(playlist.previous(), null);
 
-		playlist.repeat = true;
+		playlist.repeat = 'all';
 		assert.strictEqual(playlist.previous(), playlist.shuffleOrder[3]);
 		assert.strictEqual(playlist.current, playlist.shuffleOrder[3]);
 	});
@@ -275,13 +275,13 @@ describe('Playlist session restore (issues/027)', () => {
 			],
 			currentIndex: 1,
 			shuffle: false,
-			repeat: true,
+			repeat: 'all',
 		});
 
 		assert.strictEqual(playlist.length, 3);
 		assert.strictEqual(playlist.currentIndex, 1);
 		assert.strictEqual(playlist.shuffle, false);
-		assert.strictEqual(playlist.repeat, true);
+		assert.strictEqual(playlist.repeat, 'all');
 		assert.strictEqual(playlist.shuffleOrder, null);
 		assert.strictEqual(updated, 1);
 	});
@@ -302,5 +302,83 @@ describe('Playlist session restore (issues/027)', () => {
 		assert.strictEqual(playlist.currentIndex, 1);
 		assert.strictEqual(playlist.shuffleOrder[0], playlist.current);
 		assert.strictEqual(playlist.shuffleOrder.length, 2);
+	});
+});
+
+describe('Repeat modes (issues/037)', () => {
+	it('toggleRepeat cycles off → all → one → off emitting the new mode', () => {
+		const playlist = makePlaylist();
+		const modes = [];
+		playlist.on('repeatToggled', (mode) => modes.push(mode));
+
+		assert.strictEqual(playlist.repeat, 'off');
+		assert.strictEqual(playlist.toggleRepeat(), 'all');
+		assert.strictEqual(playlist.toggleRepeat(), 'one');
+		assert.strictEqual(playlist.toggleRepeat(), 'off');
+
+		assert.deepStrictEqual(modes, ['all', 'one', 'off']);
+	});
+
+	it('next(true) under repeat one replays the current track', () => {
+		const playlist = makePlaylist(3);
+		playlist.select(1);
+		playlist.repeat = 'one';
+		let changed = null;
+		playlist.on('trackChanged', (track) => {
+			changed = track;
+		});
+
+		const next = playlist.next(true);
+
+		assert.strictEqual(next, playlist.tracks[1]);
+		assert.strictEqual(playlist.currentIndex, 1);
+		assert.strictEqual(changed, playlist.tracks[1]);
+	});
+
+	it('manual next under repeat one moves to the neighbouring track', () => {
+		const playlist = makePlaylist(3);
+		playlist.select(1);
+		playlist.repeat = 'one';
+
+		assert.strictEqual(playlist.next(), playlist.tracks[2]);
+		assert.strictEqual(playlist.currentIndex, 2);
+	});
+
+	it('manual next at the queue end under repeat one wraps like all', () => {
+		const playlist = makePlaylist(3);
+		playlist.select(2);
+		playlist.repeat = 'one';
+
+		assert.strictEqual(playlist.next(), playlist.tracks[0]);
+		assert.strictEqual(playlist.currentIndex, 0);
+	});
+
+	it('previous under repeat one wraps like all', () => {
+		const playlist = makePlaylist(3);
+		playlist.repeat = 'one';
+
+		assert.strictEqual(playlist.previous(), playlist.tracks[2]);
+		assert.strictEqual(playlist.currentIndex, 2);
+	});
+
+	it('repeat one with a single track keeps handing it back', () => {
+		const playlist = makePlaylist(1);
+		playlist.repeat = 'one';
+
+		assert.strictEqual(playlist.next(true), playlist.tracks[0]);
+	});
+
+	it('setRepeat applies known modes and ignores unknown/no-op ones', () => {
+		const playlist = makePlaylist();
+		const modes = [];
+		playlist.on('repeatToggled', (mode) => modes.push(mode));
+
+		playlist.setRepeat('one');
+		playlist.setRepeat('one');
+		playlist.setRepeat('bogus');
+		playlist.setRepeat('off');
+
+		assert.strictEqual(playlist.repeat, 'off');
+		assert.deepStrictEqual(modes, ['one', 'off']);
 	});
 });

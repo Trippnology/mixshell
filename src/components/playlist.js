@@ -1,7 +1,7 @@
 import { EventEmitter } from 'node:events';
 import path from 'node:path';
 
-import { isAudioFile } from '../constants.js';
+import { isAudioFile, REPEAT_MODES } from '../constants.js';
 
 function makeTrack(filePath) {
 	return { path: filePath, name: path.basename(filePath) };
@@ -13,7 +13,8 @@ export class Playlist extends EventEmitter {
 		this.tracks = [];
 		this.currentIndex = -1;
 		this.shuffle = false;
-		this.repeat = false;
+		// Repeat mode (issues/037): 'off' | 'all' | 'one'.
+		this.repeat = 'off';
 		this.shuffleOrder = null;
 	}
 
@@ -49,7 +50,7 @@ export class Playlist extends EventEmitter {
 		this.tracks = tracks;
 		this.currentIndex = Math.min(Math.max(currentIndex, -1), tracks.length - 1);
 		this.shuffle = shuffle;
-		this.repeat = repeat;
+		this.repeat = REPEAT_MODES.includes(repeat) ? repeat : 'off';
 		if (this.shuffle) {
 			this.buildShuffleOrder();
 		} else {
@@ -222,8 +223,18 @@ export class Playlist extends EventEmitter {
 		this.emit('updated');
 	}
 
-	next() {
+	// auto marks the end-of-track path (Player's 'ended' handler,
+	// issues/037): under repeat 'one' the current track is handed back for
+	// a restart. The check fires before the 'all' wrap-around. Manual
+	// next() (auto falsy) always moves to the neighbouring track — and
+	// skipFailed relies on that so a broken track cannot retry itself.
+	next(auto = false) {
 		if (this.isEmpty) return null;
+
+		if (auto && this.repeat === 'one' && this.current) {
+			this.emit('trackChanged', this.current);
+			return this.current;
+		}
 
 		if (this.shuffle) {
 			const position = this.shuffleOrder.indexOf(this.current);
@@ -231,7 +242,7 @@ export class Playlist extends EventEmitter {
 				this.currentIndex = this.tracks.indexOf(
 					this.shuffleOrder[position + 1],
 				);
-			} else if (this.repeat) {
+			} else if (this.repeat !== 'off') {
 				this.currentIndex = this.tracks.indexOf(this.shuffleOrder[0]);
 			} else {
 				return null;
@@ -239,7 +250,7 @@ export class Playlist extends EventEmitter {
 		} else {
 			this.currentIndex++;
 			if (this.currentIndex >= this.tracks.length) {
-				if (this.repeat) {
+				if (this.repeat !== 'off') {
 					this.currentIndex = 0;
 				} else {
 					this.currentIndex = this.tracks.length - 1;
@@ -261,7 +272,7 @@ export class Playlist extends EventEmitter {
 				this.currentIndex = this.tracks.indexOf(
 					this.shuffleOrder[position - 1],
 				);
-			} else if (this.repeat) {
+			} else if (this.repeat !== 'off') {
 				this.currentIndex = this.tracks.indexOf(
 					this.shuffleOrder[this.shuffleOrder.length - 1],
 				);
@@ -271,7 +282,7 @@ export class Playlist extends EventEmitter {
 		} else {
 			this.currentIndex--;
 			if (this.currentIndex < 0) {
-				if (this.repeat) {
+				if (this.repeat !== 'off') {
 					this.currentIndex = this.tracks.length - 1;
 				} else {
 					this.currentIndex = 0;
@@ -307,9 +318,18 @@ export class Playlist extends EventEmitter {
 		return this.shuffle;
 	}
 
+	// Cycle off → all → one → off (issues/037); returns the new mode.
 	toggleRepeat() {
-		this.repeat = !this.repeat;
+		const index = REPEAT_MODES.indexOf(this.repeat);
+		this.repeat = REPEAT_MODES[(index + 1) % REPEAT_MODES.length];
 		this.emit('repeatToggled', this.repeat);
 		return this.repeat;
+	}
+
+	// Set the mode directly (MPRIS LoopStatus setter, issues/037).
+	setRepeat(mode) {
+		if (!REPEAT_MODES.includes(mode) || mode === this.repeat) return;
+		this.repeat = mode;
+		this.emit('repeatToggled', this.repeat);
 	}
 }

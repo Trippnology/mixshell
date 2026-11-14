@@ -37,7 +37,7 @@ describe('Session persistence (issues/027)', () => {
 			tracks: [{ path: '/a.mp3', name: 'a.mp3' }],
 			currentIndex: 0,
 			shuffle: false,
-			repeat: true,
+			repeat: 'all',
 		});
 		const player = makePlayer();
 		player.position = 42;
@@ -46,9 +46,33 @@ describe('Session persistence (issues/027)', () => {
 		const saved = JSON.parse(readFileSync(file, 'utf8'));
 		assert.strictEqual(saved.currentIndex, 0);
 		assert.strictEqual(saved.position, 42);
-		assert.strictEqual(saved.repeat, true);
+		assert.strictEqual(saved.repeat, 'all');
 		assert.strictEqual(saved.shuffle, false);
 		assert.deepStrictEqual(saved.tracks, [{ path: '/a.mp3', name: 'a.mp3' }]);
+	});
+
+	it('round-trips the repeat mode (issues/037)', () => {
+		({ dir } = makeTrackDir());
+		const file = path.join(dir, 'session.json');
+		writeFileSync(
+			file,
+			JSON.stringify({
+				tracks: [{ path: path.join(dir, 'track-1.mp3'), name: 'track-1.mp3' }],
+				currentIndex: 0,
+				position: 0,
+				shuffle: false,
+				repeat: 'one',
+			}),
+		);
+
+		const playlist = new Playlist();
+		const player = makePlayer();
+
+		assert.strictEqual(restoreSession({ player, playlist }, file), true);
+		assert.strictEqual(playlist.repeat, 'one');
+
+		saveSession({ player, playlist }, file);
+		assert.strictEqual(JSON.parse(readFileSync(file, 'utf8')).repeat, 'one');
 	});
 
 	it('restore loads the queue paused with position pending', () => {

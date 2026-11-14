@@ -46,7 +46,7 @@ describe('MPRIS metadata mapping (issues/029)', () => {
 describe('MPRIS startup (issues/029)', () => {
 	it('starts on a session bus or returns null gracefully — never throws', async () => {
 		const player = { on() {}, off() {}, position: 0 };
-		const playlist = { on() {}, off() {}, repeat: false, shuffle: false };
+		const playlist = { on() {}, off() {}, repeat: 'off', shuffle: false };
 
 		const handle = await startMpris({ player, playlist, quit() {} });
 

@@ -75,7 +75,7 @@ export function restoreSession({ player, playlist }, file = SESSION_FILE) {
 			tracks: alive,
 			currentIndex,
 			shuffle: Boolean(data.shuffle),
-			repeat: Boolean(data.repeat),
+			repeat: data.repeat,
 		});
 
 		const track = playlist.current;

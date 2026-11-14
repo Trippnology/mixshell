@@ -8,6 +8,10 @@ const ROOT_IFACE = 'org.mpris.MediaPlayer2';
 const PLAYER_IFACE = 'org.mpris.MediaPlayer2.Player';
 const TRACK_ID_BASE = '/com/trippnology/mixshell/Track';
 
+// Repeat mode (issues/037) ↔ MPRIS LoopStatus.
+const LOOP_STATUS = { off: 'None', all: 'Playlist', one: 'Track' };
+const LOOP_TO_MODE = { None: 'off', Playlist: 'all', Track: 'one' };
+
 const trackIdFor = (index) => `${TRACK_ID_BASE}/${Math.max(0, index)}`;
 
 // Pure mapping of the current playlist track + parsed metadata to the
@@ -120,11 +124,12 @@ export async function startMpris({ player, playlist, quit }) {
 				: 'Stopped';
 		}
 		get LoopStatus() {
-			return playlist.repeat ? 'Playlist' : 'None';
+			return LOOP_STATUS[playlist.repeat] ?? 'None';
 		}
 		set LoopStatus(value) {
-			if ((value === 'Playlist') !== Boolean(playlist.repeat)) {
-				playlist.toggleRepeat();
+			const mode = LOOP_TO_MODE[value];
+			if (mode) {
+				playlist.setRepeat(mode);
 			}
 		}
 		get Shuffle() {

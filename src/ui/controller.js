@@ -1,5 +1,5 @@
 import { saveSession } from '../components/session.js';
-import { KEYS, SCREENS } from '../constants.js';
+import { KEYS, REPEAT_LABELS, SCREENS } from '../constants.js';
 import { DBG } from '../utils/debug.js';
 import { formatTime } from '../utils/format.js';
 import { graphicsLabel } from '../utils/terminalGraphics.js';
@@ -450,7 +450,7 @@ export function init(term, app, attachReady) {
 			els.playlistInfo.textContent =
 				`Playlist (${playlist.tracks.length} tracks) ` +
 				`Shuffle: ${playlist.shuffle ? 'ON' : 'OFF'} ` +
-				`Repeat: ${playlist.repeat ? 'ON' : 'OFF'}`;
+				`Repeat: ${REPEAT_LABELS[playlist.repeat] ?? 'OFF'}`;
 		}
 		listView.render(els.playlistList, listItems());
 	}

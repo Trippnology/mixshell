@@ -87,6 +87,11 @@ export const SEEK_STEP_OPTIONS = [5, 10, 15, 30];
 // Audio backends (issues/020/021); takes effect on the next play.
 export const AUDIO_ENGINES = ['ffmpeg', 'webaudio'];
 
+// Repeat modes (issues/037): Playlist.repeat holds one of these strings;
+// toggleRepeat() cycles through the array in this order.
+export const REPEAT_MODES = ['off', 'all', 'one'];
+export const REPEAT_LABELS = { off: 'OFF', all: 'ALL', one: 'ONE' };
+
 export const DEFAULT_CONFIG = {
 	mediaDirectory: process.env.HOME || process.env.USERPROFILE || '.',
 	play_when_first_track_queued: true,

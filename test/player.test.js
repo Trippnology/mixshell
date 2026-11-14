@@ -36,7 +36,7 @@ function fakeEngine() {
 
 // Shared harness: Player + fake engine + queue of trackCount paths. The
 // overridden play() mirrors the real one — a started track is a playing one.
-function makePlayer(trackCount = 2, { repeat = false } = {}) {
+function makePlayer(trackCount = 2, { repeat = 'off' } = {}) {
 	const playlist = new Playlist();
 	playlist.repeat = repeat;
 	const player = new Player(playlist, makeConfig());
@@ -129,15 +129,38 @@ describe('Player', () => {
 		assert.strictEqual(playlist.currentIndex, 1);
 	});
 
-	it('wraps and plays when repeat is on', () => {
+	it('wraps and plays when repeat is all', () => {
 		const { playlist, playCount } = setup();
 		playlist.select(1);
-		playlist.repeat = true;
+		playlist.repeat = 'all';
 
 		player.engine.emit('ended');
 
 		assert.strictEqual(playCount(), 1);
 		assert.strictEqual(playlist.currentIndex, 0);
+	});
+
+	it('replays the same track on ended under repeat one (issues/037)', () => {
+		const { playlist, playCount } = setup(3);
+		playlist.select(1);
+		playlist.repeat = 'one';
+
+		player.engine.emit('ended');
+
+		assert.strictEqual(playCount(), 1);
+		assert.strictEqual(playlist.currentIndex, 1, 'same track restarts');
+	});
+
+	it('skipFailed advances under repeat one instead of retrying (issues/037)', () => {
+		const { playlist, playCount } = setup(3);
+		playlist.select(1);
+		playlist.repeat = 'one';
+		player.isPlaying = true;
+
+		player.engine.emit('error', new Error('boom'));
+
+		assert.strictEqual(playCount(), 1);
+		assert.strictEqual(playlist.currentIndex, 2, 'moved on, no retry loop');
 	});
 
 	it('does not restart the last track on manual next with repeat off', () => {
@@ -203,7 +226,7 @@ describe('Player error resilience (issues/026)', () => {
 	});
 
 	it('stops with playbackStalled after every track failed consecutively', () => {
-		const { playCount } = setup(2, { repeat: true });
+		const { playCount } = setup(2, { repeat: 'all' });
 		player.isPlaying = true;
 		const stalls = [];
 		player.on('playbackStalled', (count) => stalls.push(count));
@@ -239,7 +262,7 @@ describe('Player error resilience (issues/026)', () => {
 	});
 
 	it('a user-driven next() breaks the failure chain', () => {
-		const { playlist } = setup(2, { repeat: true });
+		const { playlist } = setup(2, { repeat: 'all' });
 		player.isPlaying = true;
 		const stalls = [];
 		player.on('playbackStalled', (count) => stalls.push(count));

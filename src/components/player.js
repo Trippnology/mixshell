@@ -99,7 +99,9 @@ export class Player extends EventEmitter {
 		});
 		this.engine.on('ended', () => {
 			this.stop();
-			const nextTrack = this.playlist.next();
+			// auto=true: repeat 'one' replays the same track here instead
+			// of advancing (issues/037).
+			const nextTrack = this.playlist.next(true);
 			if (nextTrack) {
 				this.play();
 			}
