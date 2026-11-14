@@ -219,6 +219,7 @@ export function init(term, app, attachReady) {
 		getCursor: () => cursor(),
 		setCursor,
 		onSelectionChange: () => render(),
+		onActivate: activateRow,
 		activeContainer: activeListContainer,
 	});
 
@@ -741,6 +742,31 @@ export function init(term, app, attachReady) {
 		if (playlist.move(index, delta)) {
 			setCursor(index + delta);
 		}
+	}
+
+	// Double-click on a list row (issues/044): same action as Enter on the
+	// tab, modifiers mirroring Alt+Enter / Ctrl+Enter. Settings/debug rows
+	// stay click-only — an accidental double-click must not apply a
+	// setting, and the issue only asks for the three playback tabs.
+	function activateRow(e) {
+		switch (state.activeTab) {
+			case SCREENS.BROWSER:
+				if (e.altKey || e.shiftKey) queueBrowserSelection(false);
+				else if (e.ctrlKey) queueBrowserSelection(true);
+				else openBrowserEntry();
+				break;
+			case SCREENS.PLAYLIST:
+				// The save prompt owns Enter (issues/028) — double-click
+				// must not play under it either.
+				if (!playlistPanel.getPrompt()) playSelectedTrack();
+				break;
+			case SCREENS.LIBRARY:
+				if (e.altKey || e.shiftKey) libraryPanel.queueSelection();
+				else if (e.ctrlKey) libraryPanel.queueNext();
+				else libraryPanel.openEntry();
+				break;
+		}
+		render();
 	}
 
 	// --- Keyboard ---------------------------------------------------------------

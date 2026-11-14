@@ -14,6 +14,7 @@ export function createListView({
 	getCursor,
 	setCursor,
 	onSelectionChange,
+	onActivate,
 	activeContainer,
 }) {
 	const el = makeEl(document);
@@ -74,6 +75,12 @@ export function createListView({
 				if (getCursor() === i) return;
 				setCursor(i);
 				onSelectionChange();
+			});
+			// Double-click (issues/044): termdom synthesizes dblclick from the
+			// terminal's mouse reports (same point, same button, 500ms), carrying
+			// the SGR modifier bits for the Alt+double-click queue variants.
+			row.addEventListener('dblclick', (e) => {
+				onActivate(e);
 			});
 			container.appendChild(row);
 			if (!firstRow) firstRow = row;
