@@ -24,7 +24,7 @@
  * body's padding-top clears the 1px header. */
 body {
 	min-height: 100vh;
-	padding: 1px 0 3px;
+	padding: 1px 0 4px;
 }
 
 #header {
@@ -84,9 +84,12 @@ body {
 	bottom: 0;
 	left: 0;
 	right: 0;
-	height: 3px;
+	height: 4px;
 	display: flex;
 	flex-direction: column;
+	/* Rows pin to the bottom: hiding the seek row (no track) leaves the
+	 * old three-row footer instead of a blank top row (issues/038). */
+	justify-content: flex-end;
 	padding: 0 1ch;
 	background-color: var(--bg);
 	color: var(--muted);
@@ -105,6 +108,33 @@ kbd {
 }
 
 #status {
+	color: var(--fg);
+}
+
+/* Seek bar row (issues/038): <progress> flexes to the width left beside
+ * the clock; the engine paints the track part at 1lh, so the whole row
+ * costs one cell. Plain DOM per timeUpdate — never canvas (issues/035).
+ * Fill/groove colours are theme vars through the progress pseudo-elements
+ * (the engine maps them onto its shadow parts; no colour literals here). */
+#seekRow {
+	display: flex;
+	gap: 1ch;
+}
+
+#seekBar {
+	flex: 1 1 auto;
+}
+
+#seekBar::-webkit-progress-bar {
+	background-color: var(--muted);
+}
+
+#seekBar::-webkit-progress-value,
+#seekBar::-moz-progress-bar {
+	background-color: var(--accent);
+}
+
+#seekClock {
 	color: var(--fg);
 }
 
@@ -127,7 +157,7 @@ kbd {
 .panel.active {
 	display: flex;
 	flex-direction: column;
-	height: calc(100vh - 6px);
+	height: calc(100vh - 7px);
 }
 
 /* Panel breadcrumbs: pinned above the scroll port, structurally — rows

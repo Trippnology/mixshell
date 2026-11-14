@@ -50,6 +50,9 @@ export function init(term, app, attachReady) {
 		debugList: $('#debugList'),
 		shortcutsGlobal: $('#shortcutsGlobal'),
 		shortcutsLocal: $('#shortcutsLocal'),
+		seekRow: $('#seekRow'),
+		seekBar: $('#seekBar'),
+		seekClock: $('#seekClock'),
 		status: $('#status'),
 		toast: $('#toast'),
 		toastMsg: $('#toastMsg'),
@@ -375,7 +378,6 @@ export function init(term, app, attachReady) {
 			} else {
 				line = `${icon} Unknown track`;
 			}
-			line += ` | ${formatTime(state.currentTime)}/${formatTime(state.duration)}`;
 		} else {
 			line = `■ No track selected`;
 		}
@@ -383,6 +385,27 @@ export function init(term, app, attachReady) {
 			? ' | Vol: muted'
 			: ` | Vol: ${Math.round(player.volume * 100)}%`;
 		els.status.textContent = line;
+		renderSeekBar();
+	}
+
+	// Seek bar row (issues/038): <progress> + clock, plain DOM updated per
+	// timeUpdate (1 Hz while playing, frozen while paused — timeUpdate does
+	// not fire then). Unknown duration → no fraction to fill: bar hidden,
+	// elapsed-only clock. The footer pins rows to the bottom, so hiding the
+	// row leaves the old three-row footer geometry.
+	function renderSeekBar() {
+		const playing = player.isPlaying;
+		els.seekRow.classList.toggle('hidden', !playing);
+		if (!playing) return;
+		const known = state.duration > 0;
+		els.seekBar.classList.toggle('hidden', !known);
+		if (known) {
+			els.seekClock.textContent = `${formatTime(state.currentTime)} / ${formatTime(state.duration)}`;
+			els.seekBar.max = state.duration;
+			els.seekBar.value = state.currentTime;
+		} else {
+			els.seekClock.textContent = formatTime(state.currentTime);
+		}
 	}
 
 	// Label/value rows. columns=2 renders the main panel's two-column
@@ -508,6 +531,19 @@ export function init(term, app, attachReady) {
 
 	els.tabs.forEach((tab) => {
 		tab.addEventListener('click', () => switchTab(tab.dataset.tab));
+	});
+
+	// Click-to-seek (issues/038): the fraction math is ours — the engine's
+	// <progress> carries no click-to-value behaviour. Compare clientX with
+	// the host's own rect: the hit target may retarget out of the shadow
+	// bar/track parts, so the host box is the only stable denominator.
+	// Player.seek clamps the seconds (paused seeks and no-track no-ops
+	// included).
+	els.seekBar.addEventListener('click', (e) => {
+		if (!player.isPlaying || !(state.duration > 0)) return;
+		const rect = els.seekBar.getBoundingClientRect();
+		if (!(rect.width > 0)) return;
+		player.seek(((e.clientX - rect.left) / rect.width) * state.duration);
 	});
 
 	// --- Visualizer ---------------------------------------------------------------
