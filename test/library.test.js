@@ -3,6 +3,8 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
+import Database from 'better-sqlite3';
+
 import { Library } from '../src/components/library.js';
 
 // Deterministic fake parser: file name decides artist/album/genre/year so
@@ -320,6 +322,111 @@ describe('Library', () => {
 			const recent = library.recentlyAdded(2);
 			assert.strictEqual(recent.length, 2);
 			assert.ok(recent[0].addedAt >= recent[1].addedAt);
+		});
+	});
+
+	describe('favourites', () => {
+		beforeEach(async () => {
+			await library.scan([root]);
+		});
+
+		it('round-trips the flag through favourites()', () => {
+			const trackPath = path.join(root, 'a.mp3');
+			assert.deepStrictEqual(library.favourites(), []);
+			assert.strictEqual(library.toggleFavourite(trackPath), true);
+			const [fav] = library.favourites();
+			assert.strictEqual(fav.path, trackPath);
+			assert.strictEqual(fav.favourite, 1);
+			assert.strictEqual(library.toggleFavourite(trackPath), false);
+			assert.deepStrictEqual(library.favourites(), []);
+		});
+
+		it('toggleFavourite flips and returns the new state', () => {
+			const trackPath = path.join(root, 'b.flac');
+			assert.strictEqual(library.toggleFavourite(trackPath), true);
+			assert.strictEqual(library.toggleFavourite(trackPath), false);
+			assert.strictEqual(library.favourites().length, 0);
+		});
+
+		it('stars a file never scanned by indexing it (filename bootstrap)', () => {
+			const ghost = path.join(root, 'unscanned.mp3');
+			assert.strictEqual(library.toggleFavourite(ghost), true);
+			const [fav] = library.favourites();
+			assert.strictEqual(fav.path, ghost);
+			assert.strictEqual(fav.title, 'unscanned.mp3');
+		});
+
+		it('survives a rescan of a changed file', async () => {
+			const trackPath = path.join(root, 'a.mp3');
+			library.toggleFavourite(trackPath);
+			fs.appendFileSync(trackPath, 'more-bytes'); // size changes → re-parse
+			await library.scan([root]);
+			const [fav] = library.favourites();
+			assert.strictEqual(fav.path, trackPath);
+			assert.strictEqual(fav.favourite, 1);
+		});
+
+		it('applies a sort spec', () => {
+			library.toggleFavourite(path.join(root, 'a.mp3'));
+			library.toggleFavourite(path.join(root, 'c.mp3'));
+			assert.deepStrictEqual(
+				library
+					.favourites({ key: 'title', dir: 'desc' })
+					.map((track) => track.title),
+				['Title C', 'Title A'],
+			);
+		});
+
+		it('favouritePaths lists starred paths for the row icons', () => {
+			const trackPath = path.join(root, 'nested', 'd.ogg');
+			library.toggleFavourite(trackPath);
+			assert.deepStrictEqual(library.favouritePaths(), [trackPath]);
+		});
+	});
+
+	// Schema bump (issues/045): a database created before the favourite
+	// column must migrate in place without losing its rows.
+	describe('favourite column migration', () => {
+		it('adds the column to a pre-favourite database, keeping data', () => {
+			const legacyRoot = fs.mkdtempSync(
+				path.join(os.tmpdir(), 'mixshell-legacy-'),
+			);
+			const dbPath = path.join(legacyRoot, 'library.db');
+			const legacy = new Database(dbPath);
+			// Pre-favourite schema, compressed; the column list must match
+			// what TRACK_COLUMNS and the upsert touch.
+			legacy.exec(`
+				CREATE TABLE tracks (
+					path TEXT PRIMARY KEY,
+					title TEXT NOT NULL DEFAULT '', artist TEXT NOT NULL DEFAULT '',
+					album_artist TEXT NOT NULL DEFAULT '', album TEXT NOT NULL DEFAULT '',
+					genre TEXT NOT NULL DEFAULT '', year INTEGER,
+					track TEXT NOT NULL DEFAULT '', duration REAL NOT NULL DEFAULT 0,
+					mtime_ms INTEGER NOT NULL DEFAULT 0, size INTEGER NOT NULL DEFAULT 0,
+					has_art INTEGER NOT NULL DEFAULT 0, play_count INTEGER NOT NULL DEFAULT 0,
+					first_played INTEGER, last_played INTEGER,
+					added_at INTEGER NOT NULL DEFAULT 0
+				);
+			`);
+			legacy
+				.prepare(
+					`INSERT INTO tracks (path, title, mtime_ms, size, added_at, play_count)
+					 VALUES (?, ?, 1, 1, 1, 7)`,
+				)
+				.run(path.join(legacyRoot, 'old.mp3'), 'Old title');
+			legacy.close();
+
+			const library = new Library({ dbPath, parse: fakeMeta });
+			try {
+				const [track] = library.search('');
+				assert.strictEqual(track.playCount, 7);
+				assert.strictEqual(track.favourite, 0);
+				library.toggleFavourite(track.path);
+				assert.strictEqual(library.favourites().length, 1);
+			} finally {
+				library.close();
+				fs.rmSync(legacyRoot, { recursive: true, force: true });
+			}
 		});
 	});
 

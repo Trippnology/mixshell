@@ -50,7 +50,8 @@ export function createLibraryPanel({
 		return tracks.map((track) => ({
 			kind: 'track',
 			path: track.path,
-			icon: '♪',
+			// Star glyph replaces ♪ on starred tracks (issues/045).
+			icon: track.favourite ? '★' : '♪',
 			audio: true,
 			text: `${track.artist} - ${track.title}`,
 			current: playlist.current?.path === track.path,
@@ -262,6 +263,14 @@ export function createLibraryPanel({
 		showMessage(playing ? `Playing next: ${row.text}` : `Queued: ${row.text}`);
 	}
 
+	// Star the selected track (issues/045, `f` in the Library tab).
+	function toggleFavourite() {
+		const row = selectedRow();
+		if (!row?.path) return;
+		const starred = library.toggleFavourite(row.path);
+		showMessage(starred ? `★ ${row.text}` : `Unstarred ${row.text}`);
+	}
+
 	function openEntry() {
 		const row = selectedRow();
 		if (!row) return;
@@ -286,11 +295,13 @@ export function createLibraryPanel({
 		els.libraryEmpty.textContent =
 			viewKey === 'search'
 				? 'Type to search the library.'
-				: !library.isConfigured()
-					? 'No library dirs. Press L in the browser to add one, then rescan in Settings.'
-					: library.scanning
-						? 'Scanning library…'
-						: 'Library is empty.';
+				: viewKey === 'favourites'
+					? 'No favourites yet. Press f on a track to star it.'
+					: !library.isConfigured()
+						? 'No library dirs. Press L in the browser to add one, then rescan in Settings.'
+						: library.scanning
+							? 'Scanning library…'
+							: 'Library is empty.';
 		els.libraryEmpty.classList.toggle('hidden', level.rows.length > 0);
 		renderList(els.libraryList, level.rows);
 	}
@@ -359,9 +370,13 @@ export function createLibraryPanel({
 		playViewSelection,
 		queueSelection,
 		queueNext,
+		toggleFavourite,
 		addAll,
-		// Index changed under us (scan finished, play counted): drop the
-		// stale drill snapshots and park the cursor.
+		// Index changed under us (scan finished, play counted, star toggled —
+		// issues/045): track rows now carry the favourite flag, so drilled
+		// snapshots re-slice; the cursor position stays meaningful (sort and
+		// membership rarely shift on a play count), unlike reset().
+		reslice: resliceTopLevel,
 		reset: () => {
 			lib.stack = [];
 			lib.rootCursor = 0;

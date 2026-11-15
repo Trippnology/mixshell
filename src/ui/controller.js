@@ -73,6 +73,9 @@ export function init(term, app, attachReady) {
 		currentSong: null,
 		currentTime: 0,
 		duration: 0,
+		// Starred track paths (issues/045) — refreshed from the library on
+		// every 'updated'; the browser/playlist icons read this set.
+		favPaths: new Set(),
 		debugMessages: [],
 		toastTimer: null,
 		vizInterval: null,
@@ -152,14 +155,21 @@ export function init(term, app, attachReady) {
 						: entry.isPlaylist
 							? '≡'
 							: entry.isAudio
-								? '♪'
+								? state.favPaths.has(entry.path)
+									? '★'
+									: '♪'
 								: '·',
 					text: entry.isDirectory ? `${entry.name}/` : entry.name,
 					audio: entry.isAudio,
 				}));
 			case SCREENS.PLAYLIST:
 				return playlist.tracks.map((track, index) => ({
-					icon: index === playlist.currentIndex ? '►' : '',
+					icon:
+						index === playlist.currentIndex
+							? '►'
+							: state.favPaths.has(track.path)
+								? '★'
+								: '',
 					text: track.name,
 					current: index === playlist.currentIndex,
 					audio: true,
@@ -722,6 +732,22 @@ export function init(term, app, attachReady) {
 		showMessage(`Added to library: ${dir}`);
 	}
 
+	// Star the selected track (issues/045, `f`).
+	function toggleBrowserFavourite() {
+		const entry = browser.getSelected();
+		if (!entry?.isAudio) return;
+		const starred = library.toggleFavourite(entry.path);
+		showMessage(starred ? `★ ${entry.name}` : `Unstarred ${entry.name}`);
+	}
+
+	function togglePlaylistFavourite() {
+		const index = cursor();
+		const track = playlist.tracks[index];
+		if (!track) return;
+		const starred = library.toggleFavourite(track.path);
+		showMessage(starred ? `★ ${track.name}` : `Unstarred ${track.name}`);
+	}
+
 	function playSelectedTrack() {
 		const index = cursor();
 		if (index >= 0 && index < playlist.length) {
@@ -894,6 +920,7 @@ export function init(term, app, attachReady) {
 					queueBrowserSelection(true);
 				else if (key === 'a') addAllAudio();
 				else if (key === 'L') addLibraryDir();
+				else if (key === 'f') toggleBrowserFavourite();
 				break;
 
 			case SCREENS.PLAYLIST:
@@ -906,6 +933,7 @@ export function init(term, app, attachReady) {
 				else if (key === 'o') playlistPanel.openBrowser();
 				else if (key === 'r') playlist.toggleRepeat();
 				else if (key === 'h') playlist.toggleShuffle();
+				else if (key === 'f') togglePlaylistFavourite();
 				break;
 
 			case SCREENS.LIBRARY:
@@ -920,6 +948,7 @@ export function init(term, app, attachReady) {
 				else if (key === KEYS.SELECT) libraryPanel.openEntry();
 				else if (key === KEYS.NAVIGATE_LEFT) libraryPanel.ascend();
 				else if (key === 'a') libraryPanel.addAll();
+				else if (key === 'f') libraryPanel.toggleFavourite();
 				else if (key === 't') libraryPanel.cycleWindow();
 				else if (key === 'S') libraryPanel.cycleSort();
 				else if (key === 'D') libraryPanel.flipSortDir();
@@ -940,6 +969,11 @@ export function init(term, app, attachReady) {
 	});
 
 	// --- Component events ---------------------------------------------------------------
+	// Star set for the browser/playlist icon columns (issues/045).
+	function refreshFavPaths() {
+		state.favPaths = new Set(library.favouritePaths());
+	}
+
 	player.on('play', (track, detail) => {
 		DBG(`play event: ${track.name}`);
 		// Count the play Winamp-style: once per track start, skips included.
@@ -1005,15 +1039,14 @@ export function init(term, app, attachReady) {
 			render();
 		}
 	});
-	// Any index change (e.g. a play counted) refreshes the active view;
-	// snapshots stay valid since track rows don't show play counts.
+	// Any index change (play counted, star toggled — issues/045) refreshes
+	// the star set and the active view; drilled snapshots re-slice since
+	// track rows carry the favourite flag (Favourites membership shifts).
+	refreshFavPaths();
 	library.on('updated', () => {
-		if (
-			state.activeTab === SCREENS.LIBRARY ||
-			state.activeTab === SCREENS.SETTINGS
-		) {
-			render();
-		}
+		refreshFavPaths();
+		if (state.activeTab === SCREENS.LIBRARY) libraryPanel.reslice();
+		if (isListTab()) render();
 	});
 
 	playlist.on('updated', () => {

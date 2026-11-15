@@ -25,6 +25,7 @@ export const LIBRARY_VIEWS = [
 	{ key: 'mostplayed', label: 'Most Played' },
 	{ key: 'recentadded', label: 'Recently Added' },
 	{ key: 'recentplayed', label: 'Recently Played' },
+	{ key: 'favourites', label: 'Favourites' },
 	{ key: 'search', label: 'Search' },
 ];
 
@@ -32,6 +33,7 @@ export const LIB_SMART = {
 	mostplayed: 'mostPlayed',
 	recentadded: 'recentlyAdded',
 	recentplayed: 'recentlyPlayed',
+	favourites: 'favourites',
 };
 
 // Most Played time windows (issues/032). 'all' reads the denormalised
@@ -139,7 +141,8 @@ const TRACK_COLUMNS = `
 	t.play_count AS playCount,
 	t.first_played AS firstPlayed,
 	t.last_played AS lastPlayed,
-	t.added_at AS addedAt
+	t.added_at AS addedAt,
+	t.favourite AS favourite
 `;
 
 // Parse concurrency and upsert batch size for scans.
@@ -186,7 +189,8 @@ export class Library extends EventEmitter {
 				play_count INTEGER NOT NULL DEFAULT 0,
 				first_played INTEGER,
 				last_played INTEGER,
-				added_at INTEGER NOT NULL DEFAULT 0
+				added_at INTEGER NOT NULL DEFAULT 0,
+				favourite INTEGER NOT NULL DEFAULT 0
 			);
 			CREATE TABLE IF NOT EXISTS plays (
 				id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -196,6 +200,19 @@ export class Library extends EventEmitter {
 			CREATE INDEX IF NOT EXISTS idx_plays_path_time ON plays (path, played_at);
 			CREATE INDEX IF NOT EXISTS idx_plays_time ON plays (played_at);
 		`);
+
+		// Schema bump (issues/045): databases created before the favourite
+		// flag gain the column in place, keeping their play logs. The
+		// CREATE TABLE above already covers fresh databases.
+		if (
+			!this.db
+				.pragma('table_info(tracks)')
+				.some((col) => col.name === 'favourite')
+		) {
+			this.db.exec(
+				'ALTER TABLE tracks ADD COLUMN favourite INTEGER NOT NULL DEFAULT 0',
+			);
+		}
 
 		this.stmts = {
 			getTrack: this.db.prepare(
@@ -222,6 +239,8 @@ export class Library extends EventEmitter {
 					size = excluded.size,
 					has_art = excluded.has_art
 			`),
+			// NOTE (issues/045): `favourite` is deliberately absent from the
+			// upsert — a rescan must never reset the user's stars.
 			ensureTrack: this.db.prepare(`
 				INSERT OR IGNORE INTO tracks (path, title, added_at)
 				VALUES (?, ?, ?)
@@ -247,6 +266,16 @@ export class Library extends EventEmitter {
 			// Export labels for playlist files (issues/028), one path each.
 			trackInfo: this.db.prepare(
 				'SELECT path, title, artist, duration FROM tracks WHERE path = ?',
+			),
+			// Favourite flag (issues/045).
+			getFavourite: this.db.prepare(
+				'SELECT favourite FROM tracks WHERE path = ?',
+			),
+			setFavourite: this.db.prepare(
+				'UPDATE tracks SET favourite = ? WHERE path = ?',
+			),
+			favouritePaths: this.db.prepare(
+				'SELECT path FROM tracks WHERE favourite = 1',
 			),
 		};
 	}
@@ -381,6 +410,10 @@ export class Library extends EventEmitter {
 		);
 	}
 
+	favourites(sort) {
+		return this.#tracks('WHERE t.favourite = 1', [], trackOrder(sort));
+	}
+
 	#tracks(where, params = [], order, limit) {
 		const parts = [`SELECT ${TRACK_COLUMNS} FROM tracks t`];
 		if (where) parts.push(where);
@@ -405,6 +438,33 @@ export class Library extends EventEmitter {
 			this.stmts.bumpPlay.run(when, when, trackPath);
 		})();
 		this.emit('updated');
+	}
+
+	// --- Favourites ---------------------------------------------------------------
+
+	// Flip the star flag (issues/045) and return the new state (true =
+	// starred) for toasts. Files never scanned are indexed first (filename
+	// bootstrap, like recordPlay) so the flag is never silently lost; a
+	// rescan upsert does not touch the column.
+	toggleFavourite(trackPath) {
+		const starred = this.db.transaction(() => {
+			this.stmts.ensureTrack.run(
+				trackPath,
+				path.basename(trackPath),
+				Date.now(),
+			);
+			const next = this.stmts.getFavourite.get(trackPath)?.favourite ? 0 : 1;
+			this.stmts.setFavourite.run(next, trackPath);
+			return next === 1;
+		})();
+		this.emit('updated');
+		return starred;
+	}
+
+	// Paths of every starred track — the browser/playlist panels mark
+	// rows from this set without touching per-row queries.
+	favouritePaths() {
+		return this.stmts.favouritePaths.all().map((row) => row.path);
 	}
 
 	// --- Scanning ------------------------------------------------------------------
