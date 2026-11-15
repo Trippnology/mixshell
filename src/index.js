@@ -13,6 +13,7 @@ import { restoreSession, saveSession } from './components/session.js';
 import { CONFIG_FILE, LIBRARY_DB_FILE, STATE_DIR } from './constants.js';
 import { startUI } from './ui/app.js';
 import { AudioAnalyzer } from './utils/audioAnalyzer.js';
+import { listOutputDevices } from './utils/audioDevices.js';
 import { DBG } from './utils/debug.js';
 import { filterLoadable, readPlaylistFile } from './utils/playlistIO.js';
 
@@ -91,6 +92,12 @@ const ui = await startUI({
 	library,
 	analyzer,
 });
+
+// Output device enumeration (issues/042): warm the session cache so the
+// settings row can label the stored device with its friendly name. The
+// helper never throws and only spawns probes on platforms where the
+// speaker backend honours device strings (Linux).
+listOutputDevices();
 
 // Desktop integration (issues/029): MPRIS2 on Linux — media keys, playerctl,
 // tray controls. Fire-and-forget: never blocks startup, and every failure

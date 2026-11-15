@@ -101,6 +101,10 @@ export const DEFAULT_CONFIG = {
 	seekStep: 5,
 	// Audio backend ('ffmpeg' | 'webaudio', issues/020/021).
 	audioEngine: 'ffmpeg',
+	// Output device (issues/042): speaker backend string (ALSA
+	// `hw:CARD=x,DEV=n` / `pulse:<sink>`), null = system default.
+	// MIXSHELL_AUDIO_DEVICE overrides (Player resolves both).
+	audioDevice: null,
 	visualizerMode: 'albumart', // bars, waveform, minimal, albumart
 	// Album art style: 'blocks' drawImage's the bitmap onto the art
 	// canvas's plain 2d context — the engine ships that bitmap as a kitty

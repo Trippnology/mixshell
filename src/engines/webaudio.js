@@ -25,10 +25,17 @@ const PREFERRED_SAMPLE_RATE = 44100;
 
 // decodes at the context rate; duration = buffer.duration is sample-exact.
 export class WebAudioEngine extends EventEmitter {
-	constructor({ loadModule = loadWebAudio, readFile = nodeReadFile } = {}) {
+	constructor({
+		loadModule = loadWebAudio,
+		readFile = nodeReadFile,
+		device,
+	} = {}) {
 		super();
 		this.loadModule = loadModule;
 		this.readFile = readFile;
+		// Accepted but unusable (issues/042): web-audio-api-rs has no device
+		// selection — a configured device only earns the debug note below.
+		this.device = device;
 
 		this.audio = null; // { AudioContext, AudioBufferSourceNode, GainNode }
 		this.context = null;
@@ -136,11 +143,11 @@ export class WebAudioEngine extends EventEmitter {
 	_ensureContext() {
 		if (this.context) return;
 		this.audio = this.loadModule();
-		if (process.env.MIXSHELL_AUDIO_DEVICE && !this.deviceNoteShown) {
+		if (this.device && !this.deviceNoteShown) {
 			this.deviceNoteShown = true;
 			this.emit(
 				'debug',
-				'webaudio: MIXSHELL_AUDIO_DEVICE unsupported (no device selection in web-audio-api-rs) — using default output',
+				'webaudio: device selection unsupported (no device selection in web-audio-api-rs) — using default output',
 			);
 		}
 		const { AudioContext } = this.audio;

@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 
 import { CONFIG_FILE, DEFAULT_CONFIG, SMOOTHING_LABELS } from '../constants.js';
+import { friendlyDeviceName } from '../utils/audioDevices.js';
 
 export class Config {
 	constructor() {
@@ -58,6 +59,19 @@ export class Config {
 				key: 'general',
 				label: 'General',
 				rows: [
+					// First item under Settings > General (issues/042). Stored
+					// value is the speaker backend string; the label shows the
+					// friendly enumeration name, falling back to the raw string
+					// when the cache has not warmed yet.
+					[
+						'audio_device',
+						`Output device: ${
+							this.get('audioDevice')
+								? (friendlyDeviceName(this.get('audioDevice')) ??
+									this.get('audioDevice'))
+								: 'Default'
+						}`,
+					],
 					['default_dir', 'Set default directory'],
 					['audio_engine', `Audio Engine: ${this.get('audioEngine')}`],
 					['volume_step', `Volume Step: ${this.get('volumeStep')}%`],

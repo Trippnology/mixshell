@@ -455,3 +455,65 @@ describe('Player mute (issues/029)', () => {
 		assert.strictEqual(config.data.volume, undefined);
 	});
 });
+
+describe('Player output device (issues/042)', () => {
+	let player;
+
+	afterEach(() => {
+		player?.cleanup();
+		delete process.env.MIXSHELL_AUDIO_DEVICE;
+	});
+
+	function makeDeviceConfig(values = {}) {
+		const config = makeConfig();
+		config.get = (key) => {
+			if (key === 'volume') return config.volume;
+			if (key === 'audioEngine') return values.audioEngine ?? 'ffmpeg';
+			if (key === 'audioDevice') return values.audioDevice ?? null;
+			return undefined;
+		};
+		return config;
+	}
+
+	it('resolves the device at construction: config value, env override wins', () => {
+		const playlist = new Playlist();
+		player = new Player(playlist, makeDeviceConfig({ audioDevice: 'hw:1,0' }));
+		assert.strictEqual(player.device, 'hw:1,0');
+
+		process.env.MIXSHELL_AUDIO_DEVICE = 'hw:9,9';
+		player = new Player(
+			new Playlist(),
+			makeDeviceConfig({ audioDevice: 'hw:1,0' }),
+		);
+		assert.strictEqual(player.device, 'hw:9,9');
+	});
+
+	it('rebuilds the engine when audioDevice changes', () => {
+		const config = makeDeviceConfig({ audioDevice: null });
+		const playlist = new Playlist();
+		player = new Player(playlist, config);
+		const first = player.engine;
+
+		config.get = (key) => {
+			if (key === 'volume') return config.volume;
+			if (key === 'audioEngine') return 'ffmpeg';
+			if (key === 'audioDevice') return 'pulse:sink.one';
+			return undefined;
+		};
+		player.ensureEngine();
+
+		assert.notStrictEqual(player.engine, first);
+		assert.strictEqual(player.device, 'pulse:sink.one');
+	});
+
+	it('keeps the engine when neither engine nor device changed', () => {
+		const config = makeDeviceConfig({ audioDevice: 'hw:1,0' });
+		const playlist = new Playlist();
+		player = new Player(playlist, config);
+		const first = player.engine;
+
+		player.ensureEngine();
+
+		assert.strictEqual(player.engine, first);
+	});
+});

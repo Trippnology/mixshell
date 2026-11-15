@@ -3,13 +3,20 @@ import { EventEmitter } from 'node:events';
 import { createAudioEngine } from '../engines/index.js';
 import { readMetadata } from '../utils/id3.js';
 
+// Effective output device (issues/042): MIXSHELL_AUDIO_DEVICE overrides the
+// config so test/CLI workflows keep working; null/undefined = system default.
+function resolveDevice(config) {
+	return process.env.MIXSHELL_AUDIO_DEVICE ?? config.get('audioDevice');
+}
+
 export class Player extends EventEmitter {
 	constructor(playlist, config, analyzer = null) {
 		super();
 		this.playlist = playlist;
 		this.config = config;
 		this.engineName = config.get('audioEngine');
-		this.engine = createAudioEngine(this.engineName);
+		this.device = resolveDevice(config);
+		this.engine = createAudioEngine(this.engineName, { device: this.device });
 		this.isPlaying = false;
 		this.isPaused = false;
 		this.volume = config.get('volume');
@@ -59,23 +66,29 @@ export class Player extends EventEmitter {
 	}
 
 	// Rebuild the engine when the audioEngine config value changed since
-	// the current one was built (issues/021). Called from play() — a
-	// switch takes effect on the next play, never mid-track (a paused
-	// track keeps its engine until the next full play). The old engine is
-	// idle by then (play() never swaps while isPaused), so dropping its
-	// listeners cannot strand events.
+	// the current one was built (issues/021) — or when the output device
+	// changed (issues/042), same next-play contract, no live sink re-open.
+	// Called from play() — a switch takes effect on the next play, never
+	// mid-track (a paused track keeps its engine until the next full play).
+	// The old engine is idle by then (play() never swaps while isPaused),
+	// so dropping its listeners cannot strand events.
 	ensureEngine() {
 		const name = this.config.get('audioEngine');
-		if (this.engineName === name) return;
+		const device = resolveDevice(this.config);
+		if (this.engineName === name && this.device === device) return;
 		this.stop();
 		this.engine.removeAllListeners();
 		this.engineName = name;
-		this.engine = createAudioEngine(name);
+		this.device = device;
+		this.engine = createAudioEngine(name, { device });
 		// Mute state rides the swap: the fresh engine must inherit the
 		// effective (post-mute) volume, not the persisted level.
 		this.engine.setVolume(this.muted ? 0 : this.volume);
 		this.bindEngine();
-		this.emit('debug', `Audio engine: ${name}`);
+		this.emit(
+			'debug',
+			`Audio engine: ${name}${device ? ` (device: ${device})` : ''}`,
+		);
 	}
 
 	// One engine instance, reused across tracks: volume and wiring survive

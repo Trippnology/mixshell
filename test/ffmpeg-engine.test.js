@@ -62,7 +62,7 @@ class FakeSink extends EventEmitter {
 	}
 }
 
-function makeEngine(clock) {
+function makeEngine(clock, device) {
 	const spawns = [];
 	const engine = new FFmpegEngine({
 		spawnFn: (_path, args) => {
@@ -72,6 +72,7 @@ function makeEngine(clock) {
 		},
 		Speaker: FakeSink,
 		...(clock && { now: clock.now }),
+		...(device && { device }),
 	});
 	return { engine, spawns };
 }
@@ -618,6 +619,31 @@ describe('ffmpeg engine', () => {
 		it('falls back to ffmpeg for unknown engine names', () => {
 			assert.ok(createAudioEngine('ffmpeg') instanceof FFmpegEngine);
 			assert.ok(createAudioEngine('bogus') instanceof FFmpegEngine);
+		});
+
+		it('carries the device option into the engine (issues/042)', () => {
+			assert.strictEqual(
+				createAudioEngine('ffmpeg', { device: 'hw:CARD=X,DEV=0' }).device,
+				'hw:CARD=X,DEV=0',
+			);
+		});
+	});
+
+	describe('output device (issues/042)', () => {
+		it('passes the configured device to the sink options', async () => {
+			const { engine } = makeEngine(null, 'hw:CARD=PCH,DEV=0');
+			engine.play({ path: 'a.mp3' });
+			await settle();
+			assert.strictEqual(engine.sink.options.device, 'hw:CARD=PCH,DEV=0');
+			engine.stop();
+		});
+
+		it('opens the backend default without a configured device', async () => {
+			const { engine } = makeEngine();
+			engine.play({ path: 'a.mp3' });
+			await settle();
+			assert.strictEqual(engine.sink.options.device, undefined);
+			engine.stop();
 		});
 	});
 

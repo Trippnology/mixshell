@@ -278,11 +278,16 @@ export class FFmpegEngine extends EventEmitter {
 	constructor({
 		spawnFn = nodeSpawn,
 		Speaker: SinkClass,
+		device,
 		now = Date.now,
 	} = {}) {
 		super();
 		this.spawnFn = spawnFn;
 		this.SinkClass = SinkClass;
+		// Output device (issues/042): resolved by the Player (config
+		// `audioDevice`, MIXSHELL_AUDIO_DEVICE override) — undefined opens
+		// the backend default.
+		this.device = device;
 		this.child = null;
 		this.extractor = null;
 		this.gain = null;
@@ -494,9 +499,7 @@ export class FFmpegEngine extends EventEmitter {
 				sampleRate: 44100,
 				bitDepth: 16,
 				signed: true,
-				...(process.env.MIXSHELL_AUDIO_DEVICE && {
-					device: process.env.MIXSHELL_AUDIO_DEVICE,
-				}),
+				...(this.device && { device: this.device }),
 			});
 		} catch (err) {
 			this.emit('error', err);

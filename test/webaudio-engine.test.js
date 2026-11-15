@@ -125,10 +125,16 @@ function fakeModule(ContextClass = FakeContext) {
 	};
 }
 
-function makeEngine({ module = fakeModule(), readFile, loadModule } = {}) {
+function makeEngine({
+	module = fakeModule(),
+	readFile,
+	loadModule,
+	device,
+} = {}) {
 	const engine = new WebAudioEngine({
 		loadModule: loadModule ?? (() => module),
 		readFile: readFile ?? (async () => Buffer.from('fake bytes')),
+		device,
 	});
 	return engine;
 }
@@ -215,20 +221,17 @@ describe('webaudio engine', () => {
 			}
 		});
 
-		it('notes MIXSHELL_AUDIO_DEVICE once (unsupported)', async () => {
-			process.env.MIXSHELL_AUDIO_DEVICE = 'hw:1';
-			try {
-				engine = makeEngine();
-				const debug = [];
-				engine.on('debug', (msg) => debug.push(msg));
-				await playStarted(engine);
-				engine.play({ path: 'b.mp3' });
-				await settle();
-				const notes = debug.filter((m) => m.includes('MIXSHELL_AUDIO_DEVICE'));
-				assert.strictEqual(notes.length, 1);
-			} finally {
-				delete process.env.MIXSHELL_AUDIO_DEVICE;
-			}
+		it('notes a configured device once (unsupported)', async () => {
+			engine = makeEngine({ device: 'hw:1' });
+			const debug = [];
+			engine.on('debug', (msg) => debug.push(msg));
+			await playStarted(engine);
+			engine.play({ path: 'b.mp3' });
+			await settle();
+			const notes = debug.filter((m) =>
+				m.includes('device selection unsupported'),
+			);
+			assert.strictEqual(notes.length, 1);
 		});
 	});
 

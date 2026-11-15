@@ -7,6 +7,10 @@ import {
 	SMOOTHING_OPTIONS,
 	VOLUME_STEP_OPTIONS,
 } from '../constants.js';
+import {
+	friendlyDeviceName,
+	listOutputDevices,
+} from '../utils/audioDevices.js';
 import { ART_STYLES, THEMES, VIZ_BARS } from './constants.js';
 import { createSubtabs } from './subtabs.js';
 
@@ -172,6 +176,26 @@ export function createSettingsPanel({
 		library.scan().catch(onScanError);
 	}
 
+	// Output device (issues/042): enumeration is async (spawns a probe with
+	// a timeout), so the first Enter lists the devices and then cycles;
+	// results are cached per session. "Default" (null) is always options[0].
+	// Stale ids (unplugged hardware) self-heal — indexOf misses land the
+	// cycle on Default.
+	function cycleAudioDevice() {
+		showMessage('Listing output devices…');
+		listOutputDevices().then((devices) => {
+			const options = [null, ...devices.map((d) => d.id)];
+			const value = config.cycle('audioDevice', options);
+			const label = value ? friendlyDeviceName(value) : 'Default';
+			showMessage(
+				devices.length
+					? `Output device: ${label} (next play)`
+					: 'No output devices detected — using Default',
+			);
+			render();
+		});
+	}
+
 	// Y/N prompts: y/Y answers yes; n/N/Escape/Enter answer no. Other keys
 	// leave the prompt up and handle normally, so global playback and quit
 	// shortcuts keep working while it is visible.
@@ -207,6 +231,9 @@ export function createSettingsPanel({
 		const path = selectedPath();
 		if (!path) return;
 		switch (path) {
+			case 'audio_device':
+				cycleAudioDevice();
+				break;
 			case 'default_dir':
 				config.set('mediaDirectory', browser.currentDirectory);
 				config.save();
