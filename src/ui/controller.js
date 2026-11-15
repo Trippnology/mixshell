@@ -667,10 +667,11 @@ export function init(term, app, attachReady) {
 		win.close();
 	}
 
-	// Enter in the browser (issues/025): directories open, audio files
-	// replace the queue with every audio file in the current listing and
-	// play the selection. Playlist containers (issues/028) load into the
-	// queue instead — open, not merge, never autoplay.
+	// Enter in the browser (issues/025): directories open (drill-in),
+	// audio files replace the queue with every audio file in the current
+	// listing and play the selection. Playlist containers (issues/028)
+	// load into the queue instead — open, not merge, never autoplay.
+	// Folder trees queue via `a` (issues/039).
 	function openBrowserEntry() {
 		const selected = browser.getSelected();
 		if (selected?.isPlaylist) {
@@ -713,8 +714,14 @@ export function init(term, app, attachReady) {
 		}
 	}
 
-	function addAllAudio() {
-		const audioFiles = browser.findAudioFiles();
+	// `a` (issues/039): add every audio file under the browsed directory,
+	// recursing into subdirectories.
+	async function addAllAudio() {
+		const audioFiles = await browser.collectAudioFiles();
+		if (audioFiles.length === 0) {
+			showMessage('No audio files');
+			return;
+		}
 		playlist.addMultiple(audioFiles.map((file) => file.path));
 		showMessage(`Added ${audioFiles.length} files to playlist`);
 	}

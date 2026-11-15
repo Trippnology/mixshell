@@ -34,7 +34,8 @@ mixshell -p ./playlist.json       # load a saved playlist
 Keys are shown in the footer: `Space` play/pause, `n`/`p` next/previous,
 `s` stop, `m` mute, `↑`/`↓` volume, `←`/`→` seek, `w` save playlist,
 `1`–`6` switch tabs, `q` quit. `Enter` plays what's under the cursor;
-`Alt+Enter` queues it.
+`Alt+Enter` queues it. In the browser, `a` queues every audio file under
+the browsed directory, including subdirectories.
 
 Terminals that distinguish modified keys (kitty, Ghostty, tmux, and
 xterm via its extended-keys protocol) also accept `Shift+Enter` and

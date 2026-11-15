@@ -2,8 +2,15 @@ import { EventEmitter } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 
+import { setImmediate as nextTask } from 'node:timers/promises';
+
 import { isAudioFile, isPlaylistFile } from '../constants.js';
 import { DBG } from '../utils/debug.js';
+
+// Entries walked between event-loop yields. Mirrors the library scan
+// walker (issues/031) so a big collectAudioFiles() pass keeps the TUI
+// painting instead of freezing on one synchronous traversal.
+const WALK_YIELD = 50;
 
 export class Browser extends EventEmitter {
 	constructor(initialDirectory) {
@@ -139,5 +146,35 @@ export class Browser extends EventEmitter {
 
 	findAudioFiles() {
 		return this.entries.filter((entry) => entry.isAudio);
+	}
+
+	// Recursive collector (issues/039): every audio file under dirPath,
+	// per-directory alphabetical, depth first, so repeated actions give
+	// stable queues. Traversal rules mirror the library scan walker
+	// (library.js #walk): only real directories are descended (Dirent
+	// isDirectory() is false for symlinks, so links never escape the
+	// tree), unreadable directories are skipped, and dot-prefixed
+	// files/directories are ignored. Playlist containers are parse
+	// targets, never decodeable audio.
+	async collectAudioFiles(dirPath = this.currentDirectory, out = []) {
+		let entries;
+		try {
+			entries = fs.readdirSync(dirPath, { withFileTypes: true });
+		} catch {
+			return out; // unreadable/missing directory — skip, don't fail
+		}
+		entries.sort((a, b) => a.name.localeCompare(b.name));
+		let walked = 0;
+		for (const entry of entries) {
+			if (entry.name.startsWith('.')) continue;
+			const fullPath = path.join(dirPath, entry.name);
+			if (entry.isDirectory()) {
+				await this.collectAudioFiles(fullPath, out);
+			} else if (entry.isFile() && isAudioFile(entry.name)) {
+				out.push({ path: fullPath });
+			}
+			if (++walked % WALK_YIELD === 0) await nextTask();
+		}
+		return out;
 	}
 }
