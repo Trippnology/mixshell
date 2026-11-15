@@ -82,6 +82,19 @@ export function init(term, app, attachReady) {
 		vizHandler: null,
 	};
 
+	// Filter mode (issues/040): Ctrl+F on the browser/playlist lists opens
+	// a key-capture input (deviation from the issue's type-to-search —
+	// plain typing must keep firing the tab shortcuts). One mode at a
+	// time; the query lives only while the mode is open. `map` is the
+	// filtered index -> real index the render-time slice produces.
+	const filter = {
+		open: false,
+		query: '',
+		pos: 0,
+		baseCursor: 0,
+		map: [],
+	};
+
 	const visualizer = new Visualizer();
 	visualizer.setMode(vizMode());
 	syncVizNeeds();
@@ -148,8 +161,8 @@ export function init(term, app, attachReady) {
 
 	function listItems() {
 		switch (state.activeTab) {
-			case SCREENS.BROWSER:
-				return browser.entries.map((entry) => ({
+			case SCREENS.BROWSER: {
+				const items = browser.entries.map((entry) => ({
 					icon: entry.isDirectory
 						? '▸'
 						: entry.isPlaylist
@@ -162,8 +175,11 @@ export function init(term, app, attachReady) {
 					text: entry.isDirectory ? `${entry.name}/` : entry.name,
 					audio: entry.isAudio,
 				}));
-			case SCREENS.PLAYLIST:
-				return playlist.tracks.map((track, index) => ({
+				// Filter matches file and directory names (issues/040).
+				return applyFilter(items, (item) => item.text);
+			}
+			case SCREENS.PLAYLIST: {
+				const items = playlist.tracks.map((track, index) => ({
 					icon:
 						index === playlist.currentIndex
 							? '►'
@@ -174,6 +190,14 @@ export function init(term, app, attachReady) {
 					current: index === playlist.currentIndex,
 					audio: true,
 				}));
+				// Filter matches whatever the row renders plus the path, so
+				// title/artist in folder-structured names still hit
+				// (issues/040).
+				return applyFilter(
+					items,
+					(_item, i) => `${playlist.tracks[i].name} ${playlist.tracks[i].path}`,
+				);
+			}
 			case SCREENS.LIBRARY:
 				return libraryPanel.rows();
 			case SCREENS.SETTINGS:
@@ -196,6 +220,142 @@ export function init(term, app, attachReady) {
 		const length = listLength();
 		if (length === 0) return;
 		setCursor((cursor() + delta + length) % length);
+	}
+
+	// --- Filter mode (issues/040) ---------------------------------------------
+	// Only ever opened on the browser/playlist tabs (Ctrl+F entry gate) and
+	// cleared by switchTab, so filter.open alone means "filtering".
+
+	function openFilter() {
+		filter.open = true;
+		filter.query = '';
+		filter.pos = 0;
+		// The real cursor when the mode opened — closeFilter falls back to
+		// it when the filtered view ends with nothing selected.
+		filter.baseCursor = cursor();
+		filter.map = [];
+	}
+
+	// Exit filter mode: put the real cursor on the row the filtered view
+	// had selected ("clearing the filter restores the unfiltered list with
+	// the cursor on the selected row"), then clear the state.
+	function closeFilter() {
+		const real = filter.map[cursor()];
+		setCursor(real === undefined ? filter.baseCursor : real);
+		filter.open = false;
+		filter.query = '';
+		filter.pos = 0;
+		filter.map = [];
+	}
+
+	// Render-time slice over the full row arrays — the underlying
+	// Browser.entries / Playlist.tracks are never spliced. Recomputes the
+	// index map, so mid-filter actions and closeFilter can resolve back to
+	// the real rows. An empty query matches everything ("x".includes(""))
+	// and the map comes out an identity.
+	function applyFilter(items, haystack) {
+		if (!filter.open) {
+			filter.map = [];
+			return items;
+		}
+		const query = filter.query.toLowerCase();
+		filter.map = [];
+		const filtered = [];
+		for (let i = 0; i < items.length; i++) {
+			if (haystack(items[i], i).toLowerCase().includes(query)) {
+				filtered.push(items[i]);
+				filter.map.push(i);
+			}
+		}
+		return filtered;
+	}
+
+	// Typing shrinks the filtered list — keep the cursor inside it.
+	function clampFilteredCursor() {
+		const length = listLength();
+		setCursor(length === 0 ? 0 : Math.min(cursor(), length - 1));
+	}
+
+	// Title-line feedback: query + text cursor, save-prompt style.
+	function filterSuffix() {
+		if (!filter.open) return '';
+		return ` · Filter: "${filter.query.slice(0, filter.pos)}▌${filter.query.slice(filter.pos)}"`;
+	}
+
+	// Mid-filter actions resolve the real row through the index map (the
+	// cursor indexes the filtered view while filtering). Plain Enter doesn't
+	// come through here — closeFilter() restores the real cursor first.
+	function realIndex() {
+		return filter.open ? (filter.map[cursor()] ?? -1) : cursor();
+	}
+
+	function filteredBrowserEntry() {
+		return browser.entries[realIndex()] ?? null;
+	}
+
+	// Key capture while filtering (issues/040): printable and editing keys
+	// build the query; Esc closes and clears it; plain Enter closes so the
+	// fall-through action runs on the restored real cursor, while the
+	// Alt/Shift/Ctrl+Enter queue variants keep the filter open and resolve
+	// through the index map. Arrows/PageUp/PageDown also fall through so
+	// the filtered list stays walkable while typing — the save-prompt
+	// precedent parks those, but a filter you can't navigate is useless.
+	// Runs in the save prompt's slot, before the digit/global handlers.
+	function filterKey(e) {
+		const keyName = e.key;
+		if (keyName === 'Escape') {
+			closeFilter();
+			return true;
+		}
+		if (keyName === 'Enter') {
+			if (!e.altKey && !e.shiftKey && !e.ctrlKey) closeFilter();
+			return false;
+		}
+		if (keyName === 'Backspace') {
+			if (filter.pos > 0) {
+				filter.query =
+					filter.query.slice(0, filter.pos - 1) +
+					filter.query.slice(filter.pos);
+				filter.pos--;
+				clampFilteredCursor();
+			}
+			return true;
+		}
+		if (keyName === 'Delete') {
+			if (filter.pos < filter.query.length) {
+				filter.query =
+					filter.query.slice(0, filter.pos) +
+					filter.query.slice(filter.pos + 1);
+				clampFilteredCursor();
+			}
+			return true;
+		}
+		if (keyName === 'ArrowLeft') {
+			filter.pos = Math.max(0, filter.pos - 1);
+			return true;
+		}
+		if (keyName === 'ArrowRight') {
+			filter.pos = Math.min(filter.query.length, filter.pos + 1);
+			return true;
+		}
+		if (keyName === 'Home') {
+			filter.pos = 0;
+			return true;
+		}
+		if (keyName === 'End') {
+			filter.pos = filter.query.length;
+			return true;
+		}
+		if (keyName.length === 1 && !e.ctrlKey && !e.metaKey && !e.altKey) {
+			filter.query =
+				filter.query.slice(0, filter.pos) +
+				keyName +
+				filter.query.slice(filter.pos);
+			filter.pos++;
+			clampFilteredCursor();
+			return true;
+		}
+		return false;
 	}
 
 	// --- Rendering ---------------------------------------------------------------
@@ -471,7 +631,7 @@ export function init(term, app, attachReady) {
 	}
 
 	function renderBrowser() {
-		els.browserPath.textContent = `Dir: ${browser.currentDirectory}`;
+		els.browserPath.textContent = `Dir: ${browser.currentDirectory}${filterSuffix()}`;
 		listView.render(els.browserList, listItems());
 	}
 
@@ -484,7 +644,7 @@ export function init(term, app, attachReady) {
 			els.playlistInfo.textContent =
 				`Playlist (${playlist.tracks.length} tracks) ` +
 				`Shuffle: ${playlist.shuffle ? 'ON' : 'OFF'} ` +
-				`Repeat: ${REPEAT_LABELS[playlist.repeat] ?? 'OFF'}`;
+				`Repeat: ${REPEAT_LABELS[playlist.repeat] ?? 'OFF'}${filterSuffix()}`;
 		}
 		listView.render(els.playlistList, listItems());
 	}
@@ -510,6 +670,9 @@ export function init(term, app, attachReady) {
 		if (state.activeTab === SCREENS.PLAYLIST) {
 			playlistPanel.cancelPrompt();
 		}
+		// Leaving the tab clears the filter (issues/040) — closeFilter's
+		// cursor restore is overwritten by the per-tab cursor resets below.
+		if (filter.open) closeFilter();
 		state.activeTab = name;
 		els.tabs.forEach((tab) => {
 			tab.classList.toggle('active', tab.dataset.tab === name);
@@ -671,23 +834,32 @@ export function init(term, app, attachReady) {
 	// audio files replace the queue with every audio file in the current
 	// listing and play the selection. Playlist containers (issues/028)
 	// load into the queue instead — open, not merge, never autoplay.
-	// Folder trees queue via `a` (issues/039).
+	// Folder trees queue via `a` (issues/039). While the filter (issues/040)
+	// is open the selection resolves through the index map, so Enter acts
+	// on the filtered row, not the unfiltered position.
 	function openBrowserEntry() {
-		const selected = browser.getSelected();
-		if (selected?.isPlaylist) {
+		const selected = filteredBrowserEntry();
+		if (!selected) return;
+		if (selected.isPlaylist) {
 			playlistPanel.openFile(selected.path);
 			return;
 		}
-		const result = browser.openSelected();
-		if (result && result.type === 'file') {
+		// Entry-based on purpose: browser.openSelected() reads
+		// browser.selectedIndex, which during filtering holds a filtered
+		// index. Drill-in and playback use the resolved entry directly.
+		if (selected.isDirectory) {
+			browser.loadDirectory(selected.path);
+			return;
+		}
+		if (selected.isAudio) {
 			const paths = browser.findAudioFiles().map((file) => file.path);
 			playlist.replaceAll(paths);
-			playlist.select(paths.indexOf(result.path));
+			playlist.select(paths.indexOf(selected.path));
 			// When playing, the playlist trackChanged listener already
 			// restarts the player; playing again here would emit a second
 			// 'play' event and count the track twice in the library log.
 			if (!player.isPlaying) player.play();
-			showMessage(`Now playing: ${browser.getSelected()?.name ?? result.path}`);
+			showMessage(`Now playing: ${selected.name}`);
 		}
 	}
 
@@ -696,7 +868,7 @@ export function init(term, app, attachReady) {
 	// Ctrl+J are alternates (termdom 0.2.6, issues/036); legacy terminals
 	// send bare \r / \n which keeps meaning play / ctrl+j.
 	function queueBrowserSelection(afterCurrent) {
-		const entry = browser.getSelected();
+		const entry = filteredBrowserEntry();
 		if (!entry?.isAudio) return;
 		if (playlist.tracks.some((track) => track.path === entry.path)) {
 			showMessage('Already queued');
@@ -741,14 +913,14 @@ export function init(term, app, attachReady) {
 
 	// Star the selected track (issues/045, `f`).
 	function toggleBrowserFavourite() {
-		const entry = browser.getSelected();
+		const entry = filteredBrowserEntry();
 		if (!entry?.isAudio) return;
 		const starred = library.toggleFavourite(entry.path);
 		showMessage(starred ? `★ ${entry.name}` : `Unstarred ${entry.name}`);
 	}
 
 	function togglePlaylistFavourite() {
-		const index = cursor();
+		const index = realIndex();
 		const track = playlist.tracks[index];
 		if (!track) return;
 		const starred = library.toggleFavourite(track.path);
@@ -756,7 +928,7 @@ export function init(term, app, attachReady) {
 	}
 
 	function playSelectedTrack() {
-		const index = cursor();
+		const index = realIndex();
 		if (index >= 0 && index < playlist.length) {
 			playlist.select(index);
 			player.play();
@@ -764,15 +936,17 @@ export function init(term, app, attachReady) {
 	}
 
 	function deleteSelectedTrack() {
-		const index = cursor();
+		const index = realIndex();
 		if (index >= 0 && index < playlist.length) {
 			playlist.remove(index);
 		}
 	}
 
 	function moveTrack(delta) {
-		const index = cursor();
-		if (playlist.move(index, delta)) {
+		// Filter mode (issues/040): the swap runs on the real index, the
+		// filtered cursor stays put — the filtered order never changes.
+		const index = realIndex();
+		if (playlist.move(index, delta) && !filter.open) {
 			setCursor(index + delta);
 		}
 	}
@@ -838,6 +1012,23 @@ export function init(term, app, attachReady) {
 			}
 		}
 
+		// Filter mode entry (issues/040): Ctrl+F on the browser/playlist
+		// lists. Gated off while the playlist save prompt owns the tab.
+		// While a filter is already open Ctrl+F is swallowed — Esc is the
+		// exit, and falling through would fire the tab's favourite toggle.
+		if (
+			e.ctrlKey &&
+			!e.metaKey &&
+			!e.altKey &&
+			key === 'f' &&
+			(state.activeTab === SCREENS.BROWSER ||
+				(state.activeTab === SCREENS.PLAYLIST && !playlistPanel.getPrompt()))
+		) {
+			if (!filter.open) openFilter();
+			render();
+			return;
+		}
+
 		// Settings Y/N prompt (Library Dirs removal, issues/031): answers are
 		// consumed here so `n` cancels the prompt instead of skipping tracks.
 		if (state.activeTab === SCREENS.SETTINGS && settingsPanel.confirmKey(e)) {
@@ -849,6 +1040,14 @@ export function init(term, app, attachReady) {
 		// typed path can contain shortcut keys (q, w, s, digits…). key()
 		// is false when no prompt is open.
 		if (state.activeTab === SCREENS.PLAYLIST && playlistPanel.key(e)) {
+			render();
+			return;
+		}
+
+		// Filter input mode (issues/040): owns printable/editing keys while
+		// open; navigation keys and the modified Enter variants fall
+		// through to the handlers below.
+		if (filter.open && filterKey(e)) {
 			render();
 			return;
 		}
@@ -1058,16 +1257,22 @@ export function init(term, app, attachReady) {
 
 	playlist.on('updated', () => {
 		if (state.activeTab === SCREENS.PLAYLIST) {
-			setCursor(
-				playlist.currentIndex !== -1 ? playlist.currentIndex : 0,
-				SCREENS.PLAYLIST,
-			);
+			// Filter mode (issues/040) owns the cursor as a filtered index;
+			// a real-index sync here would corrupt it.
+			if (!filter.open) {
+				setCursor(
+					playlist.currentIndex !== -1 ? playlist.currentIndex : 0,
+					SCREENS.PLAYLIST,
+				);
+			}
 		}
 		render();
 	});
 	playlist.on('trackChanged', () => {
 		if (state.activeTab === SCREENS.PLAYLIST) {
-			setCursor(playlist.currentIndex, SCREENS.PLAYLIST);
+			if (!filter.open) {
+				setCursor(playlist.currentIndex, SCREENS.PLAYLIST);
+			}
 		}
 		render();
 	});

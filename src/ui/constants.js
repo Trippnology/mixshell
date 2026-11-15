@@ -42,6 +42,7 @@ export const tabShortcuts = (seekStep) => ({
 		['a', 'Add all'],
 		['L', 'Add to Library'],
 		['f', 'Favourite'],
+		['Ctrl+F', 'Filter'],
 	],
 	[SCREENS.PLAYLIST]: [
 		['↑/↓', 'Select'],
@@ -53,6 +54,7 @@ export const tabShortcuts = (seekStep) => ({
 		['o', 'Open'],
 		['r/h', 'Rep/Shuf'],
 		['f', 'Favourite'],
+		['Ctrl+F', 'Filter'],
 	],
 	[SCREENS.LIBRARY]: [
 		['[ / ]', 'View'],
