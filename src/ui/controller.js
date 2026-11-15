@@ -1,5 +1,6 @@
 import { saveSession } from '../components/session.js';
 import { KEYS, REPEAT_LABELS, SCREENS } from '../constants.js';
+import { friendlyDeviceName } from '../utils/audioDevices.js';
 import { DBG } from '../utils/debug.js';
 import { formatTime } from '../utils/format.js';
 import { graphicsLabel } from '../utils/terminalGraphics.js';
@@ -1221,6 +1222,14 @@ export function init(term, app, attachReady) {
 		DBG(`playbackStalled: ${count}`);
 		log(`${count} unreadable tracks — stopped`);
 		showMessage(`${count} unreadable tracks — stopped`);
+	});
+	// Unplayable selected device (issues/047): one toast per id, playback
+	// falls back to the system default.
+	player.on('deviceUnavailable', (id) => {
+		log(`Audio device unavailable (${id}) — using system default`);
+		showMessage(
+			`Audio device ${friendlyDeviceName(id) ?? id} unavailable — using system default`,
+		);
 	});
 	player.on('error', handleError);
 	// Engine/player debug chatter (spawn lines, format, sync-lead

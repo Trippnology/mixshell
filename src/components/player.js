@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 
 import { createAudioEngine } from '../engines/index.js';
+import { markDeviceBroken, probeDevice } from '../utils/audioDevices.js';
 import { readMetadata } from '../utils/id3.js';
 
 // Effective output device (issues/042): MIXSHELL_AUDIO_DEVICE overrides the
@@ -10,12 +11,17 @@ function resolveDevice(config) {
 }
 
 export class Player extends EventEmitter {
-	constructor(playlist, config, analyzer = null) {
+	constructor(playlist, config, analyzer = null, { probeDevice: probe } = {}) {
 		super();
 		this.playlist = playlist;
 		this.config = config;
 		this.engineName = config.get('audioEngine');
 		this.device = resolveDevice(config);
+		// Device gate (issues/047): play-time probe of the resolved device,
+		// injectable for tests.
+		this._probe = probe ?? probeDevice;
+		// One deviceUnavailable toast per id per session.
+		this._deviceToasted = new Set();
 		this.engine = createAudioEngine(this.engineName, { device: this.device });
 		this.isPlaying = false;
 		this.isPaused = false;
@@ -72,9 +78,8 @@ export class Player extends EventEmitter {
 	// mid-track (a paused track keeps its engine until the next full play).
 	// The old engine is idle by then (play() never swaps while isPaused),
 	// so dropping its listeners cannot strand events.
-	ensureEngine() {
+	ensureEngine(device = resolveDevice(this.config)) {
 		const name = this.config.get('audioEngine');
-		const device = resolveDevice(this.config);
 		if (this.engineName === name && this.device === device) return;
 		this.stop();
 		this.engine.removeAllListeners();
@@ -89,6 +94,45 @@ export class Player extends EventEmitter {
 			'debug',
 			`Audio engine: ${name}${device ? ` (device: ${device})` : ''}`,
 		);
+	}
+
+	// Pre-play device gate (issues/047): an unplayable configured device
+	// must never reach the speaker backend — the ALSA library prints open
+	// errors straight to the terminal, ruining the TUI. Probed once per id
+	// (module-level cache, poisoned at runtime by open failures); ffmpeg
+	// only, since webaudio has no device selection. Broken → null (system
+	// default for this play) + one toast per id per session; undefined (no
+	// configured device) keeps ensureEngine's own synchronous resolution.
+	async _resolveDeviceForPlay() {
+		const raw = resolveDevice(this.config);
+		if (!raw || this.config.get('audioEngine') !== 'ffmpeg') {
+			return raw;
+		}
+		const ok = await this._probe(raw);
+		if (ok) return raw;
+		this._notifyDeviceUnavailable(raw);
+		return null;
+	}
+
+	// Toasts an unavailable device id once per session (debug line every
+	// time): the pre-play gate (issues/047) and the runtime sink open
+	// failure below both land here. Also clears the config-sourced
+	// preference so the settings row shows what actually plays — a
+	// MIXSHELL_AUDIO_DEVICE override is session-only and must not rewrite
+	// the user's config. The play() retry re-resolves to the default.
+	_notifyDeviceUnavailable(id) {
+		if (
+			!process.env.MIXSHELL_AUDIO_DEVICE &&
+			resolveDevice(this.config) === id
+		) {
+			this.config.set('audioDevice', null);
+			this.config.save();
+		}
+		this.emit('debug', `audio device unavailable, using default: ${id}`);
+		if (!this._deviceToasted.has(id)) {
+			this._deviceToasted.add(id);
+			this.emit('deviceUnavailable', id);
+		}
 	}
 
 	// One engine instance, reused across tracks: volume and wiring survive
@@ -129,6 +173,17 @@ export class Player extends EventEmitter {
 		// track and advance, keeping the app alive (issues/026). The
 		// controller's last-resort handler only sees non-playback errors.
 		this.engine.on('error', (err) => {
+			// Selected-device open failure (issues/047): poison the probe
+			// cache, toast once, and retry the same track on the system
+			// default (play() stops the dead pipeline itself). The retry
+			// resolves no device, so a default-device failure falls through
+			// to the ordinary skipFailed chain — no loop.
+			if (err.device) {
+				markDeviceBroken(err.device);
+				this._notifyDeviceUnavailable(err.device);
+				this.play();
+				return;
+			}
 			this.skipFailed(err);
 		});
 		this.engine.on('debug', (msg) => this.emit('debug', msg));
@@ -145,7 +200,8 @@ export class Player extends EventEmitter {
 
 		// Engine switch lands here (issues/021): the paused-tracked early
 		// return above keeps a paused track on its own engine.
-		this.ensureEngine();
+		const device = await this._resolveDeviceForPlay();
+		this.ensureEngine(device);
 
 		// Stop any current playback
 		this.stop();

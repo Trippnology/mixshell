@@ -30,6 +30,15 @@ const execFileP = promisify(execFile);
 const defaultRun = (cmd, args) =>
 	execFileP(cmd, args, { timeout: RUN_TIMEOUT_MS }).then((r) => r.stdout);
 
+// Probe runner: unlike the enumeration pass, the probe needs stderr (the
+// discriminator lives there), and forces the C locale so the error text it
+// matches is locale-independent.
+const probeRun = (cmd, args) =>
+	execFileP(cmd, args, {
+		timeout: RUN_TIMEOUT_MS,
+		env: { ...process.env, LC_ALL: 'C', LANG: 'C' },
+	});
+
 // `pactl list sinks` (long form): the only pactl output that carries the
 // friendly Description next to the technical Name. Each sink block starts
 // at "Sink #<n>" and carries one Name: and one Description: line.
@@ -79,7 +88,7 @@ export function parseAplayL(stdout) {
 	return devices;
 }
 
-async function linuxDevices(run) {
+async function linuxDevices(run, probe) {
 	const devices = [];
 	try {
 		devices.push(...parsePactlSinks(await run('pactl', ['list', 'sinks'])));
@@ -91,16 +100,26 @@ async function linuxDevices(run) {
 	} catch {
 		// No aplay either — keep whatever pactl produced.
 	}
-	return devices;
+	// issues/047: drop devices the speaker backend cannot open — a broken
+	// `pulse:` PCM (missing pulseaudio-alsa) or unplugged hardware would
+	// otherwise print raw ALSA errors onto the TUI on every play attempt.
+	// Nothing passes (no working audio stack at all): keep the unfiltered
+	// list — an unusable picker hides less than an empty one, and the
+	// Player's runtime fallback still guards playback.
+	const usable = await Promise.all(devices.map((d) => probe(d.id)));
+	const passing = devices.filter((_, i) => usable[i]);
+	return passing.length ? passing : devices;
 }
 
 // One enumeration pass. Never throws: a probe failure and an empty result
-// are debug lines, never errors.
-async function probe(platform, run) {
+// are debug lines, never errors. `probe` verifies each candidate device the
+// way the speaker backend would open it (issues/047); the default uses a
+// real aplay canary, tests inject a fake.
+async function probe(platform, run, probeDeviceFn) {
 	try {
 		let devices = [];
 		if (platform === 'linux') {
-			devices = await linuxDevices(run);
+			devices = await linuxDevices(run, probeDeviceFn);
 		} else if (platform === 'darwin') {
 			DBG(
 				'audio devices: speaker CoreAudio backend ignores device strings — default output only',
@@ -132,18 +151,67 @@ let cachePromise = null;
 export function listOutputDevices({
 	platform = process.platform,
 	run = defaultRun,
+	probe: deviceProbe,
 } = {}) {
+	const probeDeviceFn = deviceProbe ?? ((id) => probeDevice(id));
 	// Custom platform/runner (tests) bypass the cache so injected scenarios
 	// never poison it.
 	if (platform !== process.platform || run !== defaultRun) {
-		return probe(platform, run);
+		return probe(platform, run, probeDeviceFn);
 	}
 	if (cache) return Promise.resolve(cache);
-	cachePromise ??= probe(platform, run).then((devices) => {
+	cachePromise ??= probe(platform, run, probeDeviceFn).then((devices) => {
 		cache = devices;
 		return devices;
 	});
 	return cachePromise;
+}
+
+// Device-probe cache: id → boolean. Poisoned at runtime by the Player when
+// the speaker backend itself fails to open an enumerated device
+// (markDeviceBroken).
+const probeCache = new Map();
+
+// Open a device the way the speaker backend would — via aplay as an
+// out-of-process canary, because the real open happens inside our process,
+// where ALSA prints open errors straight to the terminal and ruins the TUI
+// (issues/047). /dev/null is never valid WAV data, so aplay always exits
+// nonzero; the discriminator is the failure phase: open-phase errors print
+// "audio open error" (LC_ALL=C), while a device that opened fine fails
+// later with read_header/read error. A missing aplay or a failure with no
+// stderr counts as OK — never block a device on an unobservable probe.
+// Returns true (usable) / false (broken).
+export async function probeDevice(id, { run = probeRun } = {}) {
+	if (run === probeRun && probeCache.has(id)) {
+		return probeCache.get(id);
+	}
+	let stderr = '';
+	try {
+		const result = await run('aplay', ['-D', id, '/dev/null']);
+		stderr = result?.stderr ?? '';
+	} catch (err) {
+		stderr = err?.stderr ?? '';
+	}
+	const ok = !/audio open error/.test(String(stderr));
+	if (!ok) DBG(`audio device probe: ${id} failed to open`);
+	if (run === probeRun) probeCache.set(id, ok);
+	return ok;
+}
+
+// Runtime counterpart: the speaker backend failed to open an enumerated
+// device (mid-session unplug, suspended sink). Poison the cache so the
+// next play() resolves to the system default without re-probing.
+export function markDeviceBroken(id) {
+	probeCache.set(id, false);
+	DBG(`audio device probe: ${id} marked broken (speaker open failure)`);
+}
+
+// Clear a poisoned/unusable probe result so the next play() re-probes the
+// device — used when the user re-picks it in settings (a replugged device
+// heals instead of staying broken until restart).
+export function resetDeviceProbe(id) {
+	probeCache.delete(id);
+	DBG(`audio device probe: ${id} cleared — will re-probe on next play`);
 }
 
 // Friendly label for a stored device id; unknown/stale ids (unplugged

@@ -84,6 +84,15 @@ const LEAD_MAX_MS = 2000;
 // is far below what the eye catches on bars.
 const LEAD_UPDATE_BYTES = 24576;
 
+// The speaker binding reports device-open failures with the code it passes
+// to napi_throw_error (both the initialize and open paths use ERR_OPEN);
+// write-phase errors carry a different code. The Player uses the tag to
+// fall back to the system default device instead of skipping through the
+// queue (issues/047).
+function isSinkOpenError(err) {
+	return err?.code === 'ERR_OPEN';
+}
+
 export class AudioDataExtractor extends Transform {
 	constructor({ now = Date.now } = {}) {
 		super();
@@ -502,13 +511,17 @@ export class FFmpegEngine extends EventEmitter {
 				...(this.device && { device: this.device }),
 			});
 		} catch (err) {
+			// Tag open failures with the selected device (issues/047) so the
+			// Player can fall back to the system default instead of
+			// skipping the queue track by track.
+			err.device = this.device;
 			this.emit('error', err);
 			return false;
 		}
 		this.sink.on('error', (err) => {
-			if (!this.killed) {
-				this.emit('error', err);
-			}
+			if (this.killed) return;
+			if (isSinkOpenError(err)) err.device = this.device;
+			this.emit('error', err);
 		});
 		return true;
 	}

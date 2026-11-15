@@ -2,8 +2,10 @@ import assert from 'node:assert';
 
 import {
 	listOutputDevices,
+	markDeviceBroken,
 	parseAplayL,
 	parsePactlSinks,
+	probeDevice,
 } from '../src/utils/audioDevices.js';
 
 const PACTL_LONG = `Sink #0
@@ -90,6 +92,7 @@ describe('audioDevices (issues/042)', () => {
 					'pactl list sinks': PACTL_LONG,
 					'aplay -l': APLAY_L,
 				}),
+				probe: async () => true,
 			});
 			assert.strictEqual(devices.length, 5);
 			assert.strictEqual(
@@ -103,6 +106,7 @@ describe('audioDevices (issues/042)', () => {
 			const devices = await listOutputDevices({
 				platform: 'linux',
 				run: runnerOf({ 'aplay -l': APLAY_L }),
+				probe: async () => true,
 			});
 			assert.deepStrictEqual(
 				devices.map((d) => d.id),
@@ -136,6 +140,103 @@ describe('audioDevices (issues/042)', () => {
 				},
 			});
 			assert.deepStrictEqual(devices, []);
+		});
+
+		it('filters devices the probe rejects (issues/047)', async () => {
+			const devices = await listOutputDevices({
+				platform: 'linux',
+				run: runnerOf({
+					'pactl list sinks': PACTL_LONG,
+					'aplay -l': APLAY_L,
+				}),
+				probe: (id) => Promise.resolve(!id.includes('hdmi')),
+			});
+			assert.deepStrictEqual(
+				devices.map((d) => d.id),
+				[
+					'pulse:alsa_output.pci-0000_00_1f.3.analog-stereo',
+					'hw:CARD=PCH,DEV=0',
+					'hw:CARD=PCH,DEV=3',
+					'hw:CARD=USB,DEV=0',
+				],
+			);
+		});
+
+		it('keeps the unfiltered list when every device fails the probe (issues/047)', async () => {
+			const devices = await listOutputDevices({
+				platform: 'linux',
+				run: runnerOf({
+					'pactl list sinks': PACTL_LONG,
+					'aplay -l': APLAY_L,
+				}),
+				probe: async () => false,
+			});
+			assert.strictEqual(devices.length, 5);
+		});
+	});
+
+	describe('probeDevice (issues/047)', () => {
+		// aplay always exits nonzero against /dev/null (no WAV data); the
+		// probe reads the failure phase out of stderr.
+		const openError = Object.assign(new Error('exit 1'), {
+			stderr:
+				'ALSA lib pcm.c:2722:(snd_pcm_open_noupdate) Unknown PCM pulse:foo\n' +
+				'aplay: main:850: audio open error: No such file or directory',
+		});
+		const readError = Object.assign(new Error('exit 1'), {
+			stderr: 'aplay: read_header:2964: read error',
+		});
+
+		it('rejects a device whose open phase failed', async () => {
+			assert.strictEqual(
+				await probeDevice('pulse:foo', {
+					run: () => Promise.reject(openError),
+				}),
+				false,
+			);
+		});
+
+		it('accepts a device that opened but failed reading data', async () => {
+			assert.strictEqual(
+				await probeDevice('pulse:ok', {
+					run: () => Promise.reject(readError),
+				}),
+				true,
+			);
+		});
+
+		it('accepts a device when aplay is missing (never blocks unobservable)', async () => {
+			assert.strictEqual(
+				await probeDevice('hw:X', {
+					run: () => Promise.reject(new Error('ENOENT')),
+				}),
+				true,
+			);
+		});
+
+		it('accepts a device when the probe exits cleanly', async () => {
+			assert.strictEqual(
+				await probeDevice('hw:Y', {
+					run: () => Promise.resolve({ stdout: '', stderr: '' }),
+				}),
+				true,
+			);
+		});
+
+		it('markDeviceBroken poisons the cache for the default runner', async () => {
+			markDeviceBroken('pulse:poison-test');
+			assert.strictEqual(
+				await probeDevice('pulse:poison-test'),
+				false,
+				'poisoned id resolves broken without a probe run',
+			);
+			assert.strictEqual(
+				await probeDevice('pulse:poison-test', {
+					run: () => Promise.resolve({}),
+				}),
+				true,
+				'injected runners bypass the cache',
+			);
 		});
 	});
 });

@@ -647,6 +647,54 @@ describe('ffmpeg engine', () => {
 		});
 	});
 
+	describe('sink open-failure tagging (issues/047)', () => {
+		it('tags ERR_OPEN sink errors with the configured device', async () => {
+			const { engine } = makeEngine(null, 'hw:CARD=PCH,DEV=0');
+			engine.play({ path: 'a.mp3' });
+			await settle();
+			const errors = [];
+			engine.on('error', (err) => errors.push(err));
+			engine.sink.emit(
+				'error',
+				Object.assign(new Error('Failed to open output device'), {
+					code: 'ERR_OPEN',
+				}),
+			);
+			assert.strictEqual(errors.length, 1);
+			assert.strictEqual(errors[0].device, 'hw:CARD=PCH,DEV=0');
+			engine.stop();
+		});
+
+		it('leaves write-phase sink errors untagged', async () => {
+			const { engine } = makeEngine(null, 'hw:CARD=PCH,DEV=0');
+			engine.play({ path: 'a.mp3' });
+			await settle();
+			const errors = [];
+			engine.on('error', (err) => errors.push(err));
+			engine.sink.emit('error', new Error('write failed'));
+			assert.strictEqual(errors.length, 1);
+			assert.strictEqual(errors[0].device, undefined);
+			engine.stop();
+		});
+
+		it('tags a constructor throw with the configured device', () => {
+			const engine = new FFmpegEngine({
+				spawnFn: () => fakeChild(),
+				Speaker: class {
+					constructor() {
+						throw new Error('no audio device');
+					}
+				},
+				device: 'hw:CARD=X,DEV=0',
+			});
+			const errors = [];
+			engine.on('error', (err) => errors.push(err));
+			engine.play({ path: 'a.mp3' });
+			assert.strictEqual(errors.length, 1);
+			assert.strictEqual(errors[0].device, 'hw:CARD=X,DEV=0');
+		});
+	});
+
 	describe('isAudioFile allowlist', () => {
 		it('accepts member extensions, case-insensitively', () => {
 			for (const name of [

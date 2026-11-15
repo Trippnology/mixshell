@@ -10,6 +10,7 @@ import {
 import {
 	friendlyDeviceName,
 	listOutputDevices,
+	resetDeviceProbe,
 } from '../utils/audioDevices.js';
 import { ART_STYLES, THEMES, VIZ_BARS } from './constants.js';
 import { createSubtabs } from './subtabs.js';
@@ -186,6 +187,10 @@ export function createSettingsPanel({
 		listOutputDevices().then((devices) => {
 			const options = [null, ...devices.map((d) => d.id)];
 			const value = config.cycle('audioDevice', options);
+			// Re-picking a device clears its probe verdict (issues/047) so
+			// the next play re-probes it — a replugged device heals instead
+			// of staying on the system default until restart.
+			if (value) resetDeviceProbe(value);
 			const label = value ? friendlyDeviceName(value) : 'Default';
 			showMessage(
 				devices.length

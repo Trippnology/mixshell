@@ -276,6 +276,154 @@ describe('Player error resilience (issues/026)', () => {
 	});
 });
 
+describe('Player device fallback (issues/047)', () => {
+	afterEach(() => {
+		delete process.env.MIXSHELL_AUDIO_DEVICE;
+	});
+
+	it('retries on the default device instead of skipping when the selected device fails to open', () => {
+		const made = makePlayer(2);
+		// The failing id must be the config-sourced one for the stored
+		// preference to be cleared.
+		made.player.config.get = (key) => {
+			if (key === 'volume') return made.player.config.volume;
+			if (key === 'audioDevice') return 'pulse:foo';
+			return undefined;
+		};
+		const unavailable = [];
+		made.player.on('deviceUnavailable', (id) => unavailable.push(id));
+		made.player.engine.emit(
+			'error',
+			Object.assign(new Error('Failed to open output device'), {
+				device: 'pulse:foo',
+			}),
+		);
+		assert.strictEqual(made.playCount(), 1, 'same track retried via play()');
+		assert.strictEqual(made.playlist.currentIndex, 0, 'cursor never advanced');
+		assert.deepStrictEqual(unavailable, ['pulse:foo']);
+		assert.strictEqual(made.player.failCount, 0, 'no failure chain');
+		assert.strictEqual(
+			made.player.config.data.audioDevice,
+			null,
+			'stored preference cleared so the settings row shows Default',
+		);
+		made.player.cleanup();
+	});
+
+	it('toasts each device id once per session but retries every failure', () => {
+		const made = makePlayer(2);
+		const unavailable = [];
+		made.player.on('deviceUnavailable', (id) => unavailable.push(id));
+		for (let i = 0; i < 2; i++) {
+			made.player.engine.emit(
+				'error',
+				Object.assign(new Error('Failed to open output device'), {
+					device: 'pulse:foo',
+				}),
+			);
+		}
+		assert.deepStrictEqual(unavailable, ['pulse:foo']);
+		assert.strictEqual(made.playCount(), 2);
+		made.player.cleanup();
+	});
+
+	it('leaves the stored preference alone when the failing device came from MIXSHELL_AUDIO_DEVICE', () => {
+		const playlist = new Playlist();
+		const config = makeConfig();
+		config.data.audioDevice = 'hw:1,0';
+		config.get = (key) => (key === 'volume' ? config.volume : config.data[key]);
+		const player = new Player(playlist, config);
+		player.engine = fakeEngine();
+		player.bindEngine();
+		process.env.MIXSHELL_AUDIO_DEVICE = 'hw:1,0';
+		const unavailable = [];
+		player.on('deviceUnavailable', (id) => unavailable.push(id));
+		let retries = 0;
+		player.play = () => retries++;
+		player.engine.emit(
+			'error',
+			Object.assign(new Error('Failed to open output device'), {
+				device: 'hw:1,0',
+			}),
+		);
+		assert.deepStrictEqual(unavailable, ['hw:1,0']);
+		assert.strictEqual(retries, 1, 'same track retried');
+		assert.strictEqual(
+			config.data.audioDevice,
+			'hw:1,0',
+			'env override is session-only — config untouched',
+		);
+		player.cleanup();
+	});
+
+	it('plain engine errors keep the skipFailed path', () => {
+		const made = makePlayer(2);
+		const unavailable = [];
+		made.player.on('deviceUnavailable', (id) => unavailable.push(id));
+		made.player.engine.emit('error', new Error('boom'));
+		assert.deepStrictEqual(unavailable, []);
+		assert.strictEqual(made.playlist.currentIndex, 1, 'advanced to next track');
+		made.player.cleanup();
+	});
+
+	it('probes the configured device before building the engine', async () => {
+		const playlist = new Playlist();
+		const config = makeConfig();
+		config.data.audioDevice = 'pulse:broken';
+		config.data.audioEngine = 'ffmpeg';
+		config.get = (key) => (key === 'volume' ? config.volume : config.data[key]);
+		const probes = [];
+		const player = new Player(playlist, config, null, {
+			// Fake mirrors the real probeDevice: one probe per id, cached.
+			probeDevice: (id) => {
+				if (!probes.includes(id)) probes.push(id);
+				return Promise.resolve(false);
+			},
+		});
+		const unavailable = [];
+		player.on('deviceUnavailable', (id) => unavailable.push(id));
+		assert.strictEqual(await player._resolveDeviceForPlay(), null);
+		assert.deepStrictEqual(probes, ['pulse:broken']);
+		assert.deepStrictEqual(unavailable, ['pulse:broken']);
+		// Second call: the probe cache answers, no repeat probe or toast.
+		assert.strictEqual(await player._resolveDeviceForPlay(), null);
+		assert.deepStrictEqual(probes, ['pulse:broken']);
+		assert.deepStrictEqual(unavailable, ['pulse:broken']);
+		player.cleanup();
+	});
+
+	it('passes a usable device through untouched', async () => {
+		const playlist = new Playlist();
+		const config = makeConfig();
+		config.data.audioDevice = 'hw:CARD=X,DEV=0';
+		config.data.audioEngine = 'ffmpeg';
+		config.get = (key) => (key === 'volume' ? config.volume : config.data[key]);
+		const player = new Player(playlist, config, null, {
+			probeDevice: async () => true,
+		});
+		assert.strictEqual(await player._resolveDeviceForPlay(), 'hw:CARD=X,DEV=0');
+		player.cleanup();
+	});
+
+	it('skips the probe for the webaudio engine (no device selection)', async () => {
+		const playlist = new Playlist();
+		const config = makeConfig();
+		config.data.audioDevice = 'pulse:broken';
+		config.data.audioEngine = 'webaudio';
+		config.get = (key) => (key === 'volume' ? config.volume : config.data[key]);
+		let probed = 0;
+		const player = new Player(playlist, config, null, {
+			probeDevice: async () => {
+				probed++;
+				return false;
+			},
+		});
+		assert.strictEqual(await player._resolveDeviceForPlay(), 'pulse:broken');
+		assert.strictEqual(probed, 0);
+		player.cleanup();
+	});
+});
+
 describe('Player volume persistence (issues/027)', () => {
 	let player;
 
@@ -477,8 +625,11 @@ describe('Player output device (issues/042)', () => {
 
 	it('resolves the device at construction: config value, env override wins', () => {
 		const playlist = new Playlist();
-		player = new Player(playlist, makeDeviceConfig({ audioDevice: 'hw:1,0' }));
-		assert.strictEqual(player.device, 'hw:1,0');
+		const first = new Player(
+			playlist,
+			makeDeviceConfig({ audioDevice: 'hw:1,0' }),
+		);
+		assert.strictEqual(first.device, 'hw:1,0');
 
 		process.env.MIXSHELL_AUDIO_DEVICE = 'hw:9,9';
 		player = new Player(
@@ -486,6 +637,9 @@ describe('Player output device (issues/042)', () => {
 			makeDeviceConfig({ audioDevice: 'hw:1,0' }),
 		);
 		assert.strictEqual(player.device, 'hw:9,9');
+		// The reassignment orphans `first` — its 1s status interval would
+		// keep mocha's event loop alive forever.
+		first.cleanup();
 	});
 
 	it('rebuilds the engine when audioDevice changes', () => {
