@@ -193,7 +193,7 @@ export async function probeDevice(id, { run = probeRun } = {}) {
 		stderr = err?.stderr ?? '';
 	}
 	const ok = !/audio open error/.test(String(stderr));
-	if (!ok) DBG(`audio device probe: ${id} failed to open`);
+	if (!ok) DBG(`audio device probe: ${id} failed: ${String(stderr).trim()}`);
 	if (run === probeRun) probeCache.set(id, ok);
 	return ok;
 }

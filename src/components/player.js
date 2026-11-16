@@ -20,6 +20,13 @@ export class Player extends EventEmitter {
 		// Device gate (issues/047): play-time probe of the resolved device,
 		// injectable for tests.
 		this._probe = probe ?? probeDevice;
+		// speaker load canary: the native binding probes the literal ALSA
+		// "default" at require time and SIGABRTs the process when that open
+		// fails — regardless of the device we would then hand it. Canary
+		// "default" once before the first ffmpeg-engine speaker load;
+		// unusable → the webaudio engine takes over for the session.
+		this._forcedEngine = null;
+		this._defaultChecked = false;
 		// One deviceUnavailable toast per id per session.
 		this._deviceToasted = new Set();
 		this.engine = createAudioEngine(this.engineName, { device: this.device });
@@ -79,7 +86,7 @@ export class Player extends EventEmitter {
 	// The old engine is idle by then (play() never swaps while isPaused),
 	// so dropping its listeners cannot strand events.
 	ensureEngine(device = resolveDevice(this.config)) {
-		const name = this.config.get('audioEngine');
+		const name = this._forcedEngine ?? this.config.get('audioEngine');
 		if (this.engineName === name && this.device === device) return;
 		this.stop();
 		this.engine.removeAllListeners();
@@ -103,12 +110,39 @@ export class Player extends EventEmitter {
 	// only, since webaudio has no device selection. Broken → null (system
 	// default for this play) + one toast per id per session; undefined (no
 	// configured device) keeps ensureEngine's own synchronous resolution.
+	// speaker load canary (see _forcedEngine in the constructor): the
+	// binding's get_formats() opens the literal "default" device at require
+	// time and reads a NULL pcm when that open fails — an uncatchable
+	// SIGABRT that kills the app, whichever device was selected. Canary
+	// "default" once per session before the first speaker load; unusable →
+	// the ffmpeg engine cannot run on that system, so force the webaudio
+	// engine for the session and announce it (engineFallback event).
+	async _ensureSpeakerLoadable() {
+		const name = this._forcedEngine ?? this.config.get('audioEngine');
+		if (name !== 'ffmpeg' || this._defaultChecked) return;
+		this._defaultChecked = true;
+		const ok = await this._probe('default');
+		if (ok) return;
+		this._forcedEngine = 'webaudio';
+		this.emit(
+			'debug',
+			'audio: system default unusable — speaker load would abort; using webaudio for this session',
+		);
+		this.emit('engineFallback', 'ffmpeg');
+	}
+
 	async _resolveDeviceForPlay() {
 		const raw = resolveDevice(this.config);
-		if (!raw || this.config.get('audioEngine') !== 'ffmpeg') {
+		const name = this._forcedEngine ?? this.config.get('audioEngine');
+		if (!raw || name !== 'ffmpeg') {
+			this.emit(
+				'debug',
+				`device gate: raw=${raw ?? '(null=default)'} probe skipped`,
+			);
 			return raw;
 		}
 		const ok = await this._probe(raw);
+		this.emit('debug', `device gate: raw=${raw} probed=${ok}`);
 		if (ok) return raw;
 		this._notifyDeviceUnavailable(raw);
 		return null;
@@ -200,6 +234,7 @@ export class Player extends EventEmitter {
 
 		// Engine switch lands here (issues/021): the paused-tracked early
 		// return above keeps a paused track on its own engine.
+		await this._ensureSpeakerLoadable();
 		const device = await this._resolveDeviceForPlay();
 		this.ensureEngine(device);
 

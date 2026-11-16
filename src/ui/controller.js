@@ -795,7 +795,7 @@ export function init(term, app, attachReady) {
 
 	// --- Toast ---------------------------------------------------------------
 	// Sticky toasts stay up until hideMessage() — the settings Y/N prompts
-	// (issues/031) need more than the standard 1.5s read time.
+	// (issues/031) need more than the standard 5s read time.
 	function showMessage(message, { sticky = false } = {}) {
 		if (!els.toast || !els.toastMsg) return;
 		els.toastMsg.textContent = message;
@@ -806,7 +806,7 @@ export function init(term, app, attachReady) {
 			: setTimeout(() => {
 					els.toast.classList.remove('show');
 					state.toastTimer = null;
-				}, 1500);
+				}, 5000);
 	}
 
 	function hideMessage() {
@@ -1230,6 +1230,13 @@ export function init(term, app, attachReady) {
 		showMessage(
 			`Audio device ${friendlyDeviceName(id) ?? id} unavailable — using system default`,
 		);
+	});
+	// speaker load canary (player): the ffmpeg engine cannot run on systems
+	// whose system default the binding cannot open — play continues on
+	// webaudio for the session.
+	player.on('engineFallback', (from) => {
+		log(`Audio engine ${from} unusable (system default) — using WebAudio`);
+		showMessage('System audio default unusable — using WebAudio output');
 	});
 	player.on('error', handleError);
 	// Engine/player debug chatter (spawn lines, format, sync-lead

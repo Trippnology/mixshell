@@ -37,6 +37,7 @@ npm run lint:fix
 
 Strict initialization order in `src/index.js`:
 
+0. **ALSA setup** (`src/alsa-setup.js`, first import): on Linux, sets `ALSA_CONFIG_PATH` to `src/alsa-pulse.conf` unless the user provided one. The app conf includes `/usr/share/alsa/alsa.conf`, then overrides `default`/`pulse` → the pulse plugin — done because the `speaker` binding opens the literal ALSA `default` at module-load time (`get_formats()` in `binding.c`) and SIGABRTs the process (NULL-pcm assert) when that open fails; with a broken system `default` (card 0 without a device 0 — dmix ENOENT), requiring `speaker` kills the app. **Contract: every id the device enumerator produces (`pulse:<sink-name>`, `hw:CARD=x,DEV=n`) must stay openable under this conf — `pcm.pulse` must keep its `@args [ DEVICE ]` and the `alsa.conf` include must stay first, or device selection breaks back into "every device fails → fallback" (probe canary children inherit `ALSA_CONFIG_PATH`, so they see the same conf the speaker open will see). Residual: the binding also asserts when the `default` open fails at load for any other reason (e.g. the pulse server wedged) — `Player._ensureSpeakerLoadable()` canaries `default` before the first speaker load and forces the webaudio engine for the session on failure (`engineFallback` event → controller toast), converting the crash into a graceful fallback.**
 1. **Config** - loaded first, provides defaults for other components
 2. **Playlist** - no dependencies
 3. **Player** - requires Playlist and Config references

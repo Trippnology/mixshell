@@ -422,6 +422,67 @@ describe('Player device fallback (issues/047)', () => {
 		assert.strictEqual(probed, 0);
 		player.cleanup();
 	});
+
+	it('canaries the system default before the first speaker load', async () => {
+		const playlist = new Playlist();
+		const config = makeConfig();
+		config.data.audioEngine = 'ffmpeg';
+		config.get = (key) => (key === 'volume' ? config.volume : config.data[key]);
+		const probes = [];
+		const player = new Player(playlist, config, null, {
+			probeDevice: (id) => {
+				probes.push(id);
+				return Promise.resolve(id !== 'default');
+			},
+		});
+		const fallbacks = [];
+		player.on('engineFallback', (from) => fallbacks.push(from));
+		// Broken system default → webaudio takes over for the session.
+		await player._ensureSpeakerLoadable();
+		assert.strictEqual(player._forcedEngine, 'webaudio');
+		assert.deepStrictEqual(probes, ['default']);
+		assert.deepStrictEqual(fallbacks, ['ffmpeg']);
+		// ensureEngine honours the force on the next play.
+		player.ensureEngine();
+		assert.strictEqual(player.engineName, 'webaudio');
+		// The canary result is cached — no re-probe on later calls.
+		await player._ensureSpeakerLoadable();
+		assert.deepStrictEqual(probes, ['default']);
+		player.cleanup();
+	});
+
+	it('keeps ffmpeg when the system default canary passes', async () => {
+		const playlist = new Playlist();
+		const config = makeConfig();
+		config.data.audioEngine = 'ffmpeg';
+		config.get = (key) => (key === 'volume' ? config.volume : config.data[key]);
+		const player = new Player(playlist, config, null, {
+			probeDevice: async () => true,
+		});
+		await player._ensureSpeakerLoadable();
+		assert.strictEqual(player._forcedEngine, null);
+		player.ensureEngine();
+		assert.strictEqual(player.engineName, 'ffmpeg');
+		player.cleanup();
+	});
+
+	it('skips the system-default canary for the webaudio engine', async () => {
+		const playlist = new Playlist();
+		const config = makeConfig();
+		config.data.audioEngine = 'webaudio';
+		config.get = (key) => (key === 'volume' ? config.volume : config.data[key]);
+		let probed = 0;
+		const player = new Player(playlist, config, null, {
+			probeDevice: async () => {
+				probed++;
+				return false;
+			},
+		});
+		await player._ensureSpeakerLoadable();
+		assert.strictEqual(player._forcedEngine, null);
+		assert.strictEqual(probed, 0);
+		player.cleanup();
+	});
 });
 
 describe('Player volume persistence (issues/027)', () => {

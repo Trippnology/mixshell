@@ -501,6 +501,10 @@ export class FFmpegEngine extends EventEmitter {
 		// open a device, bad options) must not escape play() as an uncaught
 		// exception — route it through the same error event as every other
 		// sink failure (issues/026) so the track is skipped, not the app.
+		this.emit(
+			'debug',
+			`sink open: device=${this.device ?? '(none → backend default)'}`,
+		);
 		try {
 			const SinkClass = this.SinkClass ?? loadSpeaker();
 			this.sink = new SinkClass({
@@ -520,9 +524,11 @@ export class FFmpegEngine extends EventEmitter {
 		}
 		this.sink.on('error', (err) => {
 			if (this.killed) return;
+			this.emit('debug', `sink error: ${err?.code ?? '-'}: ${err?.message}`);
 			if (isSinkOpenError(err)) err.device = this.device;
 			this.emit('error', err);
 		});
+		this.emit('debug', 'sink opened OK');
 		return true;
 	}
 
