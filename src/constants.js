@@ -12,6 +12,8 @@ export const KEYS = {
 	VOLUME_DOWN: 'ArrowDown',
 	PAGE_UP: 'PageUp',
 	PAGE_DOWN: 'PageDown',
+	HOME: 'Home',
+	END: 'End',
 	NAVIGATE_LEFT: 'ArrowLeft',
 	NAVIGATE_RIGHT: 'ArrowRight',
 	SELECT: 'Enter',

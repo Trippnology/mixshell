@@ -997,6 +997,8 @@ export function init(term, app, attachReady) {
 				key === KEYS.VOLUME_DOWN ||
 				key === KEYS.PAGE_UP ||
 				key === KEYS.PAGE_DOWN ||
+				key === KEYS.HOME ||
+				key === KEYS.END ||
 				(e.target && e.target.tagName === 'BUTTON' && key === KEYS.SELECT))
 		) {
 			e.preventDefault();
@@ -1086,6 +1088,18 @@ export function init(term, app, attachReady) {
 
 		if (isListTab() && (key === KEYS.PAGE_UP || key === KEYS.PAGE_DOWN)) {
 			navigate(key === KEYS.PAGE_UP ? -10 : 10);
+			render();
+			return;
+		}
+
+		// Home/End (issues/043): jump the cursor to the first/last row;
+		// input modes (save prompt, filter) intercept above for their text
+		// cursor.
+		if (isListTab() && (key === KEYS.HOME || key === KEYS.END)) {
+			const length = listLength();
+			if (length > 0) {
+				setCursor(key === KEYS.HOME ? 0 : length - 1);
+			}
 			render();
 			return;
 		}
