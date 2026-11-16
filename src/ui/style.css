@@ -239,6 +239,13 @@ kbd {
 	color: var(--sel-fg);
 }
 
+/* Trailing row detail (playlist lengths, issues/046): stays at the default
+ * text colour while the row paints current/audio green. Selected rows keep
+ * the selection foreground via the broader .selected span rule above. */
+.list-item .suffix {
+	color: var(--fg);
+}
+
 /* Main panel: flex column comes from .panel.active; this adds the centering
  * (art + track meta centered in the row-less panel). ID would out-rank
  * .panel/.panel.active, breaking tab hiding — class stays. */

@@ -267,6 +267,20 @@ export class Library extends EventEmitter {
 			trackInfo: this.db.prepare(
 				'SELECT path, title, artist, duration FROM tracks WHERE path = ?',
 			),
+			// Duration cache reads (issues/046): one batched query for the
+			// playlist totals header. Only rows with a real duration come
+			// back — a miss is an "unknown" track, never a guess.
+			durationsByPaths: this.db.prepare(`
+				SELECT path, duration FROM tracks
+				WHERE duration > 0 AND path IN (SELECT value FROM json_each(?))
+			`),
+			// Duration cache writes (issues/046): fill only empty durations —
+			// a learned value (as-played or ffmpeg header pass) must never
+			// clobber what the scan parsed from the tags. Staleness is the
+			// scan's job: an mtime/size change re-parses and overwrites.
+			setDurationIfUnknown: this.db.prepare(
+				'UPDATE tracks SET duration = ? WHERE path = ? AND duration = 0',
+			),
 			// Favourite flag (issues/045).
 			getFavourite: this.db.prepare(
 				'SELECT favourite FROM tracks WHERE path = ?',
@@ -465,6 +479,45 @@ export class Library extends EventEmitter {
 	// rows from this set without touching per-row queries.
 	favouritePaths() {
 		return this.stmts.favouritePaths.all().map((row) => row.path);
+	}
+
+	// --- Duration cache (issues/046) ----------------------------------------------
+
+	// path → seconds for every known path with a real duration. One
+	// prepared statement over the whole path set — the playlist totals
+	// header recomputes per render and per-path gets would add up.
+	durationsByPaths(paths) {
+		const byPath = new Map();
+		for (const row of this.stmts.durationsByPaths.all(JSON.stringify(paths))) {
+			byPath.set(row.path, row.duration);
+		}
+		return byPath;
+	}
+
+	// Remember durations learned outside the scan (as-played, issues/046
+	// ffmpeg header pass). Unscanned files get the filename bootstrap row
+	// first (recordPlay precedent) so the value is never lost; known
+	// durations are left alone (see setDurationIfUnknown). One transaction
+	// and one 'updated' per batch — the background pass can drain a
+	// hundred queue entries without churning the UI.
+	learnDurations(entries) {
+		let changed = 0;
+		this.db.transaction(() => {
+			for (const { path: trackPath, seconds } of entries) {
+				if (!(seconds > 0)) continue;
+				this.stmts.ensureTrack.run(
+					trackPath,
+					path.basename(trackPath),
+					Date.now(),
+				);
+				changed += this.stmts.setDurationIfUnknown.run(
+					seconds,
+					trackPath,
+				).changes;
+			}
+		})();
+		if (changed > 0) this.emit('updated');
+		return changed;
 	}
 
 	// --- Scanning ------------------------------------------------------------------

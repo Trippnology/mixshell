@@ -1,8 +1,9 @@
+import { createDurationService } from '../components/durations.js';
 import { saveSession } from '../components/session.js';
 import { KEYS, REPEAT_LABELS, SCREENS } from '../constants.js';
 import { friendlyDeviceName } from '../utils/audioDevices.js';
 import { DBG } from '../utils/debug.js';
-import { formatTime } from '../utils/format.js';
+import { formatLongTime, formatTime } from '../utils/format.js';
 import { graphicsLabel } from '../utils/terminalGraphics.js';
 import { createArtPane } from './artPane.js';
 import {
@@ -180,17 +181,27 @@ export function init(term, app, attachReady) {
 				return applyFilter(items, (item) => item.text);
 			}
 			case SCREENS.PLAYLIST: {
-				const items = playlist.tracks.map((track, index) => ({
-					icon:
-						index === playlist.currentIndex
-							? '►'
-							: state.favPaths.has(track.path)
-								? '★'
-								: '',
-					text: track.name,
-					current: index === playlist.currentIndex,
-					audio: true,
-				}));
+				// Per-row durations (issues/046): one cache read per render,
+				// suffix after the track details — unknown tracks get none.
+				const durations = library.durationsByPaths(
+					playlist.tracks.map((track) => track.path),
+				);
+				const items = playlist.tracks.map((track, index) => {
+					const seconds = durations.get(track.path);
+					return {
+						icon:
+							index === playlist.currentIndex
+								? '►'
+								: state.favPaths.has(track.path)
+									? '★'
+									: '',
+						text: track.name,
+						// Own span, default text colour (listView suffix).
+						suffix: seconds > 0 ? ` · ${formatTime(seconds)}` : '',
+						current: index === playlist.currentIndex,
+						audio: true,
+					};
+				});
 				// Filter matches whatever the row renders plus the path, so
 				// title/artist in folder-structured names still hit
 				// (issues/040).
@@ -449,6 +460,13 @@ export function init(term, app, attachReady) {
 		switchTab,
 	});
 
+	// --- Playlist totals (issues/046) ----------------------------------------------
+	// Duration cache + totals for the playlist header. The service probes
+	// only the tracks currently queued (playlist 'updated'), never the
+	// library; playback fills its own duration in via the 'play' handler.
+	const durations = createDurationService({ library, playlist });
+	durations.refresh();
+
 	// Terminal cell aspect (0.2.1 measureCell — issues/018 resolution):
 	// measureCell never returns the engine's 8×16 guess — it resolves null
 	// until the attach settles and when there is no answer, so the 2.0
@@ -636,17 +654,38 @@ export function init(term, app, attachReady) {
 		listView.render(els.browserList, listItems());
 	}
 
-	function renderPlaylist() {
+	// Totals suffix (issues/046): ` · 12:43:11 total · 9:12 left · 3
+	// unknown`. Elapsed of the playing track comes out of `left`; with
+	// nothing playing the full pass remains. Unknown durations are
+	// counted, never guessed; an all-unknown queue skips the time parts.
+	function playlistTotalsSuffix() {
+		const { total, left, unknown } = durations.totals({
+			elapsed: player.isPlaying ? state.currentTime : 0,
+		});
+		const parts = [];
+		if (total > 0) {
+			parts.push(`${formatLongTime(total)} total`);
+			parts.push(`${formatLongTime(left)} left`);
+		}
+		if (unknown > 0) parts.push(`${unknown} unknown`);
+		return parts.length > 0 ? ` · ${parts.join(' · ')}` : '';
+	}
+
+	function renderPlaylistHeader() {
 		const prompt = playlistPanel.getPrompt();
 		if (prompt) {
 			const { text, pos } = prompt;
 			els.playlistInfo.textContent = `Save playlist (Enter: save · Esc: cancel): ${text.slice(0, pos)}▌${text.slice(pos)}`;
 		} else {
 			els.playlistInfo.textContent =
-				`Playlist (${playlist.tracks.length} tracks) ` +
+				`Playlist (${playlist.tracks.length} tracks${playlistTotalsSuffix()}) ` +
 				`Shuffle: ${playlist.shuffle ? 'ON' : 'OFF'} ` +
 				`Repeat: ${REPEAT_LABELS[playlist.repeat] ?? 'OFF'}${filterSuffix()}`;
 		}
+	}
+
+	function renderPlaylist() {
+		renderPlaylistHeader();
 		listView.render(els.playlistList, listItems());
 	}
 
@@ -827,6 +866,8 @@ export function init(term, app, attachReady) {
 		saveSession({ player, playlist });
 		player.stop();
 		config.save();
+		// Kill pending duration probes before the DB closes (issues/046).
+		durations.stop();
 		library.close();
 		win.close();
 	}
@@ -1200,6 +1241,11 @@ export function init(term, app, attachReady) {
 		// Count the play Winamp-style: once per track start, skips included.
 		// The resume-start of a restored session does not count (issues/027).
 		if (track?.path && !detail?.resume) library.recordPlay(track.path);
+		// Learn the played duration (issues/046): metadata read on play
+		// carries it; fills the cache for files outside scanned roots.
+		if (track?.path && player.duration > 0) {
+			library.learnDurations([{ path: track.path, seconds: player.duration }]);
+		}
 		log(`Now playing: ${track.name}`);
 		startVisualizer();
 		render();
@@ -1221,6 +1267,9 @@ export function init(term, app, attachReady) {
 		state.currentTime = currentTime;
 		state.duration = duration;
 		renderStatus();
+		// Remaining time (issues/046) shifts with the elapsed part —
+		// header text only, the list window does not move.
+		if (state.activeTab === SCREENS.PLAYLIST) renderPlaylistHeader();
 	});
 	player.on('metadataUpdate', handleMetadataUpdate);
 	player.on('muteChange', renderStatus);

@@ -71,6 +71,10 @@ export function createListView({
 			if (item.audio) row.classList.add('audio');
 			row.appendChild(el('span', 'icon', item.icon || ''));
 			row.appendChild(el('span', 'text', item.text));
+			// Optional trailing detail (playlist lengths, issues/046) — its
+			// own span so themes keep it at the default text colour while
+			// the row paints current/audio green.
+			if (item.suffix) row.appendChild(el('span', 'suffix', item.suffix));
 			row.addEventListener('click', () => {
 				if (getCursor() === i) return;
 				setCursor(i);

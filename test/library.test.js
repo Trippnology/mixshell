@@ -732,4 +732,47 @@ describe('Library', () => {
 			);
 		});
 	});
+
+	describe('durations (issues/046)', () => {
+		it('returns scanned durations keyed by path, misses omitted', async () => {
+			await library.scan([root]);
+			const byPath = library.durationsByPaths([
+				path.join(root, 'a.mp3'),
+				path.join(root, 'nope.mp3'),
+			]);
+			assert.strictEqual(byPath.size, 1);
+			assert.ok(byPath.get(path.join(root, 'a.mp3')) > 0);
+			assert.strictEqual(byPath.has(path.join(root, 'nope.mp3')), false);
+		});
+
+		it('learnDurations bootstraps unscanned files and fills empty durations', () => {
+			const fresh = path.join(root, 'fresh.mp3');
+			let updates = 0;
+			library.on('updated', () => updates++);
+			const changed = library.learnDurations([{ path: fresh, seconds: 123.5 }]);
+			assert.strictEqual(changed, 1);
+			assert.strictEqual(library.durationsByPaths([fresh]).get(fresh), 123.5);
+			assert.strictEqual(updates, 1);
+		});
+
+		it('learnDurations never clobbers a scanned duration', async () => {
+			await library.scan([root]);
+			const known = path.join(root, 'a.mp3');
+			const before = library.durationsByPaths([known]).get(known);
+			const changed = library.learnDurations([{ path: known, seconds: 999 }]);
+			assert.strictEqual(changed, 0);
+			assert.strictEqual(library.durationsByPaths([known]).get(known), before);
+		});
+
+		it('learnDurations skips non-positive values in a batch', () => {
+			const a = path.join(root, 'a.mp3');
+			const b = path.join(root, 'b.mp3');
+			const changed = library.learnDurations([
+				{ path: a, seconds: 0 },
+				{ path: b, seconds: 42 },
+			]);
+			assert.strictEqual(changed, 1);
+			assert.strictEqual(library.durationsByPaths([a, b]).size, 1);
+		});
+	});
 });
