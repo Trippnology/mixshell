@@ -1,8 +1,10 @@
+import path from 'node:path';
 import { createDurationService } from '../components/durations.js';
 import { saveSession } from '../components/session.js';
 import { KEYS, REPEAT_LABELS, SCREENS } from '../constants.js';
 import { friendlyDeviceName } from '../utils/audioDevices.js';
 import { DBG } from '../utils/debug.js';
+import { findFolderArt } from '../utils/folderArt.js';
 import { formatLongTime, formatTime } from '../utils/format.js';
 import { graphicsLabel } from '../utils/terminalGraphics.js';
 import { createArtPane } from './artPane.js';
@@ -1402,6 +1404,24 @@ export function init(term, app, attachReady) {
 		const { images, ...meta } = metadata;
 		log(`Loaded metadata: ${JSON.stringify(meta)}`);
 		render();
+		lookupFolderArt(metadata);
+	}
+
+	// Folder-art fallback (display only): a track without an embedded
+	// picture borrows Cover.jpg/Folder.jpg from its own directory. The
+	// lookup is fire-and-forget — the metadata paint above never waits for
+	// the disk — and a stale song is dropped, not repainted.
+	async function lookupFolderArt(metadata) {
+		if (metadata.images?.length) return;
+		const track = playlist.current;
+		if (!track?.path) return;
+		const img = await findFolderArt(path.dirname(track.path));
+		if (!img || state.currentSong !== metadata || playlist.current !== track) {
+			return;
+		}
+		metadata.images = [img];
+		DBG(`folder art: ${track.path}`);
+		if (state.activeTab === SCREENS.MAIN) renderMain();
 	}
 
 	function handleError(error) {
