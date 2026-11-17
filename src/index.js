@@ -26,9 +26,15 @@ program
 	.version('1.0.0')
 	.option('-d, --directory <path>', 'specify media directory')
 	.option('-p, --playlist <path>', 'load playlist file')
+	.option('--debug', 'show the debug tab')
+	.option('--debug-log-path <path>', 'write debug output to this file')
 	.parse(process.argv);
 
 const options = program.opts();
+
+// Internal transport only: --debug-log-path is the user-facing way to set it.
+if (options.debugLogPath)
+	process.env.MIXSHELL_DEBUG_FILE = options.debugLogPath;
 
 // Initialize components
 // All state lives in one directory (issues/030); create it before anything
@@ -91,6 +97,7 @@ const ui = await startUI({
 	config,
 	library,
 	analyzer,
+	debug: options.debug,
 });
 
 // Output device enumeration (issues/042): warm the session cache so the

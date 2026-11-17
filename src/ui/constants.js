@@ -1,13 +1,5 @@
 import { SCREENS } from '../constants.js';
 
-export const TABS = [
-	SCREENS.MAIN,
-	SCREENS.BROWSER,
-	SCREENS.PLAYLIST,
-	SCREENS.LIBRARY,
-	SCREENS.SETTINGS,
-	SCREENS.DEBUG,
-];
 export const VIZ_MODES = ['vu', 'bars', 'waveform', 'circles', 'albumart'];
 
 // Visualizer quality vocabulary. Analysis half (fftSize per level) lives
@@ -16,12 +8,13 @@ export const VIZ_MODES = ['vu', 'bars', 'waveform', 'circles', 'albumart'];
 // visualizer.setMaxBars().
 export const VIZ_BARS = { low: 16, medium: 32, high: 64 };
 
-export const GLOBAL_SHORTCUTS = [
+// Tab count varies with --debug; the footer range derives per render.
+export const globalShortcuts = (tabCount) => [
 	['Space', 'Play/Pause'],
 	['s', 'Stop'],
 	['n/p', 'Next/Prev'],
 	['m', 'Mute'],
-	['1-6', 'Tabs'],
+	[`1-${tabCount}`, 'Tabs'],
 	['q', 'Quit'],
 ];
 
@@ -73,7 +66,6 @@ export const tabShortcuts = (seekStep) => ({
 		['↑/↓', 'Select'],
 		['Enter', 'Change'],
 	],
-	[SCREENS.DEBUG]: [],
 });
 
 // Settings → Library → Library Dirs drill level (issues/031) replaces the

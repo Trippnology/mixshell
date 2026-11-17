@@ -33,9 +33,11 @@ without them):
 User state lives in one directory, `~/mixshell/` (`config.json`,
 `library.db`). Relocate with the `MIXSHELL_DIR` environment variable.
 
-Debug logging: set `MIXSHELL_DEBUG_FILE` — `DBG()` (in
+Debug logging: pass `--debug-log-path <file>` — `DBG()` (in
 `src/utils/debug.js`) appends to it. Most failure paths (MPRIS, device
-enumeration, engine fallback) log exactly one debug line.
+enumeration, engine fallback) log exactly one debug line. The debug tab in
+the UI is likewise developer tooling, hidden behind the `--debug` flag
+(footer tab range becomes `1-5` without it).
 
 ## Testing
 
@@ -587,8 +589,8 @@ graceful fallback.
 - `src/utils/id3.js` — ID3 metadata reading via `id3js`.
 - `src/utils/format.js` — `formatTime()` (mm:ss playback clock),
   `formatLongTime()` (m:ss → h:mm:ss aggregate display, issues/046).
-- `src/utils/debug.js` — `DBG()` (appends to `$MIXSHELL_DEBUG_FILE` when
-  set).
+- `src/utils/debug.js` — `DBG()` (appends to the `--debug-log-path` file
+  when set).
 - `src/utils/playlistIO.js` — Playlist container I/O (issues/028):
   `serializeM3u`/`serializePls` (EXTINF/Title labels from
   `Library.trackInfoByPaths` with filename fallback, paths relativized

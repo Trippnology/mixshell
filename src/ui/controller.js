@@ -9,9 +9,8 @@ import { formatLongTime, formatTime } from '../utils/format.js';
 import { graphicsLabel } from '../utils/terminalGraphics.js';
 import { createArtPane } from './artPane.js';
 import {
-	GLOBAL_SHORTCUTS,
+	globalShortcuts,
 	SETTINGS_DIR_SHORTCUTS,
-	TABS,
 	THEMES,
 	tabShortcuts,
 	VIZ_BARS,
@@ -28,9 +27,17 @@ import { Visualizer } from './visualizer.js';
 export function init(term, app, attachReady) {
 	const { document } = term;
 	const win = term.window;
-	const { player, playlist, browser, config, library, analyzer } = app;
+	const { player, playlist, browser, config, library, analyzer, debug } = app;
 
 	const $ = (sel) => document.querySelector(sel);
+
+	// Debug tab is developer tooling: hidden without --debug, stripped
+	// before the els snapshot so every tab list derives from clean markup.
+	if (!debug) {
+		$('[data-tab="debug"]')?.remove();
+		$('#panel-debug')?.remove();
+	}
+
 	const els = {
 		tabs: [...document.querySelectorAll('.tab')],
 		panels: [...document.querySelectorAll('.panel')],
@@ -62,6 +69,8 @@ export function init(term, app, attachReady) {
 		toast: $('#toast'),
 		toastMsg: $('#toastMsg'),
 	};
+
+	const tabs = els.tabs.map((tab) => tab.dataset.tab);
 
 	// --- State ---------------------------------------------------------------
 	const state = {
@@ -567,7 +576,9 @@ export function init(term, app, attachReady) {
 	}
 
 	function renderShortcuts() {
-		els.shortcutsGlobal.replaceChildren(shortcutNodes(GLOBAL_SHORTCUTS));
+		els.shortcutsGlobal.replaceChildren(
+			shortcutNodes(globalShortcuts(tabs.length)),
+		);
 		let local =
 			state.activeTab === SCREENS.SETTINGS && settingsPanel.isDrilled()
 				? SETTINGS_DIR_SHORTCUTS
@@ -1128,8 +1139,8 @@ export function init(term, app, attachReady) {
 			return;
 		}
 
-		if (key >= '1' && key <= '6') {
-			switchTab(TABS[Number(key) - 1]);
+		if (key >= '1' && key <= String(tabs.length)) {
+			switchTab(tabs[Number(key) - 1]);
 			return;
 		}
 
