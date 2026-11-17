@@ -254,10 +254,7 @@ export class GainTransform extends Transform {
 		const out = Buffer.allocUnsafe(buf.length);
 		for (let i = 0; i < buf.length; i += 2) {
 			const sample = Math.round(buf.readInt16LE(i) * this.volume);
-			out.writeInt16LE(
-				sample > 32767 ? 32767 : sample < -32768 ? -32768 : sample,
-				i,
-			);
+			out.writeInt16LE(sample > 32767 ? 32767 : Math.max(sample, -32768), i);
 		}
 		this.push(out);
 		this.bytesPushed += out.length;

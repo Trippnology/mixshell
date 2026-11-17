@@ -28,15 +28,15 @@
 	"dependencies": {
 		"@b9g/termdom": "0.2.6",
 		"@ffmpeg-installer/ffmpeg": "1.1.0",
-		"better-sqlite3": "13.0.3",
-		"commander": "15.0.0",
+		"better-sqlite3": "13.2.0",
+		"commander": "15.1.0",
 		"fft.js": "4.0.4",
 		"music-metadata": "11.14.0",
 		"speaker": "0.5.5"
 	},
 	"devDependencies": {
-		"@biomejs/biome": "2.5.15",
-		"chai": "6.2.2",
+		"@biomejs/biome": "2.6.8",
+		"chai": "6.3.0",
 		"mocha": "11.8.0"
 	},
 	"optionalDependencies": {
@@ -50,6 +50,7 @@
 		"@ffmpeg-installer/darwin-arm64@4.1.0": true,
 		"@ffmpeg-installer/win32-x64@4.1.0": true,
 		"speaker@0.5.5": true,
-		"better-sqlite3@13.0.3": true
+		"better-sqlite3@13.2.0": true,
+		"usocket@0.3.0": true
 	}
 }

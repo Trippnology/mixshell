@@ -9,8 +9,8 @@
 
 One short paragraph framing the problem. What's broken, missing, or undesirable,
 and why it matters. Cite evidence with `path/file.js:line` so the next reader
-(an agent or future-you) can find the spot immediately. Keep the *what + why*
-here; leave the *how* for the Solution section below.
+(an agent or future-you) can find the spot immediately. Keep the _what + why_
+here; leave the _how_ for the Solution section below.
 
 **Priority: medium (non-blocker).**
 <!-- Omit the priority line entirely if it isn't decided yet. -->

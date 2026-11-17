@@ -46,12 +46,12 @@ no extra setup, so you can skip this section unless something won't play
 or you like tinkering. Switch in **Settings → General → Audio Engine** —
 the choice is saved and takes effect the next time you press play.
 
-|              | `ffmpeg` (default)                | `webaudio`                                  |
-| ------------ | --------------------------------- | ------------------------------------------- |
-| Extra setup  | none                              | Linux: needs `pipewire-jack` (see below)    |
-| File types   | anything ffmpeg can decode        | MP3, FLAC, WAV, OGG, m4a                    |
-| Memory use   | streams the file, stays constant  | loads the whole file into memory (~21 MB/min) |
-| Sound device | pick any output device in Settings | system default only                        |
+|              | `ffmpeg` (default)                 | `webaudio`                                    |
+| ------------ | ---------------------------------- | --------------------------------------------- |
+| Extra setup  | none                               | Linux: needs `pipewire-jack` (see below)      |
+| File types   | anything ffmpeg can decode         | MP3, FLAC, WAV, OGG, m4a                      |
+| Memory use   | streams the file, stays constant   | loads the whole file into memory (~21 MB/min) |
+| Sound device | pick any output device in Settings | system default only                           |
 
 Which to pick? The default is the safe choice: no system dependencies,
 small memory footprint, and any output device. The `webaudio` option can
@@ -95,7 +95,7 @@ set the `MIXSHELL_DIR` environment variable.
 
 ## Troubleshooting and advanced setup
 
-**Node version.** Below Node 22.12.0, npm only *warns* during install —
+**Node version.** Below Node 22.12.0, npm only _warns_ during install —
 it finishes anyway, and MixShell then fails at startup with a module
 error. If you see that, update Node rather than debugging the error.
 

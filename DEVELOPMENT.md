@@ -83,7 +83,7 @@ transform to `speaker`; for analysis the extractor is position-addressed
 timer that gathers one `audioData` chunk per tick at the audible position —
 playing wall time in stream coordinates, 2048-byte-aligned, clamped to
 arrived bytes; cadence is timer-paced and sync is exact by construction
-because the sink queue *is* the amount by which the arrival head runs ahead
+because the sink queue _is_ the amount by which the arrival head runs ahead
 of the wall clock, so wall time in stream coords IS what is audible now, no
 matter how burstily bytes arrive (the early due-gate/floor-gate designs all
 inherited the sink's burst cadence — four rounds of gate tuning proved the
@@ -622,7 +622,7 @@ graceful fallback.
   settings row shows friendly names. Device gate (issues/047):
   `probeDevice(id)` opens the device out-of-process
   (`aplay -D <id> /dev/null`, LC_ALL=C, `/dev/null` never reads as WAV so
-  aplay always exits nonzero — the failure *phase* discriminates:
+  aplay always exits nonzero — the failure _phase_ discriminates:
   open-phase failures print `audio open error`, data failures
   `read_header`), because the real open happens in-process where ALSA
   prints errors straight to the terminal and ruins the TUI; missing aplay

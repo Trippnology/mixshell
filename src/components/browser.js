@@ -94,7 +94,7 @@ export class Browser extends EventEmitter {
 				const previousIndex = this.entries.findIndex(
 					(entry) => entry.name === this.previousDirectoryName,
 				);
-				this.selectedIndex = previousIndex >= 0 ? previousIndex : 0;
+				this.selectedIndex = Math.max(previousIndex, 0);
 				this.previousDirectoryName = null; // Clear after use
 			} else {
 				this.selectedIndex = 0;
