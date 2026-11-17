@@ -8,9 +8,8 @@ export class Visualizer {
 	// `now` injectable: tests drive the circles pulse decay
 	// (same pattern as the analyzer's clock).
 	constructor({ now = () => performance.now() } = {}) {
-		this.mode = 'bars'; // bars, waveform, minimal, circles, albumart
+		this.mode = 'bars'; // vu, bars, waveform, circles, albumart
 		this.data = { frequencyBins: [], amplitude: 0 };
-		this.peak = 0.0001;
 		// Render-detail cap from the controller (quality → bar count).
 		// 0 = uncapped: fill the width at the standard stride.
 		this.maxBars = 0;
@@ -59,7 +58,6 @@ export class Visualizer {
 
 	update(data) {
 		this.data = data;
-		this.peak = Math.max(this.peak * 0.995, Math.abs(data.amplitude), 0.0001);
 		if (this.mode === 'circles') {
 			this.updateCircles(data.frequencyBins, this._now());
 		}
@@ -78,8 +76,8 @@ export class Visualizer {
 			case 'waveform':
 				this.drawWaveformCells(grid, colors);
 				break;
-			case 'minimal':
-				this.drawMinimalCells(grid, colors);
+			case 'vu':
+				this.drawVUCells(grid, colors);
 				break;
 			case 'circles':
 				this.drawCirclesCells(grid, colors);
@@ -415,37 +413,77 @@ export class Visualizer {
 		}
 	}
 
-	// Minimal: one progress-style row, mid-screen. Track in muted, level in
-	// the accent→playing gradient quantized to horizontal bands (flat
-	// colours only on the grid).
-	drawMinimalCells(grid, colors) {
+	// VU: stereo vertical level meter on a square canvas. Two bars — left
+	// then right — each ~half the width, with a dB scale in the centre
+	// gap. Levels are the analyzer's per-channel envelopes read raw and
+	// absolute (VU-reference gain lives in the analyzer; no auto-gain
+	// here — an auto-gained meter reads maxed at every steady volume,
+	// since the peak chases the level). Missing channel data falls back
+	// to the mono envelope mirrored. Gradient runs playing at the bottom
+	// to accent at the top, quantized to bands (flat colours only on the
+	// grid).
+
+	// Classic VU tick points, dB relative to meter full scale. The bar
+	// is linear in level and the analyzer clamps at its 0 VU reference,
+	// so a tick for dB d sits at level 10^(d/20) of the height.
+	static DB_TICKS = [
+		[0, ' 0'],
+		[-3, '-3'],
+		[-6, '-6'],
+		[-10, '-10'],
+		[-20, '-20'],
+	];
+
+	drawVUCells(grid, colors) {
 		grid.clearRect(0, 0, grid.cols, grid.rows);
-		const row = Math.floor(grid.rows / 2);
-		const pad = 1;
-		const trackWidth = grid.cols - pad * 2;
-		if (trackWidth < 1) {
+		const cols = grid.cols;
+		const rows = grid.rows;
+		if (cols < 2 || rows < 1) {
 			return;
 		}
-
-		grid.fillStyle = colors.muted;
-		grid.fillRect(pad, row, trackWidth, 1);
-
-		const value = Math.min(1, Math.abs(this.data.amplitude || 0) / this.peak);
-		const level = Math.round(trackWidth * value);
-		if (level <= 0) {
+		// Gap wide enough for the widest label ('-20', 3 cells) plus a
+		// margin column on each side.
+		const gap = 5;
+		const barW = Math.floor((cols - gap) / 2);
+		if (barW < 1) {
 			return;
 		}
-		const bands = gradientBands(
-			colors.accent,
-			colors.playing,
-			Math.min(trackWidth, 12),
-		);
-		for (let k = 0; k < bands.length; k++) {
-			const left = pad + Math.round((k * trackWidth) / bands.length);
-			const right = pad + Math.round(((k + 1) * trackWidth) / bands.length);
-			if (left >= pad + level) break;
-			grid.fillStyle = bands[k];
-			grid.fillRect(left, row, Math.min(right, pad + level) - left, 1);
+		const rightX = barW + gap;
+
+		const { amplitudeL, amplitudeR } = this.data;
+		const clamp = (v) => Math.min(1, Math.abs(v || 0));
+		const mono = clamp(this.data.amplitude);
+		const levels = [
+			amplitudeL == null ? mono : clamp(amplitudeL),
+			amplitudeR == null ? mono : clamp(amplitudeR),
+		];
+
+		// One gradient band per row — the meter's eye tracks the top edge,
+		// so the bars-mode 12-band quantization would read as coarse
+		// colour steps every few rows. Row resolution = full resolution.
+		const bands = gradientBands(colors.playing, colors.accent, rows);
+
+		for (let i = 0; i < 2; i++) {
+			const x = i === 0 ? 0 : rightX;
+			const width = i === 0 ? barW : cols - rightX;
+			const height = Math.round(levels[i] * rows);
+			if (height <= 0) continue;
+			for (let y = rows - height; y < rows; y++) {
+				grid.fillStyle = bands[rows - 1 - y];
+				grid.fillRect(x, y, width, 1);
+			}
+		}
+
+		// dB scale down the centre gap: labels at the same row the bar
+		// top reaches that level. Behind the rows >= 10 gate the ticks
+		// provably stay on-canvas and distinct (min spacing 1.85 rows),
+		// so no bounds or dedupe guards are needed.
+		if (rows >= 10) {
+			grid.fillStyle = colors.muted;
+			for (const [db, label] of Visualizer.DB_TICKS) {
+				const y = rows - Math.round(rows * 10 ** (db / 20));
+				grid.fillText(label, barW + 1, y);
+			}
 		}
 	}
 }

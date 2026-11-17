@@ -35,10 +35,14 @@ export class AudioAnalyzer extends EventEmitter {
 		this.smoothedBins = new Array(this.numBins).fill(0);
 
 		this.smoothedAmplitude = 0;
+		// Per-channel envelopes for the VU meter: same ballistics as the
+		// mono envelope, fed from per-channel RMS instead of the average.
+		this.smoothedAmplitudeL = 0;
+		this.smoothedAmplitudeR = 0;
 
 		this.smoothingFactor = this.config?.get('visualizerSmoothing') ?? 1;
 
-		// Spectrum off = amplitude-only mode feeding (minimal): the FFT is skipped and the payload carries empty bins. The flag
+		// Spectrum off = amplitude-only mode feeding (VU): the FFT is skipped and the payload carries empty bins. The flag
 		// is mode-agnostic on purpose — the controller decides who needs
 		// bins; this module knows nothing about modes.
 		this.spectrumEnabled = true;
@@ -130,7 +134,7 @@ export class AudioAnalyzer extends EventEmitter {
 	 * @param {Buffer} chunk - PCM audio data from decoder
 	 */
 	process(chunk) {
-		const samples = this.readSamples(chunk);
+		const { samples, sumSqL, sumSqR } = this.readSamples(chunk);
 		if (samples.length === 0) return;
 
 		// Wall time since the last chunk drives every smoothing step this
@@ -144,6 +148,7 @@ export class AudioAnalyzer extends EventEmitter {
 
 		// Calculate amplitude (RMS)
 		this.calculateAmplitude(samples, dtSec);
+		this.calculateChannelAmplitudes(sumSqL, sumSqR, samples.length, dtSec);
 
 		// Silent chunks (quiet passages / decoder padding) decay smoothly to
 		// zero instead of freezing the last analysis on screen. Bins fall
@@ -159,6 +164,8 @@ export class AudioAnalyzer extends EventEmitter {
 				}
 			}
 			this.smoothedAmplitude *= 0.8 ** (dtSec * this._windowsPerSec);
+			this.smoothedAmplitudeL *= 0.8 ** (dtSec * this._windowsPerSec);
+			this.smoothedAmplitudeR *= 0.8 ** (dtSec * this._windowsPerSec);
 			this.emitAnalysis();
 			return;
 		}
@@ -236,34 +243,40 @@ export class AudioAnalyzer extends EventEmitter {
 	}
 
 	emitAnalysis() {
+		const safe = (v) => (Number.isFinite(v) ? v : 0);
 		this.emit('analysis', {
 			frequencyBins: this.spectrumEnabled ? [...this.smoothedBins] : [],
-			amplitude: Number.isFinite(this.smoothedAmplitude)
-				? this.smoothedAmplitude
-				: 0,
+			amplitude: safe(this.smoothedAmplitude),
+			amplitudeL: safe(this.smoothedAmplitudeL),
+			amplitudeR: safe(this.smoothedAmplitudeR),
 		});
 	}
 
 	// Convert a PCM chunk to mono samples in [-1, 1]. Stereo is averaged.
+	// Also returns per-channel sums of squares (per-frame, matching the
+	// mono samples 1:1) so the VU path needs no second pass.
 	readSamples(chunk) {
 		const samples = [];
+		let sumSqL = 0;
+		let sumSqR = 0;
+		const acc = (leftSample, rightSample) => {
+			const avgSample = (leftSample + rightSample) / 2;
+			if (Number.isFinite(avgSample)) {
+				samples.push(avgSample);
+				sumSqL += leftSample * leftSample;
+				sumSqR += rightSample * rightSample;
+			}
+		};
 		if (this.detectedFormat === 'float32') {
 			for (let i = 0; i + 8 <= chunk.length; i += 8) {
-				const leftSample = chunk.readFloatLE(i);
-				const rightSample = chunk.readFloatLE(i + 4);
-				const avgSample = (leftSample + rightSample) / 2;
-				if (Number.isFinite(avgSample)) {
-					samples.push(avgSample);
-				}
+				acc(chunk.readFloatLE(i), chunk.readFloatLE(i + 4));
 			}
 		} else {
 			for (let i = 0; i + 4 <= chunk.length; i += 4) {
-				const leftSample = chunk.readInt16LE(i);
-				const rightSample = chunk.readInt16LE(i + 2);
-				samples.push((leftSample + rightSample) / 65536);
+				acc(chunk.readInt16LE(i) / 32768, chunk.readInt16LE(i + 2) / 32768);
 			}
 		}
-		return samples;
+		return { samples, sumSqL, sumSqR };
 	}
 
 	calculateAmplitude(samples, dtSec) {
@@ -284,7 +297,7 @@ export class AudioAnalyzer extends EventEmitter {
 		// Smooth the amplitude with the same asymmetric, wall-time
 		// normalized ballistics as the bins (analyzeWindow): attack at the
 		// configured smoothing, release faster. Waveform and
-		// minimal render from this envelope, so symmetric smoothing here
+		// VU render from this envelope, so symmetric smoothing here
 		// rounded off transients in those modes.
 		const factor =
 			normalizedAmplitude > this.smoothedAmplitude
@@ -295,10 +308,35 @@ export class AudioAnalyzer extends EventEmitter {
 		this.smoothedAmplitude = Number.isFinite(smoothed) ? smoothed : 0;
 	}
 
+	// Per-channel variant of calculateAmplitude: RMS from the caller's
+	// sums of squares over `frames` frames, same ballistics but a fixed
+	// VU-reference gain (×5 ≈ 0 VU at −16dBFS RMS; the mono envelope's
+	// ×15 saturates anything above RMS 0.067 and maxed the meter at
+	// moderate levels). No auto-gain: a VU meter is absolute — the
+	// renderer reads these envelopes raw. Independent envelopes — a
+	// hard-panned source lights one bar while the other falls to zero.
+	calculateChannelAmplitudes(sumSqL, sumSqR, frames, dtSec) {
+		if (!frames) return;
+		const step = (sumSq, current) => {
+			const rms = Math.sqrt(sumSq / frames);
+			const normalized = Math.min(rms * 5, 1);
+			const factor =
+				normalized > current
+					? this._ballisticStep(this._attackBase, dtSec)
+					: this._ballisticStep(this._releaseBase, dtSec);
+			const smoothed = current * (1 - factor) + normalized * factor;
+			return Number.isFinite(smoothed) ? smoothed : 0;
+		};
+		this.smoothedAmplitudeL = step(sumSqL, this.smoothedAmplitudeL);
+		this.smoothedAmplitudeR = step(sumSqR, this.smoothedAmplitudeR);
+	}
+
 	reset() {
 		this.buffer = [];
 		this.smoothedBins = new Array(this.numBins).fill(0);
 		this.smoothedAmplitude = 0;
+		this.smoothedAmplitudeL = 0;
+		this.smoothedAmplitudeR = 0;
 		this.detectedFormat = 'int16';
 		this.sampleRate = 44100;
 		this._lastProcessAt = null;

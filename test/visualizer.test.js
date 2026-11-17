@@ -6,11 +6,13 @@
 //   3. transients reach the analysis in ≤ 2 windows (~46ms)
 //   4. decay tracks the music — bars fall within 200ms of a level drop
 //   5. amplitude ballistics are asymmetric (release faster than attack),
-//      shared by minimal via the analyzer envelope
+//      shared by VU via the analyzer envelope
 //   6. the waveform mode mirrors the bars spectrum about the mid row:
 //      contiguous columns, low left / high right, base colour at the
 //      centre, playing colour at both extremes
 //   7. cadence: one emit per fed sub-chunk, buffer bounded
+//   8. VU: two ~half-width vertical bars, per-channel envelopes, playing
+//      at the bottom / accent at the top
 import assert from 'node:assert';
 import { Visualizer } from '../src/ui/visualizer.js';
 import { AudioAnalyzer } from '../src/utils/audioAnalyzer.js';
@@ -38,13 +40,17 @@ function fakeClock() {
 	};
 }
 
-// int16 stereo PCM sub-chunk, mono downmixed by the analyzer
-function subChunk(signalFn) {
+// int16 stereo PCM sub-chunk, mono downmixed by the analyzer.
+// rightFn defaults to the left signal — leftFn is called once per frame
+// (stateful signal closures like the LCG noise must not be re-invoked);
+// pass a separate signal to drive the analyzer's per-channel (VU) envelopes.
+function subChunk(leftFn, rightFn) {
 	const buf = Buffer.alloc(SUB_CHUNK_SAMPLES * 4);
 	for (let n = 0; n < SUB_CHUNK_SAMPLES; n++) {
-		const s = Math.max(-1, Math.min(1, signalFn(n)));
-		buf.writeInt16LE(Math.round(s * 32000), n * 4);
-		buf.writeInt16LE(Math.round(s * 32000), n * 4 + 2);
+		const l = Math.max(-1, Math.min(1, leftFn(n)));
+		const r = rightFn ? Math.max(-1, Math.min(1, rightFn(n))) : l;
+		buf.writeInt16LE(Math.round(l * 32000), n * 4);
+		buf.writeInt16LE(Math.round(r * 32000), n * 4 + 2);
 	}
 	return buf;
 }
@@ -55,8 +61,9 @@ function freshAnalyzer() {
 	return { analyzer, clock };
 }
 
-// Drive the analyzer for `ms` with a signal, return the last analysis
-function run(a, signalFn, ms, clock) {
+// Drive the analyzer for `ms` with a signal, return the last analysis.
+// Optional rightFn drives the right channel independently (VU tests).
+function run(a, signalFn, ms, clock, rightFn) {
 	let last = null;
 	const handler = (d) => {
 		last = d;
@@ -65,7 +72,9 @@ function run(a, signalFn, ms, clock) {
 	const chunks = Math.round(ms / SUB_CHUNK_MS);
 	let t = 0;
 	for (let c = 0; c < chunks; c++) {
-		a.process(subChunk((n) => signalFn(t + n)));
+		a.process(
+			subChunk((n) => signalFn(t + n), rightFn && ((n) => rightFn(t + n))),
+		);
 		t += SUB_CHUNK_SAMPLES;
 		clock.advance(SUB_CHUNK_MS);
 	}
@@ -95,16 +104,20 @@ function bandEdges(numBars, numBins) {
 	return edges;
 }
 
-// Cellgrid mock recording every fill
+// Cellgrid mock recording every fill and fillText
 function mockGrid(cols, rows) {
 	return {
 		cols,
 		rows,
 		fillStyle: '',
 		fills: [],
+		texts: [],
 		clearRect() {},
 		fillRect(x, y, w, h) {
 			this.fills.push({ color: this.fillStyle, x, y, w, h });
+		},
+		fillText(text, x, y) {
+			this.texts.push({ text, x, y, color: this.fillStyle });
 		},
 	};
 }
@@ -328,6 +341,30 @@ describe('visualizer pipeline', () => {
 				`release gap ${fallGap.toFixed(2)} not faster than attack ${riseGap.toFixed(2)}`,
 			);
 		});
+
+		it('carries independent per-channel envelopes (VU)', () => {
+			const { analyzer, clock } = freshAnalyzer();
+			// Hard left: loud on L, silent on R. The mono envelope (sum) and
+			// the L envelope land close; R decays to nothing.
+			const last = run(
+				analyzer,
+				(n) => 0.5 * Math.sin((2 * Math.PI * 440 * n) / SR),
+				700,
+				clock,
+				() => 0,
+			);
+			assert(last, 'no analysis payload');
+			assert(last.amplitudeL > 0.5, `L envelope too low: ${last.amplitudeL}`);
+			assert(
+				last.amplitudeR < 0.01,
+				`R envelope not silent: ${last.amplitudeR}`,
+			);
+			// Mono envelope (channel average) clamps high on the loud side
+			assert(
+				last.amplitude >= 0.9,
+				`mono envelope collapsed: ${last.amplitude}`,
+			);
+		});
 	});
 
 	describe('waveform mirrored spectrum', () => {
@@ -399,29 +436,128 @@ describe('visualizer pipeline', () => {
 		});
 	});
 
-	describe('minimal level row', () => {
-		it('paints track + level on one mid row', () => {
+	describe('VU stereo meter', () => {
+		const COLS = 20;
+		const ROWS = 20;
+		const GAP = 5;
+		const BAR_W = Math.floor((COLS - GAP) / 2);
+
+		function vuWith(dataUpdates, cols = COLS, rows = ROWS) {
 			const v = new Visualizer();
-			v.setMode('minimal');
-			v.data = { frequencyBins: [], amplitude: 0.5 };
-			const grid = mockGrid(60, 20);
-			v.drawMinimalCells(grid, {
+			v.setMode('vu');
+			for (const d of dataUpdates) v.update(d);
+			const grid = mockGrid(cols, rows);
+			v.drawVUCells(grid, {
 				accent: '#f87a52',
 				playing: '#9ece6a',
-				muted: 'gray',
 			});
+			return grid;
+		}
+
+		it('keeps bars off the centre gap', () => {
+			const grid = vuWith([
+				{ frequencyBins: [], amplitude: 0.6, amplitudeL: 0.6, amplitudeR: 0.6 },
+			]);
+			assert(grid.fills.length > 0, 'no fills');
+			for (const f of grid.fills) {
+				assert(
+					f.x + f.w <= BAR_W || f.x >= BAR_W + GAP,
+					'fill crosses the centre gap',
+				);
+			}
+			// Bars stay ~half width each side of the gap
+			const left = grid.fills.filter((f) => f.x + f.w <= BAR_W);
+			const right = grid.fills.filter((f) => f.x >= BAR_W + GAP);
+			assert(left.length > 0 && right.length > 0, 'a bar is missing');
+		});
+
+		it('anchors levels to the bottom, per-channel heights differ', () => {
+			const grid = vuWith([
+				{ frequencyBins: [], amplitude: 0.9, amplitudeL: 0.9, amplitudeR: 0.9 },
+				{ frequencyBins: [], amplitude: 0.5, amplitudeL: 0.5, amplitudeR: 0.2 },
+			]);
+			const level = grid.fills;
+			assert(level.length > 0, 'no level fills');
+			// A bar is a stack of band fills — the stack's bottom segment
+			// reaches the bottom row, the rest tile upward without gaps.
+			const side = (lo, hi) => level.filter((f) => f.x >= lo && f.x <= hi);
+			const left = side(0, BAR_W - 1);
+			const right = side(BAR_W + GAP, COLS - 1);
+			for (const stack of [left, right]) {
+				assert(
+					stack.some((f) => f.y + f.h === ROWS),
+					'stack does not reach the bottom row',
+				);
+				const rowsCovered = stack.reduce((acc, f) => acc + f.h, 0);
+				assert(
+					rowsCovered === ROWS - Math.min(...stack.map((f) => f.y)),
+					'level stack has gaps',
+				);
+			}
+			const leftTop = Math.min(...left.map((f) => f.y));
+			const rightTop = Math.min(...right.map((f) => f.y));
+			assert(leftTop < rightTop, 'left bar should be taller (top row lower)');
+		});
+
+		it('full-scale bar reads playing at the bottom, accent at the top', () => {
+			const grid = vuWith([
+				{ frequencyBins: [], amplitude: 1, amplitudeL: 1, amplitudeR: 1 },
+			]);
+			const level = grid.fills;
 			assert(
-				grid.fills.every((f) => f.y === 10),
-				'not on the mid row',
+				level.some((f) => f.y + f.h === ROWS && f.color === '#9ece6a'),
+				'bottom band not playing colour',
 			);
+			const topY = Math.min(...level.map((f) => f.y));
 			assert(
-				grid.fills.some((f) => f.color === 'gray'),
-				'no track',
+				level.some((f) => f.y === topY && f.color === '#f87a52'),
+				'top band not accent colour',
 			);
-			const level = grid.fills.filter((f) => f.color !== 'gray');
-			const right = Math.max(...level.map((f) => f.x + f.w));
-			assert(right <= 59, 'level past track end');
-			assert(right > 2, 'level not painted');
+		});
+
+		it('mono payload mirrors on both bars', () => {
+			const grid = vuWith([
+				{ frequencyBins: [], amplitude: 0.5 },
+				{ frequencyBins: [], amplitude: 0.25 },
+			]);
+			const level = grid.fills;
+			const topFor = (lo, hi) =>
+				Math.min(
+					...level.filter((f) => f.x >= lo && f.x <= hi).map((f) => f.y),
+				);
+			assert.strictEqual(
+				topFor(0, BAR_W - 1),
+				topFor(BAR_W + GAP, COLS - 1),
+				'bars differ on mono payload',
+			);
+		});
+
+		it('draws the dB scale in the centre gap', () => {
+			const grid = vuWith([{ frequencyBins: [], amplitude: 0 }]);
+			const labels = grid.texts.map((t) => t.text);
+			// ' 0' is padding, not a typo: the space lines the digit up
+			// under the 2-char negative ticks in the gap
+			for (const want of [' 0', '-3', '-6', '-10', '-20']) {
+				assert(labels.includes(want), `missing tick ${want}`);
+			}
+			for (const t of grid.texts) {
+				assert(
+					t.x >= BAR_W + 1 && t.x + t.text.length <= BAR_W + GAP,
+					`label "${t.text}" outside the gap`,
+				);
+				assert(t.y >= 0 && t.y < ROWS, 'label off canvas');
+			}
+			const ys = grid.texts.map((t) => t.y);
+			assert.strictEqual(new Set(ys).size, ys.length, 'labels collide');
+			// 0 dB sits at the top row, -20 dB near the bottom
+			const at = (label) => grid.texts.find((t) => t.text === label).y;
+			assert.strictEqual(at(' 0'), 0, '0 dB not at full scale');
+			assert(at('-20') > at('-10'), 'scale not descending');
+		});
+
+		it('skips the dB scale on short canvases', () => {
+			const grid = vuWith([{ frequencyBins: [], amplitude: 0.5 }], 20, 8);
+			assert.strictEqual(grid.texts.length, 0, 'labels on short canvas');
 		});
 	});
 

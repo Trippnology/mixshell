@@ -8,7 +8,7 @@ export const TABS = [
 	SCREENS.SETTINGS,
 	SCREENS.DEBUG,
 ];
-export const VIZ_MODES = ['bars', 'waveform', 'minimal', 'circles', 'albumart'];
+export const VIZ_MODES = ['vu', 'bars', 'waveform', 'circles', 'albumart'];
 
 // Visualizer quality vocabulary. Analysis half (fftSize per level) lives
 // in the analyzer's QUALITY_PRESETS; the render half is here: bar count

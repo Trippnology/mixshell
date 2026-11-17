@@ -107,7 +107,7 @@ export const DEFAULT_CONFIG = {
 	// `hw:CARD=x,DEV=n` / `pulse:<sink>`), null = system default.
 	// MIXSHELL_AUDIO_DEVICE overrides (Player resolves both).
 	audioDevice: null,
-	visualizerMode: 'albumart', // bars, waveform, minimal, albumart
+	visualizerMode: 'albumart', // vu, bars, waveform, circles, albumart
 	// Album art style: 'blocks' drawImage's the bitmap onto the art
 	// canvas's plain 2d context — the engine ships that bitmap as a kitty
 	// graphics image on kitty/Ghostty and rasterizes it to half blocks
@@ -118,7 +118,7 @@ export const DEFAULT_CONFIG = {
 
 	// Phase 2.1: Performance settings for visualizer
 	visualizerQuality: 'medium', // 'low', 'medium', 'high' - controls FFT size and bar count
-	visualizerFPS: 30, // Frame rate: 5, 7, 10, 15, 30, or 60 FPS. 30 suits the ~43Hz spectrum refresh (bars, waveform); 60 matches desktop monitors and feeds minimal off the ~86Hz analysis stream
+	visualizerFPS: 30, // Frame rate: 5, 7, 10, 15, 30, or 60 FPS. 30 suits the ~43Hz spectrum refresh (bars, waveform); 60 matches desktop monitors and feeds VU off the ~86Hz analysis stream
 	visualizerSmoothing: 1, // Bar smoothing (SMOOTHING_LABELS): 1 = Off (instant) to 0.1 = Very high (slow, very smooth)
 	showFPS: false, // FPS counter overlay on the visualizer canvas
 
