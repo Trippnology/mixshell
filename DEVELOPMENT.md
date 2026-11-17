@@ -1,0 +1,687 @@
+# DEVELOPMENT.md
+
+Technical reference for MixShell contributors (human and agent). The short
+version for agents lives in [AGENTS.md](AGENTS.md).
+
+## Getting started
+
+Requirements:
+
+- Node.js **22.12.0 or newer** (declared in `engines`; set by `commander` —
+  npm warns on older Nodes rather than failing, so an older Node usually
+  installs fine and then breaks at runtime with a module error)
+- Linux/macOS/Windows. The default audio path needs no system deps: the
+  static ffmpeg binary and `speaker` ship as npm prebuilds.
+
+```sh
+npm install
+npm start          # node src/index.js
+npm start -- -d /path/to/music
+```
+
+Optional dependencies (npm tolerates their install failing; MixShell runs
+without them):
+
+- `dbus-next` — MPRIS2 media-key/desktop integration (Linux desktops)
+- `node-web-audio-api` — the alternative audio engine. Its prebuilt
+  binaries use the JACK API on Linux: most PipeWire desktops just need the
+  `pipewire-jack` package. On Debian/Ubuntu the package installs its
+  `libjack` outside the dynamic loader's search path, so context creation
+  fails with `DeviceUnavailable` until you launch under `pw-jack mixshell`
+  or copy the package's `ld.so.conf.d` example file (see README).
+
+User state lives in one directory, `~/mixshell/` (`config.json`,
+`library.db`). Relocate with the `MIXSHELL_DIR` environment variable.
+
+Debug logging: set `MIXSHELL_DEBUG_FILE` — `DBG()` (in
+`src/utils/debug.js`) appends to it. Most failure paths (MPRIS, device
+enumeration, engine fallback) log exactly one debug line.
+
+## Testing
+
+```sh
+npm test           # mocha + chai, test/*.test.js
+```
+
+Convention across the suite: **injectable constructor options** instead of
+module mocking. Components take their external effects as options and tests
+pass fakes:
+
+- `Library` injects `dbPath` and `parse` (JSON reviver)
+- `audioDevices` / `durationProbe` / `Player` inject `run` (child-process
+  exec) and `platform`
+- audio engines inject `now` (wall clock, for sink-lead EMA tests)
+
+Keep the pattern for new components: anything a test can't otherwise
+control (fs paths, process spawns, time) should be a constructor option.
+Mocha picks up `test/*.test.js` by default glob.
+
+## Lint / format
+
+Biome (`biome.json`, pinned devDependency): `npm run lint` /
+`npm run lint:fix`. Tabs + LF are enforced by `.editorconfig` too. Three
+rules are disabled in `biome.json`: `complexity/noForEach`,
+`style/noParameterAssign`, `style/useDefaultParameterLast` — don't churn
+existing code to satisfy them.
+
+Run lint before finishing any change.
+
+## Architecture deep dive
+
+Init order in `src/index.js` is strict (AGENTS.md has the one-line list).
+All core components are EventEmitters; wiring is event-driven. The details
+below are the load-bearing internals.
+
+### Player (`src/components/player.js`)
+
+Facade over the pluggable audio engine (`src/engines/`, `audioEngine`
+config key, factory in `src/engines/index.js`). The ffmpeg backend
+(`src/engines/ffmpeg.js`) spawns the `@ffmpeg-installer/ffmpeg` static
+binary (`-nostdin`, always s16le/44100/2ch on stdout) piped through a gain
+transform to `speaker`; for analysis the extractor is position-addressed
+(issues/034): buffering only (chunk deque, never concatenated) plus a 12ms
+timer that gathers one `audioData` chunk per tick at the audible position —
+playing wall time in stream coordinates, 2048-byte-aligned, clamped to
+arrived bytes; cadence is timer-paced and sync is exact by construction
+because the sink queue *is* the amount by which the arrival head runs ahead
+of the wall clock, so wall time in stream coords IS what is audible now, no
+matter how burstily bytes arrive (the early due-gate/floor-gate designs all
+inherited the sink's burst cadence — four rounds of gate tuning proved the
+tap must be driven by position, not by arrivals). `_trim` drops what the
+read pointer has passed (pool ≈ the sink lead; fixed 3s cap only matters if
+the pointer stalls; naming gotcha: the pointer is `_readPtr` — `_read`
+collides with stream-machinery internals). Position = (seek offset + PCM
+bytes pushed − learned sink lead) ÷ 176400 (byte counter carries no wall
+clock); seek kills + respawns with `-ss` before `-i`.
+
+Sink-lead sync: the audible output lags the decode tap by everything
+buffered downstream (stream pipes + speaker queue + device buffer, ~1s on
+PulseAudio setups), so the engine measures `lead = raw byte position −
+wall-clock playing time` (paused time excluded, 1.5s warmup per respawn,
+EMA τ≈4s applied only in ≥140ms steps so the position clock ignores the
+decode-pipe/queue fill-drain sawtooth, clamp [0, 2s], injectable `now` for
+tests) and feeds it back two ways: `position` subtracts it (clock/MPRIS
+match what is heard; Player.seek reports the clamped target, not the
+mid-refill engine position), and `'ended'` fires after the learned delay so
+auto-advance waits out the speaker tail (stop/seek cancels); the analysis
+tap needs no lead — it reads at wall time, the same identity the estimator
+measures, so a fresh pipeline reads from byte 0 immediately and pause holds
+the read clock via `hold()`/`resumeClock()`. The learned `leadBytes` is a
+device property — it persists across tracks/seeks within the engine
+instance. The webaudio engine needs none of this (its tap reads at
+`context.currentTime`).
+
+Mute (issues/029) stores `preMuteVolume` and drives the engine gain to 0
+directly — never through `setVolume`, which would persist 0 into the
+config; any explicit `setVolume` lifts the mute. `Player.ensureEngine()`
+(issues/021) rebuilds the engine at the top of `play()` when `audioEngine`
+changed — a switch takes effect on the next play, a paused track keeps its
+engine, and the swap inherits `muted ? 0 : volume`. Output device
+(issues/042): the factory carries `device` through to both engines; Player
+resolves it (`MIXSHELL_AUDIO_DEVICE` overrides config `audioDevice`, null =
+system default) and `ensureEngine` also rebuilds when the resolved device
+changed — same next-play contract; play() now resolves through
+`_resolveDeviceForPlay()` (issues/047), which out-of-process-probes the
+device (`aplay` canary in `src/utils/audioDevices.js`, probe injectable via
+the 4th constructor option) and falls back to the system default with one
+`deviceUnavailable` toast when the backend cannot open it — an
+engine-tagged sink open failure (`err.device`, issues/047) poisons the
+probe cache and retries the same track instead of skipFailed, so a
+broken/unplugged device degrades to default rather than flooding the TUI
+with ALSA stderr per track; the fallback also clears the config-sourced
+`audioDevice` (settings row truthfully shows Default; a
+`MIXSHELL_AUDIO_DEVICE` override never rewrites the user's config).
+Reality check on the `speaker` backends: Linux (ALSA) honours device
+strings (`hw:CARD=x,DEV=n`, `pulse:<sink>`); macOS CoreAudio and Windows
+winmm ignore/can't match them (default-only, documented in
+`src/utils/audioDevices.js`).
+
+`Player._ensureSpeakerLoadable()` canaries the ALSA `default` device before
+the first `speaker` load and forces the webaudio engine for the session on
+failure (`engineFallback` event → controller toast), converting the
+module-load SIGABRT (see §ALSA) into a graceful fallback.
+
+### WebAudio engine (`src/engines/webaudio.js`, issues/021)
+
+`decodeAudioData` (whole file → RAM, ~21MB/min stereo float32; documented,
+not gated) → source → gain → destination. Context created lazily on first
+play (`sampleRate: 44100` + `latencyHint: 'playback'`); `node-web-audio-api`
+is lazy-required per play (optional dep missing → `error` event, never a
+crash). Position = `context.currentTime - startedAtTime + startOffset`;
+**pause = `context.suspend()`** (a paused seek restarts the source on
+resume). Programmatic stop/seek bump an epoch that `onended`/decode
+closures check (the Rust port fires `onended` on manual stop, like a
+browser). Viz tap: 12ms timer interleaves L/R `copyFromChannel` floats read
+at the playback position (never `getChannelData` — unreliable upstream);
+same cadence as ffmpeg's extractor so ballistics transfer. Gotchas: Linux
+binaries are JACK-feature builds — need JACK/pipewire-jack (on Debian
+launch under `pw-jack` or add its `ld.so.conf.d` example file), else every
+context construction throws DeviceUnavailable → `error` → skipFailed; real
+devices ignore the `sampleRate: 44100` request (analyzer ballistics adapt
+via the `format` event); no device selection (`MIXSHELL_AUDIO_DEVICE` gets
+one debug note, then ignored); `stop()` suspends the context to park the
+cpal render loop.
+
+### Playlist (`src/components/playlist.js`)
+
+Queue management with shuffle/repeat modes. Persistence lives in the IO
+layer (`src/utils/playlistIO.js`, issues/028); `loadTracks` is the
+open-a-playlist entry point. Emits events for track changes.
+
+### Browser (`src/components/browser.js`)
+
+Directory navigation for browsing and adding audio files (extension
+allowlist in `src/constants.js`). Tracks navigation history.
+`collectAudioFiles(dir)` (issues/039) is the recursive collector for the
+folder-level `a` Add all: depth-first, per-directory alphabetical, yields
+to the event loop every 50 entries (library-walk precedent), descends only
+real directories (Dirent `isDirectory()` is false for symlinks, so links
+never escape the tree), skips unreadable dirs and dot-prefixed entries, and
+never collects playlist containers (`isAudioFile` already rejects them).
+
+### Library (`src/components/library.js`)
+
+SQLite-backed media library (issues/023, `~/mixshell/library.db` via
+better-sqlite3 — all state lives in `STATE_DIR`, issues/030). Incremental
+scan of `libraryDirs` (mtime+size skip; the synchronous walk/stat passes
+yield to the event loop every 50 entries so the TUI keeps painting,
+issues/031); append-only `plays` log + denormalised `play_count`. Query
+surface: `groupBy`, `tracksWhere`, `search` (escaped LIKE), `mostPlayed`,
+`recentlyAdded`, `recentlyPlayed`, `favourites` (issues/045),
+`recordPlay`, `toggleFavourite` (index un-indexed files via the
+`ensureTrack` bootstrap so a star is never lost; the scan upsert
+deliberately omits the `favourite` column, so rescans never reset it),
+`favouritePaths` (drives the browser/playlist `★` icon columns via the
+controller's `favPaths` Set, refreshed on every `updated` — which also
+re-slices drill snapshots through `libraryPanel.reslice()` since track rows
+now carry the flag), `countForRoot` (escaped-LIKE prefix + separator, so
+`/music` cannot count `/music2`), `durationsByPaths`/`learnDurations`
+(issues/046 duration cache: one batched `json_each` read for the playlist
+totals header, only `duration > 0` rows; learned writes are guarded to
+empty durations so they never clobber what the scan parsed — staleness
+stays the scan's job), `scan`, `close`; events
+`scanProgress`/`scanDone`/`updated`.
+
+The `favourite` column has an in-place `ALTER TABLE` migration (pragma
+`table_info` check) — first schema bump since issues/023.
+Years/genres group NULL/empty under an `'Unknown'` sentinel that
+round-trips through `tracksWhere`. Sort controls (issues/033): query
+methods take a trailing `sort = { key, dir }` spec resolved through the
+`TRACK_SORTS`/`GROUP_SORTS` allowlists — lookup-only, unknown keys fall
+back to the built-in default order; **never interpolate caller strings into
+SQL**. Constructor injects `dbPath`/`parse` for tests.
+
+### MPRIS (`src/components/mpris.js`)
+
+MPRIS2 D-Bus service on `org.mpris.MediaPlayer2.mixshell` (issues/029) via
+dbus-next's non-decorator `Interface.configureMembers()` (its decorator API
+needs Babel). Methods Play/Pause/PlayPause/Stop/Next/Previous/Seek/
+SetPosition; `LoopStatus`↔`playlist.repeat`, `Shuffle`↔`playlist.shuffle`,
+`Volume` = `muted ? 0 : volume` (setter routes `player.setVolume`, lifts
+mute); `Metadata` from `buildMetadata()` (pure, exported for tests). State
+pushes ride player/playlist events → `emitPropertiesChanged`; `Seeked`
+fires on Player's `seek` event. Quit → shared `shutdown()` in
+`src/index.js` (SIGINT's handler too). dbus-next is optionalDependencies
+(pure JS, no native build). `close()` must `removeAllListeners('message')`
+on `bus._connection` before `disconnect()` or the daemon's name-release
+traffic hits a closed stream (async uncaught throw) — recheck on dbus-next
+upgrade. Every failure path (non-Linux, missing `dbus-next`, no session
+bus, name taken) logs one debug line and returns null.
+
+### UI (`src/ui/`)
+
+TermDOM-based interface (`@b9g/termdom`). `app.js` bootstraps (loads
+`index.html` + `style.css`, attaches terminal); `controller.js`
+orchestrates (events, keys, panel rendering, tab/cursor state, and the
+Ctrl+F filter mode — issues/040: browser/playlist tabs only; render-time
+slice with a filtered-index → real-index map that mid-filter actions and
+closeFilter resolve through; arrows/page keys fall through so the filtered
+list stays walkable, plain Enter commits and closes); `listView.js` owns
+windowed lists (windowing, per-container scroll listeners, row `dblclick`
+→ `onActivate` — issues/044: second click of an engine-synthesized
+double-click runs the tab's Enter action via `activateRow`, modifiers
+mirror Alt/Ctrl+Enter, settings/debug stay click-only and the playlist save
+prompt suppresses it); `artPane.js` owns the art/viz canvas pipeline (dual
+canvases — art always plain-2d with engine-managed fallback, cellgrid
+canvas shared by the viz modes and charset art styles, art fit + paint,
+viz frames, FPS overlay, issues/035); `libraryPanel.js` owns the library
+view stack, drill navigation, search input and sort state (issues/033: `S`
+cycles / `D` flips per view-kind; drill-stack levels carry
+`{ baseLabel, query }` so a cycle re-queries the snapshot; the breadcrumb
+suffix `· ↓ Year` keeps the order visible); `settingsPanel.js` owns the
+settings sub-screens (rows come from Config's `settingsViews` getter) **and
+the `applySelected()` config switch** (keyed on the selected row's path;
+view-key-only side effects — theme body class, art repaint — come back as
+injected callbacks), plus the Library → Library Dirs root list (issues/031:
+live `libraryDirs` rows with `countForRoot` counts, permanent
+`Add directory…` hint row; `Del` asks Y/N to remove then offers a rescan,
+`←` ascends and restores the cursor); `playlistPanel.js` owns the playlist
+save prompt (key-capture mode with in-place cursor, `PROMPT_PARKED_KEYS`)
+and the open flow (`openBrowser`/`openFile`); the controller renders the
+prompt line and routes keys through the panel; the playlist header carries
+queue totals (issues/046: `N tracks · total · left · k unknown` via the
+`durations` service — cache-only reads per render, `left` walks the
+shuffle order minus elapsed, and `timeUpdate` refreshes the header text
+only, 1 Hz, so the list window never moves); playlist rows append the
+known length (`name · 3:45`, same cache, unknown rows get none — the
+Ctrl+F haystack stays name+path); `subtabs.js` is the shared sub-screen
+tab-row factory — routes click and `[`/`]` paths through one `set` →
+`onChange` so view-switch side effects live only there; `ui/constants.js`
+holds UI data (TABS, VIZ_MODES, VIZ_BARS, shortcuts, THEMES, ART_STYLES,
+OVERSCAN/EDGE); `visualizer.js` renders the viz modes; `dom.js` exposes
+`makeEl(document)`. Tabs switch via keys 1-6 or mouse click. Sub-screen
+panels (`.panel-subtabs`) pin an inner row of view tabs above their list,
+with the list inside a `.panel-scroll` wrapper.
+
+Key-capture modes (playlist save prompt, Ctrl+F filter, library search)
+sit **above** the digit/global key handlers — every printable key must land
+in the text input, so `1-6`/`q`/`s`/`n`/`p` must not fire while a prompt is
+open. Any new text-input mode needs the same interception.
+
+### Config (`src/components/config.js`)
+
+`node:fs` + JSON, persists user settings to `config.json`. Settings
+sub-screens are the `settingsViews` getter. Row labels interpolate config
+values, so the getter must be re-read per render — the panel snapshot is
+only safe for view keys/labels. `audioDevice` (issues/042, default `null` =
+system default) is the stored speaker backend string; the "Output device"
+settings row (first under Settings > General) cycles `Default` + the
+session's enumerated devices — Enter enumerates (async, "Listing output
+devices…" toast) then cycles, the label interpolates `friendlyDeviceName()`
+(raw string fallback while the cache is cold). A real `<select>` was tried
+and reverted: termdom's select keydown is the event's default action (arrow
+`preventDefault` breaks it), the top-layer picker drops DOM focus, and the
+windowed renderer would need move-never-detach paint just to keep it alive
+— cycle won on keyboard ergonomics.
+
+### Screens and keyboard shortcuts
+
+Defined in `src/constants.js` (screens: main, browser, playlist, library,
+settings, debug — read the file for the full key map). Non-obvious
+gotchas:
+
+- Ctrl+F (issues/040) opens filter-as-you-type on the browser/playlist
+  tabs — the deviation from the issue's type-to-search keeps plain letters
+  firing shortcuts (`f` favourite, `1-6` tabs, `q`…). While filtering,
+  printable/Backspace/Delete/Home/End/Left/Right edit the query (save-prompt
+  precedent, visible in the panel title as `· Filter: "…"▌`); arrows/
+  PageUp/Down fall through so the filtered list stays walkable; Esc clears
+  and closes; leaving the tab clears. Plain Enter closes the filter first
+  so the action runs on the restored real cursor; Alt/Shift/Ctrl+Enter
+  queue the filtered selection without closing. The filter is a
+  render-time slice with a filtered→real index map — it never mutates
+  `Browser.entries`/`Playlist.tracks` (playlist `u`/`d` move on real
+  indexes; the filtered cursor stays put). Ctrl+F again while open is
+  swallowed; issues/043 Home/End list jumps must respect the input-mode
+  interception.
+- ENTER (play view) clears + replaces the playlist with all tracks in the
+  browser dir / library level and plays the selected track; dirs/groups
+  still drill (issues/039 revision: Enter on a directory keeps drill-in —
+  the folder-tree play mode was reverted, `a` Add all is the recursive
+  path).
+- Alt+ENTER (queue at bottom) / Alt+J (queue after current) keep working
+  everywhere; Shift+Enter (queue bottom) and Ctrl+Enter (queue next)
+  joined as alternates on terminals whose keyboard protocol reports the
+  modifier (termdom 0.2.6, issues/completed/036) — legacy terminals encode
+  them as bare `\r` and keep meaning play, and the decoder never invents
+  `shiftKey` for it (verified in `decodeKeyToken`, so the 025 hazard stays
+  closed). Ctrl+J (queue next) is legacy-safe on every terminal: legacy
+  `\n` decodes truthfully as ctrl+j. Footer hints stay on the Alt
+  spellings.
+- S/D (library sort cycle/direction-flip, issues/033) are capitals because
+  lowercase `s` is the global stop; typed capitals go to the search query
+  instead, which inherits the session track sort.
+- Playlist-tab `w`/`o` (issues/completed/028): the save prompt is a
+  key-capture mode installed above the digit/global handlers — every
+  printable key lands in the path text, so it must intercept before `1-6`
+  tab switching and the `q`/`s`/`n`/`p` globals.
+- Footer seek bar (issues/038, completed): `#seekRow` (`<progress>` +
+  clock) is footer row 3 of 4 — footer height 4px, body padding-bottom 4px,
+  `.panel.active` height `calc(100vh - 7px)` must all move together.
+  `#footer { justify-content: flex-end }` pins rows to the bottom so
+  hiding the row when stopped restores the old 3-row geometry. Fill is
+  driven from `renderSeekBar()` (plain DOM per timeUpdate, 1 Hz playing /
+  frozen paused — never canvas). Click-to-seek computes the fraction from
+  `clientX` against `#seekBar`'s own `getBoundingClientRect()` — the
+  engine's hit test retargets shadow bar/track parts to the host, but part
+  rects are not stable denominators. Bar colours ride the engine's
+  pseudo-element hooks: `::-webkit-progress-bar` = track (muted),
+  `::-webkit-progress-value`/`::-moz-progress-bar` = fill (accent).
+
+## TermDOM notes
+
+Running on `@b9g/termdom` 0.2.6.
+
+- 0.2.6 kitty graphics: in kitty/Ghostty, images and canvases draw as real
+  pixels instead of half blocks (new engine default; `images: "cells"` /
+  `canvas: "cells"` on `new TermDOM()` opts out; tmux needs
+  `allow-passthrough`). Investigated + shipped (issues/035): a plain-2d
+  canvas DOES ride the pixel path — the engine ships its bitmap as a kitty
+  graphics image at the box's full cell-px resolution (zlib-deflated RGBA,
+  cached per version), falls back to a half-block raster silently (no
+  kitty, or a box over the engine's `MAX_PLACEHOLDER_CELLS = 297` cells
+  per axis). Album art always draws on a plain-2d canvas — no capability
+  switching in MixShell, the engine's auto fallback is the capability layer
+  (verified kitty native + Konsole fallback, issues/035). The visualizer
+  stays on the cellgrid — the kitty path re-uploads the whole bitmap per
+  frame (no dirty rects), ruinous at animation cadence. Per-frame
+  re-encode also means a static art canvas is one upload per change — the
+  exact shape art needs.
+- 0.2.6 color readback: computed colours come back as CSS Color 4 writes
+  (`#f00` → `rgb(255, 0, 0)`). `vizColor()` in `src/ui/artPane.js` passes
+  readbacks straight to canvas `fillStyle`, which parses either form —
+  never compare a readback against a literal hex. The `#000000` = engine
+  "default fg" theme gotcha (§Theming) concerns writes; re-verify the
+  terminal-theme inverse-video selection after any engine upgrade.
+- 0.2.6 keys: Escape, Ctrl+Enter, Shift+Enter and Ctrl+Tab arrive as
+  distinct keys on kitty-protocol/tmux/xterm terminals (Alt remains the
+  only universally safe modifier — the 025 bindings were revived as
+  issues/completed/036 after verifying in the engine source that legacy
+  terminals report no spurious modifiers on Enter); Shift+A–Z report
+  `shiftKey` everywhere. 0.2.6 also dropped the
+  `linebreak`/`bidi-js`/`arabic-persian-reshaper` deps (smaller install).
+- Key names are DOM-style: `' '`, `'Enter'`, `'ArrowUp'`, `'PageUp'`,
+  `'Delete'`
+- Never `await term.attach()` before registering keydown listeners
+- Cell size is public API: `await term.measureCell()` resolves
+  `{width, height}` or `null` (never the engine's 8×16 guess), and a
+  `cellchange` event announces every new measurement. Caveat: returns
+  `null` until the attach settles, so `app.js` passes the un-awaited
+  `term.attach()` promise into the controller, which chains `measureCell()`
+  on it. The controller holds the aspect in `state.cellRatio` (default 2)
+  and re-fits art/viz on change.
+- 0.2.x scrolls on Space, arrows, PageUp/Down, Home/End unless the keydown
+  handler calls `preventDefault()`. The keydown guard at the top of the
+  handler in `src/ui/controller.js` cancels exactly the keys we consume and
+  must stay: without it every play/volume/page press also scrolls the
+  active panel. It deliberately skips ctrl/meta/alt combos so Ctrl-C (exit
+  130) and Ctrl+Z (suspend; stops the whole process group since 0.2.1)
+  keep their engine defaults.
+- Wheel → scrollback handoff (issues/015): since 0.2.5 the engine hands the
+  mouse to the terminal's scrollback only over the shell's rows above the
+  page; a full-screen app (`body { min-height: 100vh }`, document fills the
+  viewport from row 0) has no such rows, so the tick MixShell used to leak
+  (frame scrolled off-screen, document hidden) is structurally gone. The
+  former non-passive `wheel` edge guard in `src/ui/listView.js` was removed
+  in the 0.2.5 upgrade, verified interactively on Konsole + tmux
+  (issues/completed/015). If a future engine version reintroduces chaining
+  (or an app page ever leaves shell rows above it), restore the guard from
+  issues/015 — it had to `preventDefault` exactly the unconsumable ticks
+  (both edges of the active panel's `.panel-scroll` scroller, plus anywhere
+  not over a panel) and never swallow a tick a scroller could consume.
+- `devicePixelRatio`: since 0.2.5 the default `"auto"` guesses 2 when the
+  reported cell is taller than 24 px, making CSS pixels half a cell on such
+  terminals (pages render ~2x there). MixShell's cell math is
+  scale-invariant — `measureCell`/`cellchange` feed a `height/width` aspect
+  and the cellgrid divides box by cell px, both in CSS px — so nothing
+  changes, verified on the dev Konsole (11×25 px cells;
+  issues/completed/018 — the >24px heuristic did not misfire on it, but the
+  release notes also claim "Konsole keeps ratio 1", so treat other
+  large-font 1x terminals as unverified). If cols/rows ever halve somewhere,
+  pass `devicePixelRatio: 1` to `new TermDOM()` in `src/ui/app.js` (same
+  precedent as the `colorDepth` workaround).
+- `body { min-height: 100vh }` is load-bearing: the document must be at
+  least one viewport tall or the frame anchors below the shell prompt and
+  the fixed footer paints past the screen bottom, scrolling the terminal
+  and desyncing the renderer (tab-switch corruption). Bounded panels
+  (`height: calc(100vh - 6px)`) keep the document exactly one viewport
+  tall. Since 0.2.3 a scrolling flex item's min-size is content-free (CSS
+  Flexbox §4.5), so `.panel-scroll` shrinks to the container by spec —
+  re-verify if the engine changes flex sizing.
+- Fixed chrome (`position: fixed` header/footer) is fine once the above
+  holds; the engine repaints it every frame at viewport rows.
+- Color: 0.2.x asks the terminal instead of reading `COLORTERM`, which
+  Konsole/Alacritty/VS Code/Warp answer wrong (drop to 256 colors).
+  `src/ui/app.js` forces `colorDepth: 24` when `COLORTERM` says truecolor.
+- Input bursts are coalesced per pass and back-to-back wheel notches arrive
+  as one summed `wheel` event (0.2.3); the keydown guard reads state, not
+  per-event deltas, so it is unaffected.
+
+### List virtualization
+
+Lists are virtualized (`render`/`paintWindow` in `src/ui/listView.js`):
+only a window of `.list-item` rows is in the DOM, bracketed by two
+`.list-spacer` divs whose inline heights keep the scroller at full list
+height. Invariants:
+
+- `.list-item` stays exactly one row (`white-space: nowrap; overflow:
+  hidden`) — window math assumes fixed-height rows.
+- Each active panel is a non-scrolling flex-column shell; the breadcrumb
+  and sub-tab row sit pinned above the list, structurally outside the
+  scrollable flow. The title's `margin-bottom: 1px` reserves the clear
+  line rows cannot enter. `viewportRows()` measures the chrome above the
+  port (sub-tab row and title, each +1 margin row) — measured, not
+  assumed, because labels wrap on narrow terminals.
+- Selection-driven reveals use `scrollIntoView({ block: "nearest" })` —
+  the option is load-bearing: the spec default `block: "start"` top-aligns
+  the row on every keypress and can push a document scroll into the
+  `min-height` invariant above.
+- Each `.panel-scroll` wrapper carries a `scroll` listener that re-derives
+  `first` from `scrollTop` (read only, never written). Element `scroll`
+  does not bubble (only the document's), hence per-container; containers
+  are static markup, so listeners bind once at `init()` and never leak. It
+  catches scrolls no wheel event announces — the reveal from
+  `scrollIntoView`, clamps, programmatic scrolls.
+- `listWindows` carries a per-container `scroll` baseline (the offset the
+  current slice was derived from); the listener no-ops when the panel
+  hasn't moved — without it the reveal's own scroll event reads as user
+  movement and repaints a second time, shifting the selection further off
+  the window edge.
+- Tabs are `<button>` elements in the header; panels toggle via
+  `.panel`/`.panel.active` display only — never rebuild chrome or swap
+  panel nodes on tab switch.
+- Keep footer rows and panel content bounded: `overflow: hidden` on
+  `#footer div`; long lines clip, not reflow.
+
+## Art & visualizer pipeline
+
+**All viz modes draw on the cellgrid `#vizCanvas` — never reintroduce
+per-rect 2d fills** (every `fillRect` rasterizes a full-canvas mask: 32
+bars at 1440p ≈ 180ms/frame and audio starvation), **and never move the
+viz onto the kitty pixel path either** (issues/035 measurement: the engine
+re-uploads the whole canvas bitmap per version bump — ~1MB+ RGBA
+deflate+base64 per frame at animation cadence). Album art stays on the
+plain-2d `#artCanvas` — the engine's auto fallback (kitty pixels vs
+half-block raster) is the capability layer; there is no `<img>` in the art
+pipeline. Bars + waveform + VU share `#vizCanvas` (always cellgrid,
+separate node from the art canvas); the modes are mutually exclusive with
+album art.
+
+### Art sizing
+
+`#artBox` (plain div with border + 1px padding) wraps `#artCanvas` +
+`#vizCanvas`; `fitArtSize()` (in `src/ui/artPane.js`) sets the wrapper's
+inline size from `win.innerWidth/innerHeight`. Invariants (measured on the
+0.2.0 engine): the engine clamps `max-width`/`max-height` independently on
+replaced elements and `object-fit` letterboxes on cell-rounded natural
+sizes — both reasons the `<img>` path was replaced by canvas `drawImage`;
+padding+border on a replaced element yield an unpredictable box (hence the
+plain-div wrapper); and the cellgrid context re-derives `cols`/`rows` a
+frame or more after the wrapper resizes, so the cell renderer's paint
+polls until the grid matches the fit (`renderArt`'s rAF loop — the bitmap
+art path needs no poll: its bitmap is version-stamped and the engine
+rescales it on relayout). The wrapper must never be stretched: any unknown
+box excess (e.g. a `flex-grow`) makes the grid unpredictable and the poll
+diverges, so `.art` has no flex-grow — `applyArtSize` sets the size inline,
+snug to the art. Art smaller than the box is letterboxed centered, never
+stretched; the viz wrapper is sized to the bars, not the bars to the
+wrapper: `fitVizBox()` picks `numBars` (quality cap vs the 2-cell bar +
+1-cell gap stride that fits the width budget) and sets width `3n-1+4` so
+`drawBarsCells` divides the grid into identical-width bars (Bresenham
+placement: 1-cell gaps, widths ±1 whenever cols isn't a fit), with
+`maxBars` in the refit key so quality changes resize the box without a
+terminal resize. Both refits share the window budgets
+(`artAvailW`/`boxRows`); `renderArt` nulls `vizKey` after resizing the
+wrapper or the next `drawViz` would keep the art-sized box.
+
+### Visualizer modes
+
+`src/ui/visualizer.js` renders the modes. VU (stereo level meter) is the
+only amplitude-only mode: two vertical bars ~50% of the square canvas each
+(fitVizBox's square branch, shared with circles), reading the analyzer's
+per-channel envelopes raw and absolute (VU-reference gain ×5 lives in the
+analyzer — no auto-gain, which would read maxed at every steady volume),
+playing at the bottom / accent at the top with one gradient band per row
+(the bars-mode 12-band cap reads as coarse steps on a meter — its eye
+tracks the top edge); first in the cycle after album art. A dB scale
+(0/-3/-6/-10/-20, `Visualizer.DB_TICKS`, tick d at level 10^(d/20) of the
+height) sits in the 5-cell centre gap (`DB_GAP` — sized for the 3-cell
+`-10`/`-20` labels), drawn with cellgrid `fillText`, skipped under 10
+rows; the tick rows use the same `rows − round(level·rows)` math as the
+bar tops; no track/background columns — bars only, on the cleared canvas.
+Future viz modes: add a renderer + a line in the controller's
+`syncVizNeeds()`.
+
+### Audio analysis (`src/utils/audioAnalyzer.js`)
+
+FFT (Hann window, fft.js). `visualizerQuality` splits in two: analysis
+fftSize here (`QUALITY_PRESETS`), render bar count in `VIZ_BARS` (via
+`setMaxBars()`). Ballistics are time-normalized per fftSize (preset speed)
+and per wall-clock delta measured in `process()` (lump-invariant: the
+chunk's dtSec is divided across its windows, so a burst of N windows in one
+chunk steps exactly like N evenly spaced ones). The sub-window remainder
+carry is UNCONDITIONAL — gating it on "this chunk completed a window"
+starves the FFT path at high quality (2048-sample window vs 512-sample
+chunks = no window ever assembles; issues/034 freeze). The
+`visualizerSmoothing` setting maps ×2/×3 onto attack/release
+responsiveness (default 0.3 → attack τ ≈ 60ms; capped 0.95) — the raw
+setting read sluggish once the position-addressed tap (issues/034) started
+delivering smooth cadence; before that, starve gaps hit the 0.5s dtSec
+clamp and bars snapped per burst, which masked the slow ballistics.
+`setSpectrumEnabled(false)` skips the FFT for amplitude-only modes (VU) —
+the controller's `syncVizNeeds()` flips it per mode; the analyzer never
+knows mode names. `readSamples()` also returns per-channel sums of squares
+and the payload carries `amplitudeL`/`amplitudeR` (same ballistics as the
+mono envelope) for the VU meter.
+
+## ALSA
+
+`src/alsa-setup.js` is the first import on Linux: it sets
+`ALSA_CONFIG_PATH` to `src/alsa-pulse.conf` unless the user provided one.
+The app conf includes `/usr/share/alsa/alsa.conf`, then overrides
+`default`/`pulse` → the pulse plugin. This exists because the `speaker`
+binding opens the literal ALSA `default` at module-load time
+(`get_formats()` in `binding.c`) and SIGABRTs the process (NULL-pcm assert)
+when that open fails; with a broken system `default` (card 0 without a
+device 0 — dmix ENOENT), requiring `speaker` kills the app.
+
+**Contract:** every id the device enumerator produces (`pulse:<sink-name>`,
+`hw:CARD=x,DEV=n`) must stay openable under this conf — `pcm.pulse` must
+keep its `@args [ DEVICE ]` and the `alsa.conf` include must stay first,
+or device selection breaks back into "every device fails → fallback"
+(probe canary children inherit `ALSA_CONFIG_PATH`, so they see the same
+conf the speaker open will see).
+
+Residual: the binding also asserts when the `default` open fails at load
+for any other reason (e.g. the pulse server wedged) —
+`Player._ensureSpeakerLoadable()` canaries `default` before the first
+speaker load and forces the webaudio engine for the session on failure
+(`engineFallback` event → controller toast), converting the crash into a
+graceful fallback.
+
+## Utilities
+
+- `src/utils/cellart.js` — `cellAspect()` (pixel ratio → cell-space from
+  the measured cell size — never assume 2:1), `sampleCells()`,
+  `sniffImageMime()`.
+- `src/utils/id3.js` — ID3 metadata reading via `id3js`.
+- `src/utils/format.js` — `formatTime()` (mm:ss playback clock),
+  `formatLongTime()` (m:ss → h:mm:ss aggregate display, issues/046).
+- `src/utils/debug.js` — `DBG()` (appends to `$MIXSHELL_DEBUG_FILE` when
+  set).
+- `src/utils/playlistIO.js` — Playlist container I/O (issues/028):
+  `serializeM3u`/`serializePls` (EXTINF/Title labels from
+  `Library.trackInfoByPaths` with filename fallback, paths relativized
+  under `baseDir`), `parseM3u`/`parsePls` (relative entries resolve
+  against the playlist file's dir; `file://` URLs, CRLF, BOM, PLS
+  numbering gaps all tolerated), `readPlaylistFile` (ext sniff incl.
+  legacy `.json`), `filterLoadable` (missing/non-audio entries → skip
+  count, never a hard failure). `PLAYLIST_EXTENSIONS` is separate from
+  `AUDIO_EXTENSIONS` — containers are parse targets, never decodeable
+  (`isAudioFile` must keep rejecting them). Loading is "open, not merge":
+  `Playlist.loadTracks` replaces the queue, parks the cursor on track 1,
+  emits `updated` only (never `trackChanged` — the player must stay
+  quiet). UI: `w` in the playlist tab opens an editable save prompt
+  (key-capture mode like the library search — it sits above the
+  digit/global key handlers so filenames can contain `q`/`w`/digits; it
+  owns a cursor, so Left/Right/Home/End/Backspace/Delete edit the path in
+  place; leaving the tab cancels), format picked by the
+  `playlistSaveFormat` setting row; `o` opens the browser tab wherever the
+  user left it — playlist files (`≡`) load via Enter from any directory,
+  and `w` pre-fills the save prompt with that same browsed directory (save
+  and open share the browser's location; nothing is rooted in the state
+  dir).
+- `src/utils/audioDevices.js` — Output device enumeration (issues/042,
+  Linux only — macOS/Windows documented default-only, see the module
+  header for the backend reality check): `listOutputDevices()` (pactl long
+  form + `aplay -l`, each optional — pactl missing falls to aplay alone,
+  merged `pulse:` + `hw:` ids, session cache, injectable
+  `platform`/`run` for tests), `friendlyDeviceName()` (cache lookup for
+  settings-row labels). Never throws; empty/failure = debug line.
+  `src/index.js` warms the cache fire-and-forget at startup so the
+  settings row shows friendly names. Device gate (issues/047):
+  `probeDevice(id)` opens the device out-of-process
+  (`aplay -D <id> /dev/null`, LC_ALL=C, `/dev/null` never reads as WAV so
+  aplay always exits nonzero — the failure *phase* discriminates:
+  open-phase failures print `audio open error`, data failures
+  `read_header`), because the real open happens in-process where ALSA
+  prints errors straight to the terminal and ruins the TUI; missing aplay
+  counts as usable, injected `run` bypasses the module-level probe cache
+  (Player passes its own fake via constructor options).
+  `markDeviceBroken(id)` poisons the cache when the speaker backend itself
+  hits an open failure mid-session, `resetDeviceProbe(id)` clears a
+  verdict so the next play re-probes (the settings row's re-pick path uses
+  it — a replugged device heals instead of staying default until restart).
+  Enumeration filters probed-broken devices; everything failing keeps the
+  unfiltered list.
+- `src/utils/folderArt.js` — Folder-art fallback (display only):
+  `findFolderArt(dir)` reads `cover`/`folder` × `jpg/jpeg/png`
+  (case-insensitive, one readdir pass, cover > folder, jpg > jpeg > png)
+  and returns `{ data }` in the music-metadata image shape or null;
+  per-directory session cache (misses cached too — tests isolate via
+  unique tmp dirs), never throws. The controller's `lookupFolderArt`
+  (fires after `metadataUpdate` for tracks without embedded art) applies
+  it with a staleness guard and repaints only when art is visible
+  (albumart mode, or any mode stopped/paused — mirrors `renderMain`'s
+  branch); the library scan and MPRIS never touch it.
+- `src/utils/durationProbe.js` + `src/components/durations.js` — Playlist
+  duration totals (issues/046): `probeDuration()` reads a track's length
+  from the bundled ffmpeg's input header (`-nostdin -i <file>` prints
+  `Duration: H:MM:SS.ms` to stderr, then exits nonzero on the missing
+  output file — header-length read, never decodes; injectable `run` like
+  audioDevices). The `durations` service (created by the controller)
+  probes **only the tracks currently queued** on playlist `updated`
+  (debounced 300 ms, concurrency 3, session negative cache so broken files
+  are never re-probed) and writes through `Library.learnDurations`;
+  playback learns its own duration in the controller's `play` handler.
+  `totals()` is a synchronous cache-only read; `left` subtracts the
+  elapsed part passed by the caller. `quit()` stops the service before
+  `library.close()`.
+
+## Theming
+
+Every colour in `src/ui/style.css` reads a semantic CSS variable from
+`:root` (`--fg`, `--bg`, `--accent`, `--muted`, `--playing`, `--sel-bg`,
+`--sel-fg`, `--border`) — no colour literals outside `:root` and theme
+blocks. A theme is one `body.theme-{name}` block assigning those vars; to
+add one: write the block in `style.css`, then add the name to `THEMES` in
+`src/ui/constants.js` (drives the body-class toggle in `applyTheme()` and
+the settings-panel cycle order). Gotchas: the `terminal` theme uses CSS
+system colours — its selection (Highlight/HighlightText) paints as inverse
+video, so `.list-item.selected span` must also carry the selection
+background (background-colour is not inherited; the engine derives inverse
+per element). `#000000` stores as engine "default fg" — use a theme bg hex
+for dark selection foregrounds.
+
+## Conventions
+
+- Development happens on the `develop` branch.
+- Audio playback requires speaker support — may not work in all terminal
+  environments. Album art display is optional and requires embedded image
+  data (or a folder-art fallback file).
+- **Issues**: the file lifecycle and folder rules live in
+  [AGENTS.md](AGENTS.md) → **Conventions** (single source of truth, so
+  agents can't miss them).
+- Many components cite their originating issue (e.g. "issues/034") — the
+  file in `issues/` (usually under `completed/`) carries the full design
+  history for that behaviour.

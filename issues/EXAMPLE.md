@@ -5,7 +5,7 @@
 > — and replace everything below. Delete this blockquote. Keep the section
 > structure — it's the contract.
 >
-> See `CLAUDE.md` → **Issues** for the file lifecycle.
+> See `AGENTS.md` → **Conventions** for the file lifecycle.
 
 One short paragraph framing the problem. What's broken, missing, or undesirable,
 and why it matters. Cite evidence with `path/file.js:line` so the next reader

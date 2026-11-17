@@ -1,27 +1,26 @@
 # MixShell
 
-A console-based music player. MixShell renders a full terminal UI (@b9g/termdom):
-browse your library, play everything ffmpeg can decode (MP3, FLAC, WAV, OGG,
-m4a, …), see album art and a live visualizer — all without leaving the
-terminal.
+A console-based music player that is deliberately easy to use. No vim
+keybindings, no command language, no modes to learn — browse with the
+arrow keys, press `Enter` to play, and every shortcut is labelled in the
+footer. If you can use a file manager, you already know how to drive it.
+
+Under the hood it renders a full terminal UI
+([@b9g/termdom](https://github.com/bikeshaving/termdom)): plays everything
+ffmpeg can decode (MP3, FLAC, WAV, OGG, m4a, …), shows album art and a
+live visualizer — all without leaving the terminal.
 
 ## Installation
 
-**Requires Node.js 22.12.0 or newer.** This floor is declared in `engines` and is
-set by `commander`, not by Node itself — npm warns on install below it rather than
-failing, so an older Node usually installs fine and then breaks at runtime with a
-module error instead.
+You'll need [Node.js](https://nodejs.org) 22.12.0 or newer (check with
+`node --version`). Then:
 
 ```sh
 npm install -g @trippnology/mixshell
 ```
 
-That is the whole flow for the default setup — the static ffmpeg binary and
-all audio backends ship as npm prebuilds. Two dependencies are *optional*
-(npm tolerates their install failing, MixShell runs without them):
-
-- `dbus-next` — MPRIS2 media-key/desktop integration (Linux desktops; see below)
-- `node-web-audio-api` — the alternative audio engine (see "Audio engines")
+That's it — everything else MixShell needs, including its own copy of
+ffmpeg, is downloaded automatically during install.
 
 ## Usage
 
@@ -31,44 +30,97 @@ mixshell -d /path/to/music        # start in a media directory
 mixshell -p ./playlist.json       # load a saved playlist
 ```
 
-Keys are shown in the footer: `Space` play/pause, `n`/`p` next/previous,
-`s` stop, `m` mute, `↑`/`↓` volume, `←`/`→` seek, `w` save playlist,
-`1`–`6` switch tabs, `q` quit. `Enter` plays what's under the cursor;
-`Alt+Enter` queues it. In the browser, `a` queues every audio file under
-the browsed directory, including subdirectories.
+Everything on screen can be reached with the arrow keys and `Enter`, and
+the keys you can press are always listed in the footer: `Space`
+play/pause, `n`/`p` next/previous, `s` stop, `m` mute, `↑`/`↓` volume,
+`←`/`→` seek, `w` save playlist, `1`–`6` switch tabs, `q` quit.
 
-Terminals that distinguish modified keys (kitty, Ghostty, tmux, and
-xterm via its extended-keys protocol) also accept `Shift+Enter` and
-`Ctrl+Enter` as queue-at-bottom / queue-after-current, and `Ctrl+J` as
-queue-after-current everywhere. Elsewhere the `Alt` spellings are the
-only ones that work — older terminals can't tell Shift+Enter from plain
-Enter, and mixshell won't guess.
+`Enter` plays what's under the cursor; `Alt+Enter` adds it to the queue
+instead. In the browser, `a` adds every audio file under the browsed
+directory — including subdirectories.
 
-## Audio engines
+## Sound
 
-MixShell has two playback backends. Switch in **Settings → General →
-Audio Engine**; the choice is saved and takes effect on the next play.
+MixShell ships two ways to play sound. The default works everywhere with
+no extra setup, so you can skip this section unless something won't play
+or you like tinkering. Switch in **Settings → General → Audio Engine** —
+the choice is saved and takes effect the next time you press play.
 
-| | `ffmpeg` (default) | `webaudio` |
-|---|---|---|
-| Pipeline | static ffmpeg child process → PCM pipe → `speaker` | Web Audio graph (`node-web-audio-api`, Rust/cpal) |
-| System deps | none — ffmpeg is bundled by npm | Linux: a JACK-compatible audio server (`pipewire-jack`); macOS/Windows: none |
-| Formats | anything ffmpeg decodes | MP3/FLAC/WAV/OGG/m4a (symphonia) |
-| Memory | streams; constant | decodes the whole file to RAM (~21 MB per minute of stereo audio) |
-| Audio device | `MIXSHELL_AUDIO_DEVICE` env var | fixed to the system default |
+|              | `ffmpeg` (default)                | `webaudio`                                  |
+| ------------ | --------------------------------- | ------------------------------------------- |
+| Extra setup  | none                              | Linux: needs `pipewire-jack` (see below)    |
+| File types   | anything ffmpeg can decode        | MP3, FLAC, WAV, OGG, m4a                    |
+| Memory use   | streams the file, stays constant  | loads the whole file into memory (~21 MB/min) |
+| Sound device | pick any output device in Settings | system default only                        |
 
-Why pick one: `ffmpeg` is the safe default — zero system dependencies and
-constant memory. `webaudio` renders on cpal's real-time audio thread (extra
-headroom against UI-load glitches) and uses the Web Audio API's sample-exact
-clock; it's also the fallback when `speaker`'s native build fails on an odd
-platform. Both backends passed the same transport/visualizer test suite, and
-held-key-repeat playback is glitch-free on both.
+Which to pick? The default is the safe choice: no system dependencies,
+small memory footprint, and any output device. The `webaudio` option can
+play a little more smoothly when the terminal is busy, and it's the
+automatic fallback on unusual platforms where the default's audio library
+won't build. Both engines pass the same test suite, and holding down a
+key to scroll fast through your library is glitch-free on both.
 
-**Linux note for `webaudio`:** the prebuilt binaries use the JACK audio
-API. Most desktops that run PipeWire just need the `pipewire-jack` package.
-On Debian/Ubuntu that package installs its `libjack` outside the dynamic
-loader's search path, so context creation fails with `DeviceUnavailable`
-until you either launch under the wrapper:
+If `webaudio` can't start a sound session (for example, its optional
+package didn't install), the current track is skipped with an error
+message and playback carries on — switch back to `ffmpeg` and nothing
+else changes.
+
+## Media keys and desktop remote control (Linux)
+
+On a Linux desktop your keyboard's media keys (play/pause, next,
+previous), `playerctl`, and desktop tray controls work while MixShell is
+running:
+
+```sh
+playerctl -p mixshell status
+playerctl -p mixshell play-pause
+playerctl -p mixshell next
+playerctl -p mixshell volume 0.8
+```
+
+This uses the optional `dbus-next` package, which normally installs
+automatically. If it's missing — or you're on a headless machine —
+MixShell simply runs without it. Nothing else changes.
+
+Media keys on Windows and macOS aren't supported yet — we don't have
+access to those platforms, so we'd especially welcome pull requests
+implementing them (the APIs to target are SMTC on Windows and MediaRemote
+on macOS).
+
+## Where MixShell keeps its data
+
+All your settings and library data live in one folder, `~/mixshell/`.
+Back it up, move it, or delete it as a unit. To put it somewhere else,
+set the `MIXSHELL_DIR` environment variable.
+
+## Troubleshooting and advanced setup
+
+**Node version.** Below Node 22.12.0, npm only *warns* during install —
+it finishes anyway, and MixShell then fails at startup with a module
+error. If you see that, update Node rather than debugging the error.
+
+**Optional dependencies.** Two npm packages MixShell uses are marked
+optional — npm tolerates their install failing and MixShell runs without
+them: `dbus-next` (media keys, above) and `node-web-audio-api` (the
+`webaudio` engine, above).
+
+**Keys in different terminals.** kitty, Ghostty, tmux, and xterm (via its
+extended-keys protocol) also accept `Shift+Enter` (queue at bottom) and
+`Ctrl+Enter` (queue after current track); `Ctrl+J` works as
+queue-after-current in any terminal. Other terminals can't tell
+`Shift+Enter` from plain `Enter`, so MixShell doesn't guess — use the
+`Alt` spellings there.
+
+**Choosing a sound device.** Settings → General → Output device cycles
+through your system's output devices. As an override (for scripts and
+launchers), the default engine also honours the `MIXSHELL_AUDIO_DEVICE`
+environment variable, e.g. `MIXSHELL_AUDIO_DEVICE=pulse:my-sink mixshell`.
+
+**`webaudio` on Linux (JACK).** The `webaudio` prebuilts use the JACK
+audio API. Most desktops running PipeWire just need the `pipewire-jack`
+package. On Debian/Ubuntu that package installs its `libjack` outside the
+dynamic loader's search path, so starting a session fails with
+`DeviceUnavailable` until you either launch under the wrapper:
 
 ```sh
 pw-jack mixshell
@@ -81,34 +133,12 @@ sudo cp /usr/share/doc/pipewire/examples/ld.so.conf.d/pipewire-jack-x86_64-linux
 sudo ldconfig
 ```
 
-If the engine can't create a context (or `node-web-audio-api` didn't
-install), the current track is skipped with an error message and playback
-continues — switch back to `ffmpeg` and nothing else changes.
-
-## Desktop integration (Linux)
-
-MixShell registers on D-Bus as `org.mpris.MediaPlayer2.mixshell` (MPRIS2), so
-hardware media keys, `playerctl`, and desktop tray controls work while it runs:
-
-```sh
-playerctl -p mixshell status
-playerctl -p mixshell play-pause
-playerctl -p mixshell next
-playerctl -p mixshell volume 0.8
-```
-
-The `dbus-next` dependency is optional — on non-Linux systems, headless
-sessions, or if the module is missing, MixShell logs a debug line and runs
-exactly as before. Nothing else about startup changes.
-
-## Where MixShell keeps its data
-
-All user state lives in one directory, `~/mixshell/` (`mixshell/config.json`
-for settings, `mixshell/library.db` for the media library index). Back it up,
-move it, or delete it as a unit. Set the `MIXSHELL_DIR` environment variable
-to relocate it.
-
 ## Contributing
+
+Start with [DEVELOPMENT.md](DEVELOPMENT.md) — it covers setup, testing,
+architecture, and the conventions (and gotchas) that keep changes from
+breaking things silently. Coding agents should read [AGENTS.md](AGENTS.md),
+the condensed version of the same document.
 
 1. Fork it!
 2. Create your feature branch: `git checkout -b my-new-feature develop`
@@ -126,4 +156,4 @@ TODO: Write credits
 
 ## License
 
-UNLICENSED
+MIT — see [LICENSE](LICENSE).
