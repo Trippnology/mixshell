@@ -550,7 +550,8 @@ export function init(term, app, attachReady) {
 	}
 
 	function updateHeaderInfo() {
-		els.headerInfo.textContent = `viz: ${vizMode()}`;
+		const vol = player.muted ? 'muted' : `${Math.round(player.volume * 100)}%`;
+		els.headerInfo.textContent = `Viz: ${vizMode()} · Vol: ${vol}`;
 	}
 
 	function shortcutNodes(group) {
@@ -593,9 +594,6 @@ export function init(term, app, attachReady) {
 		} else {
 			line = `■ No track selected`;
 		}
-		line += player.muted
-			? ' | Vol: muted'
-			: ` | Vol: ${Math.round(player.volume * 100)}%`;
 		els.status.textContent = line;
 		renderSeekBar();
 	}
@@ -1304,7 +1302,8 @@ export function init(term, app, attachReady) {
 		if (state.activeTab === SCREENS.PLAYLIST) renderPlaylistHeader();
 	});
 	player.on('metadataUpdate', handleMetadataUpdate);
-	player.on('muteChange', renderStatus);
+	player.on('muteChange', updateHeaderInfo);
+	player.on('volumeChange', updateHeaderInfo);
 	// Playback failures skip the track and keep the app alive (issues/026);
 	// handleError stays wired only as the last-resort handler for
 	// non-playback faults.
