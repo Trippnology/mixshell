@@ -571,26 +571,24 @@ export class Visualizer {
 			amplitudeR == null ? mono : clamp(amplitudeR),
 		];
 
-		// One gradient band per half-row — the meter's eye tracks the top
-		// edge, so the bars-mode 12-band quantization would read as coarse
-		// colour steps every few rows. Half-row resolution = full
-		// resolution, and the top edge itself moves in half-row steps.
-		const halfRows = rows * 2;
-		const bands = gradientBands(colors.playing, colors.accent, halfRows);
-
-		const buf = makeHalfGrid(cols, rows);
+		// Whole-row fill runs — VU is excluded from the half-block
+		// pipeline. The meter is the always-on worst case: a solid,
+		// near-full fill across the square canvas every single frame, so
+		// per-cell emits (uniform or not) are ~17k cellgrid ops at 4K and
+		// starve the audio even when each cell is one fillRect. Row runs
+		// are O(rows) wide fills instead of O(cells) single writes; the
+		// meter's eye tracks the top edge, which steps per row here.
+		const bands = gradientBands(colors.playing, colors.accent, rows);
 		for (let i = 0; i < 2; i++) {
 			const x = i === 0 ? 0 : rightX;
 			const width = i === 0 ? barW : cols - rightX;
-			const height = Math.round(levels[i] * halfRows);
+			const height = Math.round(levels[i] * rows);
 			if (height <= 0) continue;
-			for (let b = 0; b < width; b++) {
-				for (let yH = halfRows - height; yH < halfRows; yH++) {
-					buf.slots[yH * cols + x + b] = bands[halfRows - 1 - yH];
-				}
+			for (let y = rows - height; y < rows; y++) {
+				grid.fillStyle = bands[rows - 1 - y];
+				grid.fillRect(x, y, width, 1);
 			}
 		}
-		emitHalfCells(grid, buf);
 
 		// dB scale down the centre gap: labels at the same row the bar
 		// top reaches that level. Behind the rows >= 10 gate the ticks

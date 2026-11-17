@@ -523,9 +523,19 @@ only amplitude-only mode: two vertical bars ~50% of the square canvas each
 (fitVizBox's square branch, shared with circles), reading the analyzer's
 per-channel envelopes raw and absolute (VU-reference gain ×5 lives in the
 analyzer — no auto-gain, which would read maxed at every steady volume),
-playing at the bottom / accent at the top with one gradient band per
-half-row (the bars-mode 12-band cap reads as coarse steps on a meter —
-its eye tracks the top edge, which itself moves in half-row steps);
+playing at the bottom / accent at the top with one gradient band per row
+(the bars-mode 12-band cap reads as coarse steps on a meter — its eye
+tracks the top edge). VU is deliberately excluded from the half-block
+pipeline: it is the always-on worst case, a solid near-full fill across
+the square canvas every single frame, and per-cell emits starve the
+audio at 4K even as plain `fillRect`s (~17k single-cell ops/frame ≈
+500k+ context calls/s; termdom's `fillText` — grapheme segmentation +
+bidi per call — makes the half-grid glyph path far worse). VU draws
+whole-row fill runs instead (O(rows) wide fills, bars/waveform keep the
+half-grid: their coverage rides the music, gaps and band-uniform cells
+keep the per-cell emit cost at bars-mode levels). Do not reintroduce
+per-cell VU rendering — the regression test
+"stays off the half-block pipeline" locks it.
 first in the cycle after album art. A dB scale
 (0/-3/-6/-10/-20, `Visualizer.DB_TICKS`, tick d at level 10^(d/20) of the
 height) sits in the 5-cell centre gap (`DB_GAP` — sized for the 3-cell
@@ -555,10 +565,10 @@ vertical resolution at O(cells) writes, still pure cell ops — the
 2d-bitmap ban (invariant 1) is about the O(bitmap) rasterizer, not
 glyph compositing. Far edges dim halfway to the theme bg for a depth
 cue, and unparseable system colour names collapse the palette to one
-flat band. Bars, waveform, VU, and circles rasterize through the same
-half-grid + `emitHalfCells` (bars/waveform/VU write column halves;
-circles writes its ring halves per half-row), so every mode carries
-the half-block resolution.
+flat band. Bars, waveform, and circles rasterize through the same
+half-grid + `emitHalfCells` (bars/waveform write column halves;
+circles writes its ring halves per half-row), so they carry the
+half-block resolution — VU is the exception (see above).
 Future viz modes: add a renderer + a line in the controller's
 `syncVizNeeds()`.
 

@@ -559,23 +559,51 @@ describe('visualizer pipeline', () => {
 			const grid = vuWith([
 				{ frequencyBins: [], amplitude: 1, amplitudeL: 1, amplitudeR: 1 },
 			]);
-			// Every full-scale cell is two-colour (adjacent half-row
-			// bands): the bg fill carries the bottom half, the '▀'
-			// glyph the top half.
+			// Whole-row runs either way — every row is one wide fill:
+			// playing at the bottom row, accent at the top.
 			assert(
 				grid.fills.some(
 					(f) =>
-						f.x === 0 && f.y === ROWS - 1 && f.h === 1 && f.color === '#9ece6a',
+						f.x === 0 &&
+						f.y === ROWS - 1 &&
+						f.w === BAR_W &&
+						f.h === 1 &&
+						f.color === '#9ece6a',
 				),
 				'bottom band not playing colour',
 			);
-			const topY = Math.min(...grid.texts.map((t) => t.y));
 			assert(
-				grid.texts.some(
-					(t) => t.x === 0 && t.y === topY && t.color === '#f87a52',
+				grid.fills.some(
+					(f) =>
+						f.x === 0 &&
+						f.y === 0 &&
+						f.w === BAR_W &&
+						f.h === 1 &&
+						f.color === '#f87a52',
 				),
 				'top band not accent colour',
 			);
+		});
+
+		it('stays off the half-block pipeline (whole-row fill runs)', () => {
+			// The meter is the always-on full-coverage worst case —
+			// per-cell emits (half-grid or otherwise) starved the audio at
+			// 4K. Locked: every bar fill spans its bar's width, and no
+			// half-block glyphs are emitted (the dB labels are texts too).
+			const grid = vuWith([
+				{
+					frequencyBins: [],
+					amplitude: 0.275,
+					amplitudeL: 0.275,
+					amplitudeR: 0.275,
+				},
+			]);
+			assert(grid.fills.length > 0, 'no output');
+			assert(
+				grid.fills.every((f) => f.w === BAR_W || f.w === COLS - (BAR_W + GAP)),
+				'bar fill is not a whole-row run',
+			);
+			assert(!grid.texts.some(isGlyph), 'VU must not emit half-block glyphs');
 		});
 
 		it('mono payload mirrors on both bars', () => {
