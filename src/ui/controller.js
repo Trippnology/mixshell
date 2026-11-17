@@ -18,6 +18,7 @@ import {
 import { makeEl } from './dom.js';
 import { createLibraryPanel } from './libraryPanel.js';
 import { createListView } from './listView.js';
+import { createOnboarding } from './onboarding.js';
 import { createPlaylistPanel } from './playlistPanel.js';
 import { createSettingsPanel } from './settingsPanel.js';
 import { Visualizer } from './visualizer.js';
@@ -405,6 +406,26 @@ export function init(term, app, attachReady) {
 		activeContainer: activeListContainer,
 	});
 
+	// --- Onboarding (issues/041) -------------------------------------------------
+	// First-run setup as a real top-layer <dialog> (termdom showModal — the
+	// page behind is inert, so nothing else needs parking). Completion hands
+	// back the chosen directory + scan answer: the app browser follows the
+	// new media directory and the scan runs through the same toast/error
+	// path as the settings rescan.
+	const onboarding = createOnboarding({
+		document,
+		el,
+		config,
+		log,
+		onFinished: ({ dir, scan }) => {
+			if (dir) browser.loadDirectory(dir);
+			if (scan) {
+				showMessage('Scanning library…');
+				library.scan().catch(handleError);
+			}
+		},
+	});
+
 	// --- Library panel ----------------------------------------------------------
 	// View stack, drill navigation and search input live in libraryPanel.js.
 	const libraryPanel = createLibraryPanel({
@@ -440,6 +461,7 @@ export function init(term, app, attachReady) {
 		onScanError: handleError,
 		renderList: listView.render,
 		applyTheme,
+		runOnboarding: () => onboarding.start(),
 		onArtStyleChanged: () => {
 			if (vizMode() === 'albumart' && state.currentSong?.images?.length) {
 				artPane.renderArt(state.currentSong);
@@ -1045,6 +1067,16 @@ export function init(term, app, attachReady) {
 			e.preventDefault();
 		}
 
+		// Onboarding modal (issues/041): while the dialog is up the flow
+		// owns every key — Esc skips, arrows/Enter drive the steps; nothing
+		// falls through to the tab handlers. key() always consumes once
+		// isOpen() passed.
+		if (onboarding.isOpen()) {
+			onboarding.key(e);
+			render();
+			return;
+		}
+
 		// Library search input mode: printable keys build the query instead of
 		// firing shortcuts ([ and ] still switch views; Backspace edits, Esc
 		// clears). Everything else — Enter, arrows, page keys — falls through
@@ -1394,6 +1426,13 @@ export function init(term, app, attachReady) {
 	updateHeaderInfo();
 	renderShortcuts();
 	render();
+
+	// First run (issues/041): a freshly created config.json, or an explicit
+	// `onboarded: false` re-arming the flow. Legacy configs (file exists,
+	// flag absent) never nag.
+	if (config.needsOnboarding()) {
+		onboarding.start();
+	}
 
 	return { log, showMessage, cleanup: quit };
 }

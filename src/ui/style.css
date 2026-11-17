@@ -351,6 +351,44 @@ kbd {
 	padding: 0 2ch;
 }
 
+/* Onboarding modal (issues/041): a real top-layer <dialog> — termdom
+ * implements showModal() with the page behind inert (hit-testing and
+ * focus skip it), so the flow floats over whatever tab is active. The
+ * UA default ::backdrop is opaque Canvas; transparent keeps the app
+ * visible behind "Run setup again" mid-session. The picker list reuses
+ * .list-item rows; the engine centers the open dialog via the UA
+ * dialog:modal rule (fixed inset + margin auto). */
+dialog.onboard {
+	background-color: var(--bg);
+	color: var(--fg);
+	border: 1px solid var(--border);
+	border-radius: 3px;
+	padding: 0 1ch;
+	max-width: calc(100vw - 4ch);
+}
+
+dialog.onboard::backdrop {
+	background-color: transparent;
+}
+
+.onboard-title {
+	color: var(--accent);
+	margin-bottom: 1px;
+}
+
+.onboard-dir {
+	color: var(--muted);
+	margin-bottom: 1px;
+	white-space: nowrap;
+	overflow: hidden;
+	user-select: none;
+}
+
+.onboard-hint {
+	color: var(--muted);
+	user-select: none;
+}
+
 /* Terminal theme: settings-panel option that swaps the palette for CSS
  * system colours resolved from the user's terminal palette (TermDOM).
  * Pure variable assignment — same channel as every other theme, so adding

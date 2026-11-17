@@ -36,6 +36,7 @@ export function createSettingsPanel({
 	applyTheme,
 	onArtStyleChanged,
 	startVisualizer,
+	runOnboarding,
 }) {
 	// Library Dirs drill level (issues/031): one level below the Library
 	// settings rows, mirroring the library panel's stack/cursor-restore
@@ -321,6 +322,14 @@ export function createSettingsPanel({
 				showMessage(`Scan on Start: ${enabled ? 'ON' : 'OFF'}`);
 				break;
 			}
+			case 'run_setup':
+				// Re-arms the onboarding flow (issues/041): it persists
+				// `onboarded: true` on completion, so run-up sets the flag
+				// to false for this invocation only.
+				config.set('onboarded', false);
+				config.save();
+				runOnboarding();
+				break;
 		}
 	}
 

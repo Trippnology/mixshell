@@ -6,6 +6,10 @@ import { friendlyDeviceName } from '../utils/audioDevices.js';
 export class Config {
 	constructor() {
 		this.data = { ...DEFAULT_CONFIG };
+		// True when load() created the file fresh — the first-run gate
+		// (issues/041) keys on this, not merely on the onboarded flag, so
+		// legacy installs that already have a config.json are never nagged.
+		this.fresh = false;
 	}
 
 	load() {
@@ -14,12 +18,21 @@ export class Config {
 				const configData = JSON.parse(readFileSync(CONFIG_FILE, 'utf8'));
 				this.data = { ...DEFAULT_CONFIG, ...configData };
 			} else {
+				this.fresh = true;
 				this.save(); // Create default config file if it doesn't exist
 			}
 		} catch (error) {
 			console.error('Error loading config:', error);
 		}
 		return this.data;
+	}
+
+	// First-run onboarding gate (issues/041): run when the config file was
+	// just created, or when an explicit `onboarded: false` re-arms the
+	// flow ("Run setup again" sets it). An absent flag on an existing file
+	// means a legacy install — keep the defaults, never nag.
+	needsOnboarding() {
+		return this.fresh || this.get('onboarded') === false;
 	}
 
 	save() {
@@ -119,6 +132,7 @@ export class Config {
 						`Scan on Start: ${this.get('libraryScanOnStart') ? 'ON' : 'OFF'}`,
 					],
 					['library_dirs', `Library Dirs: ${this.get('libraryDirs').length}`],
+					['run_setup', 'Run setup again'],
 				],
 			},
 		];
