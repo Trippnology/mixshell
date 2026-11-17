@@ -223,7 +223,9 @@ export class Visualizer {
 	// Two centered rings (kick accent, snare playing), radii from the
 	// pulse levels, edge fading to theme bg over ~2 cells in three colour
 	// steps (the cellgrid has no alpha). Snare paints last, wins overlap;
-	// idle collapses to a tiny base ring.
+	// idle collapses to a tiny base ring. Rings rasterize per half-row
+	// through the shared half-grid — the arcs lose the whole-row
+	// staircase.
 	drawCirclesCells(grid, colors) {
 		const cols = grid.cols;
 		const rows = grid.rows;
@@ -243,47 +245,34 @@ export class Visualizer {
 
 		const kickBands = fadeBands(colors.accent, colors.bg);
 		const snareBands = fadeBands(colors.playing, colors.bg);
-		this.paintRing(grid, radius(this.circles.kick), cx, cy, ratio, kickBands);
-		this.paintRing(grid, radius(this.circles.snare), cx, cy, ratio, snareBands);
+		const buf = makeHalfGrid(cols, rows);
+		this.paintRing(buf, radius(this.circles.kick), cx, cy, ratio, kickBands);
+		this.paintRing(buf, radius(this.circles.snare), cx, cy, ratio, snareBands);
+		emitHalfCells(grid, buf);
 	}
 
-	// One ring: per-cell distance test (d = 0 center, 1 on the ring),
-	// |d - 1| quantized against the fade width into a colour band, merged
-	// into row runs — O(cells) tests, O(run) fills.
-	paintRing(grid, r, cx, cy, ratio, fadeColors) {
+	// One ring into the half-grid: per-half distance test (d = 0 center,
+	// 1 on the ring), |d - 1| quantized against the fade width into a
+	// colour band. O(halves) tests; later writes win overlaps, so the
+	// caller paints the kick ring before the snare ring.
+	paintRing(buf, r, cx, cy, ratio, fadeColors) {
 		const fade = Math.max(0.5, Math.min(2.5, 2 / Math.max(1, r)));
-		const ry = Math.max(0.5, r / ratio);
+		const ryH = (r / ratio) * 2; // vertical radius in half-rows
 		const x0 = Math.max(0, Math.floor(cx - r - 2));
-		const x1 = Math.min(grid.cols - 1, Math.ceil(cx + r + 2));
-		const y0 = Math.max(0, Math.floor(cy - ry - 2));
-		const y1 = Math.min(grid.rows - 1, Math.ceil(cy + ry + 2));
-		for (let y = y0; y <= y1; y++) {
-			const dy = (y - cy) / ry;
-			let runStart;
-			let runColor = null;
-			for (let x = x0; x <= x1 + 1; x++) {
-				let color = null;
-				if (x <= x1) {
-					const dx = (x - cx) / r;
-					const d = Math.sqrt(dx * dx + dy * dy);
-					const t = 1 - Math.abs(d - 1) / fade;
-					if (t > 0) {
-						color =
-							fadeColors[
-								Math.min(
-									fadeColors.length - 1,
-									Math.floor(t * fadeColors.length),
-								)
-							];
-					}
-				}
-				if (color !== runColor) {
-					if (runColor !== null) {
-						grid.fillStyle = runColor;
-						grid.fillRect(runStart, y, x - runStart, 1);
-					}
-					runColor = color;
-					runStart = x;
+		const x1 = Math.min(buf.cols - 1, Math.ceil(cx + r + 2));
+		const y0 = Math.max(0, Math.floor(cy * 2 - ryH - 2));
+		const y1 = Math.min(buf.rows * 2 - 1, Math.ceil(cy * 2 + ryH + 2));
+		for (let yH = y0; yH <= y1; yH++) {
+			const dy = (yH - cy * 2) / ryH;
+			for (let x = x0; x <= x1; x++) {
+				const dx = (x - cx) / r;
+				const d = Math.sqrt(dx * dx + dy * dy);
+				const t = 1 - Math.abs(d - 1) / fade;
+				if (t > 0) {
+					buf.slots[yH * buf.cols + x] =
+						fadeColors[
+							Math.min(fadeColors.length - 1, Math.floor(t * fadeColors.length))
+						];
 				}
 			}
 		}
@@ -396,12 +385,14 @@ export class Visualizer {
 		return values;
 	}
 
-	// Bars on the cellgrid context. Every fill is a direct cell write and
+	// Bars on the cellgrid context. Every write is a direct cell op and
 	// every coordinate is whole cells, so bars land exactly on the
 	// terminal grid — crisp edges, uniform gaps, and O(covered cells) per
-	// frame instead of O(bitmap) per rect. The 2d path's vertical
-	// gradient quantizes to horizontal bands (flat colours only on the
-	// grid), accent at the bottom rising to playing at the top.
+	// frame instead of O(bitmap) per rect. Bar tops quantize to half
+	// rows through the shared half-grid (half-block glyphs, 2× vertical
+	// resolution); the vertical gradient quantizes to horizontal bands
+	// (flat colours only on the grid), accent at the bottom rising to
+	// playing at the top.
 	drawBarsCells(grid, colors) {
 		const { frequencyBins } = this.data;
 		if (!frequencyBins || frequencyBins.length === 0) {
@@ -429,22 +420,26 @@ export class Visualizer {
 		const barCells = cols - gaps;
 		const maxRows = rows - 1;
 
+		// Half-row heights: a bar's top quantizes to a half, not a whole
+		// row.
+		const halfRows = rows * 2;
 		const heights = this.barValues(frequencyBins, numBars).map((v) =>
-			Math.round(v * maxRows),
+			Math.round(v * maxRows * 2),
 		);
 		const bands = gradientBands(
 			colors.accent,
 			colors.playing,
 			Math.min(rows, 12),
 		);
-		// Band k spans rows [bandBounds[k][0], bandBounds[k][1]); clip
-		// against each bar's top inside the loop.
+		// Band k spans half-rows [bandBounds[k][0], bandBounds[k][1]);
+		// clip against each bar's top inside the loop.
 		const bandBounds = bands.map((_, k) => [
-			Math.round(rows - ((k + 1) * rows) / bands.length),
-			Math.round(rows - (k * rows) / bands.length),
+			Math.round(halfRows - ((k + 1) * halfRows) / bands.length),
+			Math.round(halfRows - (k * halfRows) / bands.length),
 		]);
 
 		grid.clearRect(0, 0, cols, rows);
+		const buf = makeHalfGrid(cols, rows);
 		// Width prefix of bars 0..i-1 — the Bresenham share each bar takes
 		// of barCells, so widths differ by at most one cell.
 		let cellsBefore = 0;
@@ -455,25 +450,29 @@ export class Visualizer {
 			const x = cellsBefore + i;
 			cellsBefore = cellsThrough;
 			if (barHeight <= 0) continue;
-			const top = rows - barHeight;
-			for (let k = 0; k < bands.length; k++) {
-				const [bandTop, bottom] = bandBounds[k];
-				const y = Math.max(top, bandTop);
-				if (bottom <= y) continue;
-				grid.fillStyle = bands[k];
-				grid.fillRect(x, y, width, bottom - y);
+			for (let b = 0; b < width; b++) {
+				for (let k = 0; k < bands.length; k++) {
+					const yH = Math.max(halfRows - barHeight, bandBounds[k][0]);
+					const bottom = bandBounds[k][1];
+					if (bottom <= yH) continue;
+					for (let y = yH; y < bottom; y++) {
+						buf.slots[y * cols + x + b] = bands[k];
+					}
+				}
 			}
 		}
+		emitHalfCells(grid, buf);
 	}
 
 	// Mirrored spectrum on the grid, "waveform" mode: contiguous 1-cell
 	// columns, low frequencies left → high frequencies right, from the
-	// same barValues bands as bars. Each column grows from the mid row
-	// outward in both directions, so the bars gradient folds: band 0
-	// (accent, the bars' base colour) sits at the centre and the playing
-	// colour caps the top and bottom extremes symmetrically. No bars
-	// stride/gap and no maxBars cap — the cap exists to stretch gapped
-	// bars, while contiguous columns already fill the width.
+	// same barValues bands as bars. Each column grows from the mid
+	// cell's centre line outward in half-row steps through the shared
+	// half-grid, so the bars gradient folds: band 0 (accent, the bars'
+	// base colour) caps the mid cell and the playing colour sits at the
+	// top and bottom extremes symmetrically. No bars stride/gap and no
+	// maxBars cap — the cap exists to stretch gapped bars, while
+	// contiguous columns already fill the width.
 	drawWaveformCells(grid, colors) {
 		grid.clearRect(0, 0, grid.cols, grid.rows);
 		const { frequencyBins } = this.data;
@@ -487,38 +486,44 @@ export class Visualizer {
 		}
 
 		const mid = Math.floor(rows / 2);
-		// Full-scale half-height: a column spans mid-amp..mid+amp and must
-		// stay in-grid — odd row counts reach both edges, even counts
-		// (no exact centre row) stop one short of the top.
+		// Full-scale half-height in halves: a column fills hH halves on
+		// each side of the mid cell's centre line and stays in-grid — odd
+		// row counts leave a half-cell tip at each edge, even counts stop
+		// short of the top.
 		const amp = rows - mid - 1;
+		const halfAmp = amp * 2;
 
 		const values = this.barValues(frequencyBins, cols);
-		// Bands over the half-height, mirrored: band k spans distances
-		// [d0, d1) from the centre line. Bounds share edges, so adjacent
-		// bands meet with no gap.
+		// Bands over the half-height, mirrored: band k spans half counts
+		// (d0, d1] from the centre line — count 1 is the mid cell's own
+		// halves. Bounds share edges, so adjacent bands meet with no
+		// gap.
 		const bands = gradientBands(
 			colors.accent,
 			colors.playing,
 			Math.min(amp, 12),
 		);
 		const bandBounds = bands.map((_, k) => [
-			Math.round((k * amp) / bands.length),
-			Math.round(((k + 1) * amp) / bands.length),
+			Math.round((k * halfAmp) / bands.length),
+			Math.round(((k + 1) * halfAmp) / bands.length),
 		]);
 
+		const buf = makeHalfGrid(cols, rows);
 		for (let i = 0; i < cols; i++) {
-			const half = Math.round(values[i] * amp);
+			const half = Math.round(values[i] * halfAmp);
 			for (let k = 0; k < bands.length; k++) {
 				const d0 = bandBounds[k][0];
 				const dTop = Math.min(half, bandBounds[k][1]);
 				if (dTop <= d0) continue;
-				// Mirror each band above and below the centre line; the two
-				// fills overlap one same-colour cell on the mid row.
-				grid.fillStyle = bands[k];
-				grid.fillRect(i, mid - dTop, 1, dTop - d0 + 1);
-				grid.fillRect(i, mid + d0, 1, dTop - d0 + 1);
+				// Count c mirrors: c halves above and below the mid
+				// cell's centre line.
+				for (let c = d0 + 1; c <= dTop; c++) {
+					buf.slots[(2 * mid - c + 1) * cols + i] = bands[k];
+					buf.slots[(2 * mid + c) * cols + i] = bands[k];
+				}
 			}
 		}
+		emitHalfCells(grid, buf);
 	}
 
 	// VU: stereo vertical level meter on a square canvas. Two bars — left
@@ -566,21 +571,26 @@ export class Visualizer {
 			amplitudeR == null ? mono : clamp(amplitudeR),
 		];
 
-		// One gradient band per row — the meter's eye tracks the top edge,
-		// so the bars-mode 12-band quantization would read as coarse
-		// colour steps every few rows. Row resolution = full resolution.
-		const bands = gradientBands(colors.playing, colors.accent, rows);
+		// One gradient band per half-row — the meter's eye tracks the top
+		// edge, so the bars-mode 12-band quantization would read as coarse
+		// colour steps every few rows. Half-row resolution = full
+		// resolution, and the top edge itself moves in half-row steps.
+		const halfRows = rows * 2;
+		const bands = gradientBands(colors.playing, colors.accent, halfRows);
 
+		const buf = makeHalfGrid(cols, rows);
 		for (let i = 0; i < 2; i++) {
 			const x = i === 0 ? 0 : rightX;
 			const width = i === 0 ? barW : cols - rightX;
-			const height = Math.round(levels[i] * rows);
+			const height = Math.round(levels[i] * halfRows);
 			if (height <= 0) continue;
-			for (let y = rows - height; y < rows; y++) {
-				grid.fillStyle = bands[rows - 1 - y];
-				grid.fillRect(x, y, width, 1);
+			for (let b = 0; b < width; b++) {
+				for (let yH = halfRows - height; yH < halfRows; yH++) {
+					buf.slots[yH * cols + x + b] = bands[halfRows - 1 - yH];
+				}
 			}
 		}
+		emitHalfCells(grid, buf);
 
 		// dB scale down the centre gap: labels at the same row the bar
 		// top reaches that level. Behind the rows >= 10 gate the ticks

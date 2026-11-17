@@ -125,6 +125,44 @@ function mockGrid(cols, rows) {
 	};
 }
 
+// Cell-level coverage across both output forms: fills tile cells,
+// half-block glyphs sit on single cells. Later ops overwrite earlier
+// ones (texts last), like the real grid composites.
+function coverage(grid) {
+	const cells = new Map();
+	for (const f of grid.fills) {
+		for (let x = f.x; x < f.x + f.w; x++) {
+			for (let y = f.y; y < f.y + f.h; y++) {
+				cells.set(`${x},${y}`, f.color);
+			}
+		}
+	}
+	for (const t of grid.texts) {
+		cells.set(`${t.x},${t.y}`, t.color);
+	}
+	return cells;
+}
+
+// Every cell the mode covered, keyed to x/y pairs
+function coverageXY(grid) {
+	return [...coverage(grid).keys()].map((k) => k.split(',').map(Number));
+}
+
+// A half-block glyph cell (dB ticks are texts too)
+const isGlyph = (t) => t.text === '▀' || t.text === '▄';
+
+// Fills tile whole cells, glyphs sit on single cells — both in-grid
+function assertInBounds(grid) {
+	for (const f of grid.fills) {
+		assert(f.x >= 0 && f.x + f.w <= grid.cols, 'x out of grid');
+		assert(f.y >= 0 && f.y + f.h <= grid.rows, 'y out of grid');
+	}
+	for (const t of grid.texts) {
+		assert(t.x >= 0 && t.x < grid.cols, 'glyph x out of grid');
+		assert(t.y >= 0 && t.y < grid.rows, 'glyph y out of grid');
+	}
+}
+
 describe('visualizer pipeline', () => {
 	const viz = new Visualizer();
 
@@ -391,7 +429,7 @@ describe('visualizer pipeline', () => {
 		it('paints contiguous full-width columns', () => {
 			// 0.1 bins are full-scale: log10(0.1 * 125 + 1) > 1
 			const grid = drawWith(new Array(FFT / 2).fill(0.1));
-			const touched = new Set(grid.fills.map((f) => f.x));
+			const touched = new Set(coverageXY(grid).map(([x]) => x));
 			assert.strictEqual(touched.size, COLS);
 		});
 
@@ -399,7 +437,7 @@ describe('visualizer pipeline', () => {
 			const bins = new Array(FFT / 2).fill(0);
 			for (let b = 1; b <= 20; b++) bins[b] = 0.1;
 			const grid = drawWith(bins);
-			const touched = [...new Set(grid.fills.map((f) => f.x))];
+			const touched = [...new Set(coverageXY(grid).map(([x]) => x))];
 			assert(touched.includes(0), 'leftmost column painted');
 			assert(
 				touched.every((x) => x < COLS - 1),
@@ -409,25 +447,23 @@ describe('visualizer pipeline', () => {
 
 		it('mirrors full-scale columns about the mid row', () => {
 			const grid = drawWith(new Array(FFT / 2).fill(0.1));
-			const ys = new Set();
-			for (const f of grid.fills) {
-				if (f.x !== 0) continue;
-				for (let y = f.y; y < f.y + f.h; y++) ys.add(y);
-			}
+			const ys = new Set(
+				coverageXY(grid)
+					.filter(([x]) => x === 0)
+					.map(([, y]) => y),
+			);
 			for (let y = MID - AMP; y <= MID + AMP; y++) {
 				assert(ys.has(y), `row ${y} unpainted at full scale`);
 			}
-			assert(
-				grid.fills.every((f) => f.y >= 0 && f.y + f.h <= ROWS),
-				'paint outside the grid',
-			);
+			assertInBounds(grid);
 		});
 
 		it('puts the base colour at the centre, extremes at both edges', () => {
 			const grid = drawWith(new Array(FFT / 2).fill(0.1));
-			const at = (x, y) =>
-				grid.fills.find((f) => f.x === x && y >= f.y && y < f.y + f.h)?.color;
-			// 10 bands over amp=10: band 0 is pure accent, band 9 pure playing
+			const cells = coverage(grid);
+			const at = (x, y) => cells.get(`${x},${y}`);
+			// 10 bands over 20 halves: band 0 is pure accent at the
+			// centre, band 9 pure playing at the extremes
 			assert.strictEqual(at(0, MID), '#f87a52', 'centre row');
 			assert.strictEqual(at(0, 0), '#9ece6a', 'top extreme');
 			assert.strictEqual(at(0, ROWS - 1), '#9ece6a', 'bottom extreme');
@@ -436,6 +472,7 @@ describe('visualizer pipeline', () => {
 		it('clears without painting on empty bins', () => {
 			const grid = drawWith([]);
 			assert.strictEqual(grid.fills.length, 0);
+			assert.strictEqual(grid.texts.length, 0);
 		});
 	});
 
@@ -461,17 +498,25 @@ describe('visualizer pipeline', () => {
 			const grid = vuWith([
 				{ frequencyBins: [], amplitude: 0.6, amplitudeL: 0.6, amplitudeR: 0.6 },
 			]);
-			assert(grid.fills.length > 0, 'no fills');
-			for (const f of grid.fills) {
+			// dB ticks live in the gap by design — only bar cells count:
+			// fills plus half-block glyphs.
+			const xs = [
+				...grid.fills.flatMap((f) =>
+					Array.from({ length: f.w }, (_, i) => f.x + i),
+				),
+				...grid.texts.filter(isGlyph).map((t) => t.x),
+			];
+			assert(xs.length > 0, 'no output');
+			for (const x of xs) {
 				assert(
-					f.x + f.w <= BAR_W || f.x >= BAR_W + GAP,
-					'fill crosses the centre gap',
+					x + 1 <= BAR_W || x >= BAR_W + GAP,
+					'cell crosses the centre gap',
 				);
 			}
 			// Bars stay ~half width each side of the gap
-			const left = grid.fills.filter((f) => f.x + f.w <= BAR_W);
-			const right = grid.fills.filter((f) => f.x >= BAR_W + GAP);
-			assert(left.length > 0 && right.length > 0, 'a bar is missing');
+			const left = xs.some((x) => x < BAR_W);
+			const right = xs.some((x) => x >= BAR_W + GAP);
+			assert(left && right, 'a bar is missing');
 		});
 
 		it('anchors levels to the bottom, per-channel heights differ', () => {
@@ -479,26 +524,34 @@ describe('visualizer pipeline', () => {
 				{ frequencyBins: [], amplitude: 0.9, amplitudeL: 0.9, amplitudeR: 0.9 },
 				{ frequencyBins: [], amplitude: 0.5, amplitudeL: 0.5, amplitudeR: 0.2 },
 			]);
-			const level = grid.fills;
-			assert(level.length > 0, 'no level fills');
-			// A bar is a stack of band fills — the stack's bottom segment
-			// reaches the bottom row, the rest tile upward without gaps.
-			const side = (lo, hi) => level.filter((f) => f.x >= lo && f.x <= hi);
+			const cells = coverage(grid);
+			assert(cells.size > 0, 'no level cells');
+			const side = (lo, hi) =>
+				[...cells.keys()]
+					.map((k) => k.split(',').map(Number))
+					.filter(([x]) => x >= lo && x <= hi);
 			const left = side(0, BAR_W - 1);
 			const right = side(BAR_W + GAP, COLS - 1);
 			for (const stack of [left, right]) {
+				assert(stack.length > 0, 'a bar is missing');
+				// The stack reaches the bottom row, and every covered
+				// column runs contiguously to it — no gaps.
 				assert(
-					stack.some((f) => f.y + f.h === ROWS),
+					stack.some(([, y]) => y === ROWS - 1),
 					'stack does not reach the bottom row',
 				);
-				const rowsCovered = stack.reduce((acc, f) => acc + f.h, 0);
-				assert(
-					rowsCovered === ROWS - Math.min(...stack.map((f) => f.y)),
-					'level stack has gaps',
-				);
+				const topByCol = new Map();
+				for (const [x, y] of stack) {
+					topByCol.set(x, Math.min(topByCol.get(x) ?? ROWS, y));
+				}
+				for (const [x, topY] of topByCol) {
+					for (let y = topY; y < ROWS; y++) {
+						assert(cells.has(`${x},${y}`), `gap in column ${x}`);
+					}
+				}
 			}
-			const leftTop = Math.min(...left.map((f) => f.y));
-			const rightTop = Math.min(...right.map((f) => f.y));
+			const leftTop = Math.min(...left.map(([, y]) => y));
+			const rightTop = Math.min(...right.map(([, y]) => y));
 			assert(leftTop < rightTop, 'left bar should be taller (top row lower)');
 		});
 
@@ -506,14 +559,21 @@ describe('visualizer pipeline', () => {
 			const grid = vuWith([
 				{ frequencyBins: [], amplitude: 1, amplitudeL: 1, amplitudeR: 1 },
 			]);
-			const level = grid.fills;
+			// Every full-scale cell is two-colour (adjacent half-row
+			// bands): the bg fill carries the bottom half, the '▀'
+			// glyph the top half.
 			assert(
-				level.some((f) => f.y + f.h === ROWS && f.color === '#9ece6a'),
+				grid.fills.some(
+					(f) =>
+						f.x === 0 && f.y === ROWS - 1 && f.h === 1 && f.color === '#9ece6a',
+				),
 				'bottom band not playing colour',
 			);
-			const topY = Math.min(...level.map((f) => f.y));
+			const topY = Math.min(...grid.texts.map((t) => t.y));
 			assert(
-				level.some((f) => f.y === topY && f.color === '#f87a52'),
+				grid.texts.some(
+					(t) => t.x === 0 && t.y === topY && t.color === '#f87a52',
+				),
 				'top band not accent colour',
 			);
 		});
@@ -523,10 +583,11 @@ describe('visualizer pipeline', () => {
 				{ frequencyBins: [], amplitude: 0.5 },
 				{ frequencyBins: [], amplitude: 0.25 },
 			]);
-			const level = grid.fills;
 			const topFor = (lo, hi) =>
 				Math.min(
-					...level.filter((f) => f.x >= lo && f.x <= hi).map((f) => f.y),
+					...coverageXY(grid)
+						.filter(([x]) => x >= lo && x <= hi)
+						.map(([, y]) => y),
 				);
 			assert.strictEqual(
 				topFor(0, BAR_W - 1),
@@ -560,7 +621,9 @@ describe('visualizer pipeline', () => {
 
 		it('skips the dB scale on short canvases', () => {
 			const grid = vuWith([{ frequencyBins: [], amplitude: 0.5 }], 20, 8);
-			assert.strictEqual(grid.texts.length, 0, 'labels on short canvas');
+			// Half-block glyphs are texts too — only tick labels count
+			const ticks = grid.texts.filter((t) => !isGlyph(t));
+			assert.strictEqual(ticks.length, 0, 'labels on short canvas');
 		});
 	});
 
@@ -574,17 +637,15 @@ describe('visualizer pipeline', () => {
 			const grid = mockGrid(cols, rows);
 			v.drawBarsCells(grid, { accent: '#f87a52', playing: '#9ece6a' });
 
-			assert(grid.fills.length > 0, 'no fills');
-			const covered = new Set();
+			assert(grid.fills.length + grid.texts.length > 0, 'no output');
 			for (const f of grid.fills) {
 				assert(
 					Number.isInteger(f.x) && Number.isInteger(f.y),
 					'fractional cell',
 				);
-				assert(f.x >= 0 && f.x + f.w <= cols, 'x out of grid');
-				assert(f.y >= 0 && f.y + f.h <= rows, 'y out of grid');
-				for (let c = f.x; c < f.x + f.w; c++) covered.add(c);
 			}
+			assertInBounds(grid);
+			const covered = new Set(coverageXY(grid).map(([x]) => x));
 			const xs = [...covered].sort((a, b) => a - b);
 			assert.strictEqual(xs[0], 0, 'left margin');
 			assert.strictEqual(xs.at(-1), cols - 1, 'right margin');
@@ -603,8 +664,22 @@ describe('visualizer pipeline', () => {
 			v.data = { frequencyBins: new Array(512).fill(0.1) };
 			const grid = mockGrid(60, 20);
 			v.drawBarsCells(grid, { accent: 'LinkText', playing: 'CanvasText' });
-			const colors = new Set(grid.fills.map((f) => f.color));
+			const colors = new Set(coverage(grid).values());
 			assert.strictEqual(colors.size, 1, `${colors.size} bands`);
+		});
+
+		it('quantizes bar tops to half rows', () => {
+			const v = new Visualizer();
+			// 0.012 bins → log10(0.012·500 + 1) ≈ 0.85: mid-height bars
+			// whose half-row height lands off the whole-row grid
+			v.data = { frequencyBins: new Array(512).fill(0.012) };
+			const grid = mockGrid(40, 20);
+			v.drawBarsCells(grid, { accent: '#f87a52', playing: '#9ece6a' });
+			assert(grid.fills.length > 0, 'no fills');
+			assert(grid.texts.length > 0, 'no half-row glyph at the bar tops');
+			for (const t of grid.texts) {
+				assert(isGlyph(t), `unexpected glyph "${t.text}"`);
+			}
 		});
 
 		// Regression: x = round(i*stride) made inter-bar gaps vary 0-3
@@ -613,10 +688,7 @@ describe('visualizer pipeline', () => {
 		// where an 87-col one drew 2-cell bars. Placement now distributes
 		// the non-gap cells exactly: 1-cell gaps everywhere, widths ±1.
 		function barRuns(grid) {
-			const covered = new Set();
-			for (const f of grid.fills) {
-				for (let c = f.x; c < f.x + f.w; c++) covered.add(c);
-			}
+			const covered = new Set(coverageXY(grid).map(([x]) => x));
 			const xs = [...covered].sort((a, b) => a - b);
 			const runs = [];
 			let start = xs[0];
@@ -914,20 +986,6 @@ describe('visualizer pipeline', () => {
 			return grid;
 		}
 
-		// Composite the fill list like the real grid would: later fills
-		// overwrite earlier ones cell by cell.
-		function composite(grid) {
-			const cells = new Map();
-			for (const f of grid.fills) {
-				for (let x = f.x; x < f.x + f.w; x++) {
-					for (let y = f.y; y < f.y + f.h; y++) {
-						cells.set(`${x},${y}`, f.color);
-					}
-				}
-			}
-			return cells;
-		}
-
 		it('paints in-bounds cells, centered', () => {
 			const grid = drawCircles({ kick: 1, snare: 0.5 });
 			assert(grid.fills.length > 0, 'no fills');
@@ -947,7 +1005,7 @@ describe('visualizer pipeline', () => {
 			// Equal pulses → equal radii → the snare ring covers the kick
 			// ring exactly; after compositing, no cell may keep kick colour.
 			const grid = drawCircles({ kick: 0.8, snare: 0.8 });
-			const cells = [...composite(grid).values()];
+			const cells = [...coverage(grid).values()];
 			assert(cells.includes('#9ece6a'), 'no snare ring painted');
 			assert(!cells.includes('#f87a52'), 'kick ring visible under snare');
 		});
@@ -955,7 +1013,7 @@ describe('visualizer pipeline', () => {
 		it('kick ring visible when snare silent', () => {
 			const grid = drawCircles({ kick: 0.8, snare: 0 });
 			assert(
-				[...composite(grid).values()].includes('#f87a52'),
+				[...coverage(grid).values()].includes('#f87a52'),
 				'no kick ring painted',
 			);
 		});
@@ -1067,10 +1125,9 @@ describe('visualizer pipeline', () => {
 			assert(viz.cube.ay > ay + 0.4, 'Y angle did not advance');
 		});
 
-		// Render: mock grid, pulse and colour set directly (detection
-		// covered above). A fresh cube sits at rotation 0 — face-on; the
-		// front-face edges land on half-row boundaries, so they emit as
-		// half-block glyph cells, the diagonals as fills.
+		// Coverage from fills and half-block glyphs alike: the cube
+		// rasterizes into a half-row grid and emits per cell — the
+		// shared coverage() helper already unions both forms.
 		function drawCube(pulse, color, opts = {}) {
 			const v = new Visualizer();
 			v.setMode('cube');
@@ -1090,39 +1147,11 @@ describe('visualizer pipeline', () => {
 			return grid;
 		}
 
-		// Composite coverage: fills tile cells, glyphs sit on single
-		// cells — one colour per covered cell either way.
-		function cubeCells(grid) {
-			const cells = new Map();
-			for (const f of grid.fills) {
-				for (let x = f.x; x < f.x + f.w; x++) {
-					for (let y = f.y; y < f.y + f.h; y++) {
-						cells.set(`${x},${y}`, f.color);
-					}
-				}
-			}
-			for (const t of grid.texts) {
-				cells.set(`${t.x},${t.y}`, t.color);
-			}
-			return cells;
-		}
-
-		function assertInBounds(grid) {
-			for (const f of grid.fills) {
-				assert(f.x >= 0 && f.x + f.w <= grid.cols, 'x out of grid');
-				assert(f.y >= 0 && f.y + f.h <= grid.rows, 'y out of grid');
-			}
-			for (const t of grid.texts) {
-				assert(t.x >= 0 && t.x < grid.cols, 'glyph x out of grid');
-				assert(t.y >= 0 && t.y < grid.rows, 'glyph y out of grid');
-			}
-		}
-
 		it('paints in-bounds cells, centered', () => {
 			const grid = drawCube(0.8, 'accent');
 			assert(grid.fills.length + grid.texts.length > 0, 'no output');
 			assertInBounds(grid);
-			const keys = [...cubeCells(grid).keys()].map((k) =>
+			const keys = [...coverage(grid).keys()].map((k) =>
 				k.split(',').map(Number),
 			);
 			const midX =
@@ -1162,10 +1191,7 @@ describe('visualizer pipeline', () => {
 			const grid = drawCube(0.8, 'accent');
 			assert(grid.texts.length > 0, 'no glyph cells at rotation 0');
 			for (const t of grid.texts) {
-				assert(
-					t.text === '▀' || t.text === '▄',
-					`unexpected glyph "${t.text}"`,
-				);
+				assert(isGlyph(t), `unexpected glyph "${t.text}"`);
 			}
 		});
 
@@ -1174,7 +1200,7 @@ describe('visualizer pipeline', () => {
 			// Near face: pure accent. Far face: halfway to bg #101010.
 			// Glyph cells sit on cleared cells — no bg rects in the set.
 			assert.deepStrictEqual(
-				new Set(cubeCells(grid).values()),
+				new Set(coverage(grid).values()),
 				new Set(['#f87a52', '#844531']),
 			);
 		});
@@ -1182,14 +1208,14 @@ describe('visualizer pipeline', () => {
 		it('renders the playing colour after a snare hit', () => {
 			const grid = drawCube(0.8, 'playing');
 			assert.deepStrictEqual(
-				new Set(cubeCells(grid).values()),
+				new Set(coverage(grid).values()),
 				new Set(['#9ece6a', '#576f3d']),
 			);
 		});
 
 		it('idles as a small cube, never empty', () => {
 			const grid = drawCube(0, 'accent');
-			assert(cubeCells(grid).size > 0, 'idle draw empty');
+			assert(coverage(grid).size > 0, 'idle draw empty');
 		});
 
 		it('degrades to a flat edge colour on system colour names', () => {
@@ -1200,7 +1226,7 @@ describe('visualizer pipeline', () => {
 					bg: 'Canvas',
 				},
 			});
-			const colors = new Set(cubeCells(grid).values());
+			const colors = new Set(coverage(grid).values());
 			assert.strictEqual(colors.size, 1, `${colors.size} colours leaked`);
 			assert(colors.has('LinkText'), 'accent lost on fallback');
 		});

@@ -523,9 +523,10 @@ only amplitude-only mode: two vertical bars ~50% of the square canvas each
 (fitVizBox's square branch, shared with circles), reading the analyzer's
 per-channel envelopes raw and absolute (VU-reference gain ×5 lives in the
 analyzer — no auto-gain, which would read maxed at every steady volume),
-playing at the bottom / accent at the top with one gradient band per row
-(the bars-mode 12-band cap reads as coarse steps on a meter — its eye
-tracks the top edge); first in the cycle after album art. A dB scale
+playing at the bottom / accent at the top with one gradient band per
+half-row (the bars-mode 12-band cap reads as coarse steps on a meter —
+its eye tracks the top edge, which itself moves in half-row steps);
+first in the cycle after album art. A dB scale
 (0/-3/-6/-10/-20, `Visualizer.DB_TICKS`, tick d at level 10^(d/20) of the
 height) sits in the 5-cell centre gap (`DB_GAP` — sized for the 3-cell
 `-10`/`-20` labels), drawn with cellgrid `fillText`, skipped under 10
@@ -554,9 +555,10 @@ vertical resolution at O(cells) writes, still pure cell ops — the
 2d-bitmap ban (invariant 1) is about the O(bitmap) rasterizer, not
 glyph compositing. Far edges dim halfway to the theme bg for a depth
 cue, and unparseable system colour names collapse the palette to one
-flat band. The half-grid + emitter are the entry point if bars/waveform
-ever want half-block tops: write column heights into the same buffer,
-emit with the same function.
+flat band. Bars, waveform, VU, and circles rasterize through the same
+half-grid + `emitHalfCells` (bars/waveform/VU write column halves;
+circles writes its ring halves per half-row), so every mode carries
+the half-block resolution.
 Future viz modes: add a renderer + a line in the controller's
 `syncVizNeeds()`.
 
