@@ -1,6 +1,13 @@
 import { SCREENS } from '../constants.js';
 
-export const VIZ_MODES = ['vu', 'bars', 'waveform', 'circles', 'albumart'];
+export const VIZ_MODES = [
+	'vu',
+	'bars',
+	'waveform',
+	'circles',
+	'cube',
+	'albumart',
+];
 
 // Visualizer quality vocabulary. Analysis half (fftSize per level) lives
 // in the analyzer's QUALITY_PRESETS; the render half is here: bar count

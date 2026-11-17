@@ -1,5 +1,6 @@
 // Visualizer: analysis state + renderers. All modes draw on the termdom
-// cellgrid context — direct per-cell writes, whole-cell coords. The 2d
+// cellgrid context — direct per-cell writes, whole-cell coords (the cube
+// composes half-block glyphs — still pure cell ops). The 2d
 // bitmap context was removed: every fillRect there rasterizes a
 // full-canvas mask (O(bitmap px) per rect — 32 bars at 1440p ≈ 180ms and
 // audio starvation). Colors arrive as the theme's CSS values; the
@@ -8,7 +9,7 @@ export class Visualizer {
 	// `now` injectable: tests drive the circles pulse decay
 	// (same pattern as the analyzer's clock).
 	constructor({ now = () => performance.now() } = {}) {
-		this.mode = 'bars'; // vu, bars, waveform, circles, albumart
+		this.mode = 'bars'; // vu, bars, waveform, circles, cube, albumart
 		this.data = { frequencyBins: [], amplitude: 0 };
 		// Render-detail cap from the controller (quality → bar count).
 		// 0 = uncapped: fill the width at the standard stride.
@@ -26,6 +27,10 @@ export class Visualizer {
 			// kick's thump.
 			snare: this._freshBand(0.08, 0.0015, 0.001),
 		};
+		// Cube state: one pulse level fed by both circles bands, the
+		// colour of the most recent hit, and two tumbling angles that
+		// advance on the analysis clock (draw-FPS independent).
+		this.cube = { pulse: 0, color: 'accent', ax: 0, ay: 0 };
 	}
 
 	_freshBand(decayTau, noiseFloor, fluxFloor) {
@@ -58,8 +63,11 @@ export class Visualizer {
 
 	update(data) {
 		this.data = data;
-		if (this.mode === 'circles') {
-			this.updateCircles(data.frequencyBins, this._now());
+		if (this.mode === 'circles' || this.mode === 'cube') {
+			const bands = this.updateCircles(data.frequencyBins, this._now());
+			if (this.mode === 'cube') {
+				this.updateCube(bands);
+			}
 		}
 	}
 
@@ -81,6 +89,9 @@ export class Visualizer {
 				break;
 			case 'circles':
 				this.drawCirclesCells(grid, colors);
+				break;
+			case 'cube':
+				this.drawCubeCells(grid, colors);
 				break;
 		}
 	}
@@ -131,21 +142,23 @@ export class Visualizer {
 			Math.min(n - 1, Math.round((n * 6000) / 22050)),
 		);
 
-		this.stepBand(
+		const kickHit = this.stepBand(
 			this.circles.kick,
 			n > 0 ? bandPeak(1, kickHi) : 0,
 			now,
 			dtSec,
 		);
-		this.stepBand(
+		const snareHit = this.stepBand(
 			this.circles.snare,
 			n > 0 ? bandMean(snareLo, snareHi) : 0,
 			now,
 			dtSec,
 		);
+		return { dtSec, kickHit, snareHit };
 	}
 
 	stepBand(band, energy, now, dtSec) {
+		let hit = false;
 		// Positive flux — sustained material rides the level, never gates.
 		const flux = Math.max(0, energy - band.level);
 		// Lock-in reference: the band's most powerful recent amplitude.
@@ -177,12 +190,34 @@ export class Visualizer {
 				band.pulse,
 				Math.min(1, Math.max(0.35, energy / Math.max(prevTop, 1e-6))),
 			);
+			hit = true;
 		}
 		// Fast trailing level (τ ≈ 0.06s): sustained tones stop producing
 		// flux inside the refractory window, dips between hits survive.
 		band.level += (energy - band.level) * (1 - Math.exp(-dtSec / 0.06));
 		// Release back toward the center; snare τ shorter than kick.
 		band.pulse *= 0.5 ** (dtSec / band.decayTau);
+		return hit;
+	}
+
+	// --- Cube mode -----------------------------------------------------------
+
+	// One pulse level fed by both circles bands: any hit lifts the cube's
+	// scale to the hit's strength, and the most recent hit's band picks
+	// the edge colour (kick → accent, snare → playing). Rotation advances
+	// on the analysis clock so the tumble never stalls between draws.
+	updateCube({ dtSec, kickHit, snareHit }) {
+		if (kickHit) {
+			this.cube.pulse = Math.max(this.cube.pulse, this.circles.kick.pulse);
+			this.cube.color = 'accent';
+		}
+		if (snareHit) {
+			this.cube.pulse = Math.max(this.cube.pulse, this.circles.snare.pulse);
+			this.cube.color = 'playing';
+		}
+		this.cube.pulse *= 0.5 ** (dtSec / 0.3);
+		this.cube.ax += 0.9 * dtSec;
+		this.cube.ay += 1.3 * dtSec;
 	}
 
 	// Two centered rings (kick accent, snare playing), radii from the
@@ -252,6 +287,79 @@ export class Visualizer {
 				}
 			}
 		}
+	}
+
+	// One wireframe cube, tumbling on the analysis-clock angles, its
+	// half-edge scaled by the pulse level. Edges take the most recent
+	// hit's colour; far edges step halfway toward the theme bg so the
+	// wireframe reads as 3-D, and far-to-near write order makes near
+	// halves win shared cells. Edges rasterize into a half-row grid
+	// (2× vertical resolution via half-block glyphs) and emit per cell.
+	drawCubeCells(grid, colors) {
+		const cols = grid.cols;
+		const rows = grid.rows;
+		if (cols < 5 || rows < 5) {
+			return;
+		}
+		grid.clearRect(0, 0, cols, rows);
+
+		const cx = (cols - 1) / 2;
+		const cy = (rows - 1) / 2;
+		const ratio = Math.max(1, this.cellRatio);
+		// Half-edge budget: the widest projected corner reach is ~1.92
+		// half-edges at FOV 4 (perspective magnification peaks with the
+		// corner just off-axis, not at the viewer-facing extreme), so a
+		// budget of maxR/2 keeps every rotation on-grid.
+		const maxHalf = Math.min((cols - 1) / 2, ((rows - 1) / 2) * ratio) / 2;
+		const base = Math.max(1.2, maxHalf * 0.25);
+		const half = base + this.cube.pulse * (maxHalf - base);
+
+		const sinX = Math.sin(this.cube.ax);
+		const cosX = Math.cos(this.cube.ax);
+		const sinY = Math.sin(this.cube.ay);
+		const cosY = Math.cos(this.cube.ay);
+		// FOV > √3 keeps the perspective divide finite at every angle.
+		const FOV = 4;
+
+		const pts = [];
+		for (const [x, y, z] of CUBE_VERTICES) {
+			// Rotate X then Y, then divide toward the viewer.
+			const y1 = y * cosX - z * sinX;
+			const z1 = y * sinX + z * cosX;
+			const x2 = x * cosY + z1 * sinY;
+			const z2 = -x * sinY + z1 * cosY;
+			const s = (FOV / (FOV - z2)) * half;
+			// Same aspect trade as the circles rings: divide the row span
+			// by the cell ratio so faces read square on tall cells.
+			pts.push({ x: cx + x2 * s, y: cy + (y1 * s) / ratio, z: z2 });
+		}
+
+		const edgeColor =
+			this.cube.color === 'accent' ? colors.accent : colors.playing;
+		// bands[0] is the pure edge colour, bands[1] halfway to the bg;
+		// unparseable names collapse to a single flat band.
+		const bands = gradientBands(edgeColor, colors.bg, 3);
+		const full = bands[0];
+		const dim = bands[Math.min(1, bands.length - 1)];
+
+		// Far edges write first: near halves overwrite them in the
+		// buffer, so a shared cell can keep a far half beside a near
+		// half. Rows double into the half-row grid; the endpoints' z
+		// sum orders and shades each edge (the midpoint in disguise —
+		// no temp objects).
+		const buf = makeHalfGrid(cols, rows);
+		const zsum = (e) => pts[e[0]].z + pts[e[1]].z;
+		for (const [a, b] of [...CUBE_EDGES].sort((p, q) => zsum(p) - zsum(q))) {
+			halfLine(
+				buf,
+				pts[a].x,
+				pts[a].y * 2,
+				pts[b].x,
+				pts[b].y * 2,
+				zsum([a, b]) > 0 ? full : dim,
+			);
+		}
+		emitHalfCells(grid, buf);
 	}
 
 	// Normalized bar values (0..1) from frequency bins. Bands are
@@ -483,6 +591,106 @@ export class Visualizer {
 			for (const [db, label] of Visualizer.DB_TICKS) {
 				const y = rows - Math.round(rows * 10 ** (db / 20));
 				grid.fillText(label, barW + 1, y);
+			}
+		}
+	}
+}
+
+// --- Cube wireframe ---------------------------------------------------------
+
+// Corners of the ±1 cube: 0-3 back face (z = -1), 4-7 front face (z = 1).
+const CUBE_VERTICES = [
+	[-1, -1, -1],
+	[1, -1, -1],
+	[1, 1, -1],
+	[-1, 1, -1],
+	[-1, -1, 1],
+	[1, -1, 1],
+	[1, 1, 1],
+	[-1, 1, 1],
+];
+
+// 12 edges: back ring, front ring, and the four connectors.
+const CUBE_EDGES = [
+	[0, 1],
+	[1, 2],
+	[2, 3],
+	[3, 0],
+	[4, 5],
+	[5, 6],
+	[6, 7],
+	[7, 4],
+	[0, 4],
+	[1, 5],
+	[2, 6],
+	[3, 7],
+];
+
+// --- Half-block cell grid ----------------------------------------------------
+// A half-grid is a cols × rows×2 colour-slot buffer, one top and one
+// bottom half per cell. Rasterizers (lines today, spectrum column tops
+// later) write into it; emitHalfCells turns each cell's half pair into
+// the cheapest cellgrid op. Still pure cell ops — the 2d-bitmap ban at
+// the top of this file is about the O(bitmap) rasterizer, not glyph
+// compositing; the VU dB scale already relies on fillText over cleared
+// cells.
+
+function makeHalfGrid(cols, rows) {
+	return { cols, rows, slots: new Array(cols * rows * 2).fill(null) };
+}
+
+// Bresenham over the half grid: x in cells, y in half-rows. Later calls
+// overwrite earlier slots, so callers write far first to let near
+// halves win shared cells. The bounds guard keeps rounding artefacts
+// off the grid edge.
+function halfLine(buf, x0, y0, x1, y1, color) {
+	let x = Math.round(x0);
+	let y = Math.round(y0);
+	const endX = Math.round(x1);
+	const endY = Math.round(y1);
+	const dx = Math.abs(endX - x);
+	const dy = -Math.abs(endY - y);
+	const stepX = x < endX ? 1 : -1;
+	const stepY = y < endY ? 1 : -1;
+	let err = dx + dy;
+	for (;;) {
+		if (x >= 0 && x < buf.cols && y >= 0 && y < buf.rows * 2) {
+			buf.slots[y * buf.cols + x] = color;
+		}
+		if (x === endX && y === endY) break;
+		const e2 = 2 * err;
+		if (e2 >= dy) {
+			err += dy;
+			x += stepX;
+		}
+		if (e2 <= dx) {
+			err += dx;
+			y += stepY;
+		}
+	}
+}
+
+// Emit the half grid onto the cellgrid: a fillRect for a uniform cell,
+// one block glyph over the cleared cell for a single half ('▀' top /
+// '▄' bottom — same cleared-bg reliance as the VU labels), bg fill plus
+// '▀' when the halves carry different colours. O(cells) writes.
+function emitHalfCells(ctx, buf) {
+	for (let y = 0; y < buf.rows; y++) {
+		for (let x = 0; x < buf.cols; x++) {
+			const top = buf.slots[y * 2 * buf.cols + x];
+			const bottom = buf.slots[(y * 2 + 1) * buf.cols + x];
+			if (top === null && bottom === null) continue;
+			if (top === bottom) {
+				ctx.fillStyle = top;
+				ctx.fillRect(x, y, 1, 1);
+			} else if (top === null || bottom === null) {
+				ctx.fillStyle = top === null ? bottom : top;
+				ctx.fillText(top === null ? '▄' : '▀', x, y);
+			} else {
+				ctx.fillStyle = bottom;
+				ctx.fillRect(x, y, 1, 1);
+				ctx.fillStyle = top;
+				ctx.fillText('▀', x, y);
 			}
 		}
 	}

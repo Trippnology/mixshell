@@ -13,6 +13,9 @@
 //   7. cadence: one emit per fed sub-chunk, buffer bounded
 //   8. VU: two ~half-width vertical bars, per-channel envelopes, playing
 //      at the bottom / accent at the top
+//   9. cube: one pulse + last-hit colour off the shared circles bands;
+//      edges rasterize on a half-row grid (2× vertical resolution) and
+//      emit as fills + half-block glyphs
 import assert from 'node:assert';
 import { Visualizer } from '../src/ui/visualizer.js';
 import { AudioAnalyzer } from '../src/utils/audioAnalyzer.js';
@@ -974,6 +977,238 @@ describe('visualizer pipeline', () => {
 			assert(colors.has('LinkText'), 'kick ring lost on fallback');
 			assert(colors.has('CanvasText'), 'snare ring lost on fallback');
 			assert.strictEqual(colors.size, 2, `${colors.size} colours leaked`);
+		});
+	});
+
+	describe('cube mode', () => {
+		// Same harness as circles: analyzer → visualizer on a shared
+		// controllable clock, but the visualizer runs the cube mode —
+		// the onset bands (stepBand) are shared machinery, already
+		// covered by the circles block.
+		function cubeHarness() {
+			const { analyzer, clock } = freshAnalyzer();
+			const viz = new Visualizer({ now: clock.now });
+			viz.setMode('cube');
+			analyzer.on('analysis', (d) => viz.update(d));
+			return { analyzer, viz, clock };
+		}
+
+		it('pulses and takes the accent colour on a kick hit', () => {
+			const { analyzer, viz, clock } = cubeHarness();
+			run(analyzer, () => 0, 200, clock); // settle baseline on silence
+			run(
+				analyzer,
+				(n) => 0.5 * Math.sin((2 * Math.PI * 80 * n) / SR),
+				SUB_CHUNK_MS * 3,
+				clock,
+			);
+			assert(
+				viz.cube.pulse > 0.3,
+				`cube pulse ${viz.cube.pulse.toFixed(3)} not fired`,
+			);
+			assert.strictEqual(viz.cube.color, 'accent');
+		});
+
+		it('pulses and takes the playing colour on a snare hit', () => {
+			const { analyzer, viz, clock } = cubeHarness();
+			run(analyzer, () => 0, 200, clock);
+			run(
+				analyzer,
+				(n) => 0.5 * Math.sin((2 * Math.PI * 4400 * n) / SR),
+				SUB_CHUNK_MS * 3,
+				clock,
+			);
+			assert(
+				viz.cube.pulse > 0.3,
+				`cube pulse ${viz.cube.pulse.toFixed(3)} not fired`,
+			);
+			assert.strictEqual(viz.cube.color, 'playing');
+		});
+
+		it('recolors to the most recent hit', () => {
+			const { analyzer, viz, clock } = cubeHarness();
+			run(analyzer, () => 0, 200, clock);
+			const kick = (n) => 0.5 * Math.sin((2 * Math.PI * 80 * n) / SR);
+			const snare = (n) => 0.5 * Math.sin((2 * Math.PI * 4400 * n) / SR);
+			run(analyzer, kick, SUB_CHUNK_MS * 3, clock);
+			assert.strictEqual(viz.cube.color, 'accent');
+			run(analyzer, () => 0, 150, clock); // let the kick's refractory pass
+			run(analyzer, snare, SUB_CHUNK_MS * 3, clock);
+			assert.strictEqual(viz.cube.color, 'playing');
+			run(analyzer, () => 0, 150, clock);
+			run(analyzer, kick, SUB_CHUNK_MS * 3, clock);
+			assert.strictEqual(viz.cube.color, 'accent');
+		});
+
+		it('decays the pulse between hits', () => {
+			const { analyzer, viz, clock } = cubeHarness();
+			run(analyzer, () => 0, 200, clock);
+			run(
+				analyzer,
+				(n) => 0.5 * Math.sin((2 * Math.PI * 80 * n) / SR),
+				SUB_CHUNK_MS * 3,
+				clock,
+			);
+			const fired = viz.cube.pulse;
+			assert(fired > 0.3, `cube pulse ${fired.toFixed(3)} never fired`);
+			run(analyzer, () => 0, 1000, clock);
+			assert(
+				viz.cube.pulse < fired * 0.2,
+				`pulse ${viz.cube.pulse.toFixed(3)} did not decay from ${fired.toFixed(3)}`,
+			);
+		});
+
+		it('tumbles on the analysis clock, not the draw loop', () => {
+			const { analyzer, viz, clock } = cubeHarness();
+			run(analyzer, () => 0, 200, clock);
+			const { ax, ay } = viz.cube;
+			run(analyzer, () => 0, 400, clock);
+			assert(viz.cube.ax > ax + 0.3, 'X angle did not advance');
+			assert(viz.cube.ay > ay + 0.4, 'Y angle did not advance');
+		});
+
+		// Render: mock grid, pulse and colour set directly (detection
+		// covered above). A fresh cube sits at rotation 0 — face-on; the
+		// front-face edges land on half-row boundaries, so they emit as
+		// half-block glyph cells, the diagonals as fills.
+		function drawCube(pulse, color, opts = {}) {
+			const v = new Visualizer();
+			v.setMode('cube');
+			v.cube.pulse = pulse;
+			v.cube.color = color;
+			if (opts.ax != null) v.cube.ax = opts.ax;
+			if (opts.ay != null) v.cube.ay = opts.ay;
+			const grid = mockGrid(opts.cols ?? 61, opts.rows ?? 31);
+			v.drawCubeCells(
+				grid,
+				opts.colors || {
+					accent: '#f87a52',
+					playing: '#9ece6a',
+					bg: '#101010',
+				},
+			);
+			return grid;
+		}
+
+		// Composite coverage: fills tile cells, glyphs sit on single
+		// cells — one colour per covered cell either way.
+		function cubeCells(grid) {
+			const cells = new Map();
+			for (const f of grid.fills) {
+				for (let x = f.x; x < f.x + f.w; x++) {
+					for (let y = f.y; y < f.y + f.h; y++) {
+						cells.set(`${x},${y}`, f.color);
+					}
+				}
+			}
+			for (const t of grid.texts) {
+				cells.set(`${t.x},${t.y}`, t.color);
+			}
+			return cells;
+		}
+
+		function assertInBounds(grid) {
+			for (const f of grid.fills) {
+				assert(f.x >= 0 && f.x + f.w <= grid.cols, 'x out of grid');
+				assert(f.y >= 0 && f.y + f.h <= grid.rows, 'y out of grid');
+			}
+			for (const t of grid.texts) {
+				assert(t.x >= 0 && t.x < grid.cols, 'glyph x out of grid');
+				assert(t.y >= 0 && t.y < grid.rows, 'glyph y out of grid');
+			}
+		}
+
+		it('paints in-bounds cells, centered', () => {
+			const grid = drawCube(0.8, 'accent');
+			assert(grid.fills.length + grid.texts.length > 0, 'no output');
+			assertInBounds(grid);
+			const keys = [...cubeCells(grid).keys()].map((k) =>
+				k.split(',').map(Number),
+			);
+			const midX =
+				(Math.min(...keys.map((k) => k[0])) +
+					Math.max(...keys.map((k) => k[0]))) /
+				2;
+			assert(
+				Math.abs(midX - (grid.cols - 1) / 2) <= 2,
+				`cube center x ${midX} off ${(grid.cols - 1) / 2}`,
+			);
+			const midY =
+				(Math.min(...keys.map((k) => k[1])) +
+					Math.max(...keys.map((k) => k[1]))) /
+				2;
+			assert(
+				Math.abs(midY - (grid.rows - 1) / 2) <= 2,
+				`cube center y ${midY} off ${(grid.rows - 1) / 2}`,
+			);
+		});
+
+		it('stays in-bounds while tumbling at full pulse', () => {
+			for (const [ax, ay] of [
+				[0.6, 0.9],
+				[2.1, 3.9],
+				[5.0, 0.3],
+			]) {
+				const grid = drawCube(1, 'playing', { ax, ay });
+				assert(
+					grid.fills.length + grid.texts.length > 0,
+					`no output at ax=${ax}`,
+				);
+				assertInBounds(grid);
+			}
+		});
+
+		it('uses half-block glyphs for 2× vertical resolution', () => {
+			const grid = drawCube(0.8, 'accent');
+			assert(grid.texts.length > 0, 'no glyph cells at rotation 0');
+			for (const t of grid.texts) {
+				assert(
+					t.text === '▀' || t.text === '▄',
+					`unexpected glyph "${t.text}"`,
+				);
+			}
+		});
+
+		it('colours near edges with the last hit, far edges dimmer', () => {
+			const grid = drawCube(0.8, 'accent');
+			// Near face: pure accent. Far face: halfway to bg #101010.
+			// Glyph cells sit on cleared cells — no bg rects in the set.
+			assert.deepStrictEqual(
+				new Set(cubeCells(grid).values()),
+				new Set(['#f87a52', '#844531']),
+			);
+		});
+
+		it('renders the playing colour after a snare hit', () => {
+			const grid = drawCube(0.8, 'playing');
+			assert.deepStrictEqual(
+				new Set(cubeCells(grid).values()),
+				new Set(['#9ece6a', '#576f3d']),
+			);
+		});
+
+		it('idles as a small cube, never empty', () => {
+			const grid = drawCube(0, 'accent');
+			assert(cubeCells(grid).size > 0, 'idle draw empty');
+		});
+
+		it('degrades to a flat edge colour on system colour names', () => {
+			const grid = drawCube(0.8, 'accent', {
+				colors: {
+					accent: 'LinkText',
+					playing: 'CanvasText',
+					bg: 'Canvas',
+				},
+			});
+			const colors = new Set(cubeCells(grid).values());
+			assert.strictEqual(colors.size, 1, `${colors.size} colours leaked`);
+			assert(colors.has('LinkText'), 'accent lost on fallback');
+		});
+
+		it('draws nothing below the 5-cell minimum', () => {
+			const grid = drawCube(0.8, 'accent', { cols: 4, rows: 4 });
+			assert.strictEqual(grid.fills.length, 0);
+			assert.strictEqual(grid.texts.length, 0);
 		});
 	});
 

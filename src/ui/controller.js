@@ -797,13 +797,11 @@ export function init(term, app, attachReady) {
 
 	// Map config onto the viz stack: which modes need the spectrum, and the
 	// render-detail bar cap for the current quality level. Future modes opt
-	// into the spectrum by editing the mode check here; the analyzer stays
+	// into the spectrum by editing the mode list here; the analyzer stays
 	// mode-agnostic.
 	function syncVizNeeds() {
 		analyzer.setSpectrumEnabled(
-			vizMode() === 'bars' ||
-				vizMode() === 'waveform' ||
-				vizMode() === 'circles',
+			['bars', 'waveform', 'circles', 'cube'].includes(vizMode()),
 		);
 		const quality = config.get('visualizerQuality');
 		visualizer.setMaxBars(VIZ_BARS[quality] || VIZ_BARS.medium);

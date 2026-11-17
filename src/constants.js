@@ -107,7 +107,7 @@ export const DEFAULT_CONFIG = {
 	// `hw:CARD=x,DEV=n` / `pulse:<sink>`), null = system default.
 	// MIXSHELL_AUDIO_DEVICE overrides (Player resolves both).
 	audioDevice: null,
-	visualizerMode: 'albumart', // vu, bars, waveform, circles, albumart
+	visualizerMode: 'albumart', // vu, bars, waveform, circles, cube, albumart
 	// Album art style: 'blocks' drawImage's the bitmap onto the art
 	// canvas's plain 2d context — the engine ships that bitmap as a kitty
 	// graphics image on kitty/Ghostty and rasterizes it to half blocks

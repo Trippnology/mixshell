@@ -531,6 +531,32 @@ height) sits in the 5-cell centre gap (`DB_GAP` — sized for the 3-cell
 `-10`/`-20` labels), drawn with cellgrid `fillText`, skipped under 10
 rows; the tick rows use the same `rows − round(level·rows)` math as the
 bar tops; no track/background columns — bars only, on the cleared canvas.
+The cube (one wireframe, square box branch shared with circles/VU)
+tumbles on two analysis-clock angles (rotation is stepped in `update()`
+from the analyzer's dtSec, so it never stalls between draws and stays
+draw-FPS independent); its half-edge scales with a single pulse level
+fed by _both_ circles onset bands — any hit lifts the pulse to the hit's
+strength (τ = 0.3s release), and the most recent hit's band picks the
+edge colour (kick → accent, snare → playing). `drawCubeCells` rotates
+the ±1 corners (X then Y), perspective-divides at FOV 4 (> √3, so the
+divide stays finite), and budgets the half-edge at maxR/2 — the widest
+projected corner reach is ~1.92 half-edges at FOV 4 (magnification peaks
+with the corner just off-axis), so every rotation stays on-grid; the row
+span divides by the cell ratio like the rings so faces read square.
+Edges rasterize far-to-near into a half-row buffer (`makeHalfGrid` +
+`halfLine`, Bresenham in half-row space, bounds-guarded; later writes
+win slots, so a shared cell can keep a far half beside a near half) and
+`emitHalfCells` turns each cell's half pair into the cheapest cellgrid
+op — `fillRect` for a uniform cell, a `▀`/`▄` glyph over the cleared
+cell for a single half (the VU dB scale relies on the same cleared-bg
+behind glyphs), bg fill + `▀` when the halves differ. That is 2×
+vertical resolution at O(cells) writes, still pure cell ops — the
+2d-bitmap ban (invariant 1) is about the O(bitmap) rasterizer, not
+glyph compositing. Far edges dim halfway to the theme bg for a depth
+cue, and unparseable system colour names collapse the palette to one
+flat band. The half-grid + emitter are the entry point if bars/waveform
+ever want half-block tops: write column heights into the same buffer,
+emit with the same function.
 Future viz modes: add a renderer + a line in the controller's
 `syncVizNeeds()`.
 
