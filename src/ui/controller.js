@@ -22,6 +22,7 @@ import { createListView } from './listView.js';
 import { createOnboarding } from './onboarding.js';
 import { createPlaylistPanel } from './playlistPanel.js';
 import { createSettingsPanel } from './settingsPanel.js';
+import { createSplash } from './splash.js';
 import { Visualizer } from './visualizer.js';
 
 export function init(term, app, attachReady) {
@@ -47,6 +48,7 @@ export function init(term, app, attachReady) {
 		vizCanvas: $('#vizCanvas'),
 		trackMeta: $('#trackMeta'),
 		noTrack: $('#noTrack'),
+		splash: $('#splashCanvas'),
 		browserPath: $('#browserPath'),
 		browserList: $('#browserList'),
 		playlistInfo: $('#playlistInfo'),
@@ -120,6 +122,9 @@ export function init(term, app, attachReady) {
 		visualizer,
 		log,
 	});
+	// Idle letter field (issues/049): shown by renderMain while nothing is
+	// playing, hidden the moment a track loads or resumes.
+	const splash = createSplash({ els, win, document });
 
 	function log(message) {
 		state.debugMessages.push({ timestamp: new Date(), message });
@@ -512,6 +517,7 @@ export function init(term, app, attachReady) {
 		);
 		artPane.setCellRatio(ratio, px);
 		visualizer.setCellRatio(ratio);
+		splash.setCellRatio(ratio);
 		if (state.activeTab === SCREENS.MAIN) renderMain();
 	}
 
@@ -538,6 +544,9 @@ export function init(term, app, attachReady) {
 	// resizes with the terminal.
 	function render() {
 		renderStatus();
+		// Leaving the Main tab stops the splash (its rAF loop and mouse
+		// listeners only run while the field is on screen).
+		if (state.activeTab !== SCREENS.MAIN) splash.hide();
 		switch (state.activeTab) {
 			case SCREENS.MAIN:
 				renderMain();
@@ -656,8 +665,19 @@ export function init(term, app, attachReady) {
 		const mode = vizMode();
 		const playing = player.isPlaying && !player.isPaused;
 
-		els.trackMeta.classList.toggle('hidden', !state.currentSong);
-		els.noTrack.classList.toggle('hidden', Boolean(state.currentSong));
+		// Idle splash (issues/049): the letter field stands in for the art
+		// box when nothing is loaded or playback stopped; a paused track
+		// keeps its art and meta.
+		const idle = !player.isPlaying && !player.isPaused;
+		els.noTrack.classList.toggle('hidden', !idle);
+		els.trackMeta.classList.toggle('hidden', idle || !state.currentSong);
+
+		if (idle) {
+			artPane.hide();
+			splash.show();
+			return;
+		}
+		splash.hide();
 
 		if (state.currentSong) {
 			// Column-major: first half fills column 1, second half column 2.
@@ -891,6 +911,7 @@ export function init(term, app, attachReady) {
 	function quit() {
 		stopVisualizer();
 		artPane.hide();
+		splash.hide();
 		state.currentSong?.artBitmap?.close?.();
 		// Snapshot the session before tearing the engine down — the stored
 		// position is the engine's byte counter (issues/027).

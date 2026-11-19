@@ -325,6 +325,14 @@ kbd {
 	margin: 1px 0;
 }
 
+/* Idle splash (issues/049): sized inline by splash.js — no wrapper,
+ * border or padding — so the cellgrid equals the width/height budget. */
+.splash {
+	display: block;
+	color: var(--muted);
+	user-select: none;
+}
+
 /* Utilities */
 .hidden {
 	display: none;

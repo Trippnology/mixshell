@@ -516,6 +516,25 @@ terminal resize. Both refits share the window budgets
 (`artAvailW`/`boxRows`); `renderArt` nulls `vizKey` after resizing the
 wrapper or the next `drawViz` would keep the art-sized box.
 
+### Idle splash (`src/ui/splash.js`, issues/049)
+
+While nothing is playing (startup, or after stop — a paused track keeps
+its art) `renderMain` hides the art box and shows `#splashCanvas`, a
+cellgrid letter field modeled on the canvas behind opencode.ai/font's
+wordmark: random letters cut from the wordmark ("mixshel") fill the grid
+(seeded per cell by a sin hash, so refits keep surviving letters), the
+centre row spells "mixshell" locked at ink, and a mouse-driven energy
+field flips letters through the cycle and climbs a faint → ink → accent →
+inverted ladder, with ripples off moves/clicks and a pointer halo. One
+plain terminal character per cell — same sanctioned animation path as the
+viz, never 2d fills or kitty pixels. Mouse frames emit only dirty cells
+(per-cell diff), and the rAF loop runs only while the pointer or ripples
+are live; the `mousemove`/`mouseleave`/`click` listeners attach only
+while the splash is visible, which is also what keeps termdom's mode-1003
+hover reporting off during playback. The grid re-fit polls for the
+cellgrid's delayed cols/rows re-derivation like `renderArt`, keyed on
+window size + cell ratio + theme colors so a theme switch repaints.
+
 ### Visualizer modes
 
 `src/ui/visualizer.js` renders the modes. VU (stereo level meter) is the
