@@ -43,19 +43,21 @@ Init order in `src/index.js` (strict):
 5. **Library** — SQLite via better-sqlite3, `~/mixshell/library.db`
 6. **UI** — needs all above
 7. **MPRIS** — fire-and-forget after UI; every failure path logs one debug line and returns null
+8. **Media keys** — macOS helper, same contract, opt-in via `mediaKeys`
 
 All components are EventEmitters; wiring is event-driven.
 
-| Component | File                                               | Role                                                                                                                                                   |
-| --------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| Player    | `src/components/player.js`                         | Facade over pluggable audio engine (`src/engines/`, config `audioEngine`); device resolve/probe/fallback; mute; volume                                 |
-| Engines   | `src/engines/ffmpeg.js`, `webaudio.js`, `index.js` | ffmpeg→speaker (default); Web Audio alternative. Factory per config                                                                                    |
-| Playlist  | `src/components/playlist.js`                       | Queue, shuffle/repeat; load via `loadTracks` (open-not-merge)                                                                                          |
-| Browser   | `src/components/browser.js`                        | Dir navigation + `collectAudioFiles` recursive add-all                                                                                                 |
-| Library   | `src/components/library.js`                        | Scan, play log, favourites, durations, group/sort queries                                                                                              |
-| MPRIS     | `src/components/mpris.js`                          | MPRIS2 D-Bus (optional `dbus-next`)                                                                                                                    |
-| UI        | `src/ui/`                                          | `app.js` bootstrap → `controller.js` orchestrator; panels per tab (`listView`, `artPane`, `libraryPanel`, `settingsPanel`, `playlistPanel`, `subtabs`) |
-| Config    | `src/components/config.js`                         | JSON settings incl. `settingsViews` getter driving settings screens                                                                                    |
+| Component  | File                                               | Role                                                                                                                                                   |
+| ---------- | -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Player     | `src/components/player.js`                         | Facade over pluggable audio engine (`src/engines/`, config `audioEngine`); device resolve/probe/fallback; mute; volume                                 |
+| Engines    | `src/engines/ffmpeg.js`, `webaudio.js`, `index.js` | ffmpeg→speaker (default); Web Audio alternative. Factory per config                                                                                    |
+| Playlist   | `src/components/playlist.js`                       | Queue, shuffle/repeat; load via `loadTracks` (open-not-merge)                                                                                          |
+| Browser    | `src/components/browser.js`                        | Dir navigation + `collectAudioFiles` recursive add-all                                                                                                 |
+| Library    | `src/components/library.js`                        | Scan, play log, favourites, durations, group/sort queries                                                                                              |
+| MPRIS      | `src/components/mpris.js`                          | MPRIS2 D-Bus (optional `dbus-next`)                                                                                                                    |
+| Media keys | `src/components/mediakeys.js`                      | macOS media keys + Now Playing via an `osascript` JXA helper (`src/mediakeys/`); opt-in `mediaKeys`                                                    |
+| UI         | `src/ui/`                                          | `app.js` bootstrap → `controller.js` orchestrator; panels per tab (`listView`, `artPane`, `libraryPanel`, `settingsPanel`, `playlistPanel`, `subtabs`) |
+| Config     | `src/components/config.js`                         | JSON settings incl. `settingsViews` getter driving settings screens                                                                                    |
 
 Key map lives in `src/constants.js`; themes/shortcuts/viz constants in `src/ui/constants.js`.
 
@@ -75,7 +77,7 @@ DEVELOPMENT.md.
 
 ## Dependencies
 
-`@b9g/termdom` (TUI), `@ffmpeg-installer/ffmpeg` + `speaker` (default audio), `better-sqlite3` (library), `commander` (CLI), `fft.js` (FFT), `music-metadata` + `id3js` (tags), optional: `dbus-next` (MPRIS), `node-web-audio-api` (webaudio engine).
+`@b9g/termdom` (TUI), `@ffmpeg-installer/ffmpeg` + `speaker` (default audio), `better-sqlite3` (library), `commander` (CLI), `fft.js` (FFT), `music-metadata` + `id3js` (tags), optional: `dbus-next` (MPRIS), `node-web-audio-api` (webaudio engine). macOS media keys need no package (in-box `osascript`).
 
 ## Conventions
 

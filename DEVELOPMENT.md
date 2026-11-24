@@ -34,8 +34,9 @@ User state lives in one directory, `~/mixshell/` (`config.json`,
 `library.db`). Relocate with the `MIXSHELL_DIR` environment variable.
 
 Debug logging: pass `--debug-log-path <file>` — `DBG()` (in
-`src/utils/debug.js`) appends to it. Most failure paths (MPRIS, device
-enumeration, engine fallback) log exactly one debug line. The debug tab in
+`src/utils/debug.js`) appends to it. Most failure paths (MPRIS, media
+keys, device enumeration, engine fallback) log exactly one debug line.
+The debug tab in
 the UI is likewise developer tooling, hidden behind the `--debug` flag
 (footer tab range becomes `1-5` without it).
 
@@ -53,6 +54,8 @@ pass fakes:
 - `audioDevices` / `durationProbe` / `Player` inject `run` (child-process
   exec) and `platform`
 - audio engines inject `now` (wall clock, for sink-lead EMA tests)
+- `Config` injects `platform` (OS-dependent settings rows);
+  `startMediaKeys` injects `spawn`, `platform` and `readyTimeoutMs`
 
 Keep the pattern for new components: anything a test can't otherwise
 control (fs paths, process spawns, time) should be a constructor option.
@@ -229,6 +232,68 @@ on `bus._connection` before `disconnect()` or the daemon's name-release
 traffic hits a closed stream (async uncaught throw) — recheck on dbus-next
 upgrade. Every failure path (non-Linux, missing `dbus-next`, no session
 bus, name taken) logs one debug line and returns null.
+
+### Media keys (`src/components/mediakeys.js`)
+
+The macOS counterpart to MPRIS (issues/048), with the same contract:
+opt-in (`mediaKeys` setting), fire-and-forget right after the MPRIS call
+in `src/index.js`, and every failure path (disabled, non-darwin, no
+`osascript`, helper crash or timeout before `ready`) logs one debug line
+and returns null. `buildState()` (pure, exported) maps the player onto the
+helper's state line through MPRIS's `buildMetadata()`, so Now Playing and
+`playerctl` always show the same title/artist/album/duration. Linux keeps
+using MPRIS; Windows has no helper yet.
+
+The platform piece is a **helper process**, not a native module:
+`src/mediakeys/macos-nowplaying.js` is a JavaScript for Automation (JXA)
+script run by the in-box `/usr/bin/osascript -l JavaScript`. No npm
+package, no compiler, and a helper crash can't take MixShell down. The
+protocol is one JSON object per line over the child's stdio. Parent →
+helper: `state` (full snapshot on play/pause/resume/stop/metadataUpdate/
+seek and on every 1 Hz `timeUpdate` — Now Playing advances its own scrubber
+from the playback rate, the ticks only correct drift). Helper → parent:
+`ready`, `command` (play/pause/toggle/stop/next/previous) and `seek`
+(absolute seconds). MixShell never closes the helper by hand: process exit
+closes the pipe, and the helper sees EOF, clears the card and exits.
+`close()` (for tests) drops the player listeners and ends stdin, killing
+the helper after 2 s if it is still there.
+
+JXA notes — the bridge is the tricky part, so keep these invariants:
+
+- No blocks. Commands are bound with `addTargetAction(target, 'sel:')`
+  onto an `ObjC.registerSubclass` class; stdin is read with
+  `NSFileHandle.readInBackgroundAndNotify` plus an `NSNotificationCenter`
+  observer selector.
+- `NSApplication.sharedApplication` must exist and get activation policy
+  `2` (Prohibited — no Dock icon), or macOS routes media keys to another
+  app.
+- `MPNowPlayingInfoCenter` is the public API (not private `MediaRemote`).
+  The info dict needs a playback rate (1 playing, 0 otherwise) or the
+  Control Center scrubber never advances, and `setPlaybackState` follows
+  every `setNowPlayingInfo`.
+- Info-dict keys are the framework's own `$` constants
+  (`$.MPMediaItemPropertyTitle`, …) used as-is. Their exported strings are
+  easy to get wrong and a wrong key fails silently, so there are no
+  hand-typed fallbacks; a missing constant kills the helper into the
+  one-debug-line path. Same reason there are no per-version guards: every
+  `MPRemoteCommandCenter` command the script touches exists since macOS
+  10.13, older than Node 22's floor (10.15).
+- In JXA, zero-argument methods are property accesses
+  (`$.NSData.data`, `fh.readInBackgroundAndNotify`) and `long`s arrive as
+  strings — hence `Number(...)` around lengths and ranges.
+- Inbound lines are split on newline *bytes* (`NSData.rangeOfData…`)
+  before UTF-8 decoding, so a chunk boundary inside a codepoint can't
+  corrupt a title.
+- The script ends with `main();` returning undefined so `osascript`
+  prints nothing of its own to stdout.
+
+`test/macos-nowplaying.test.js` runs the helper's source in `node:vm`
+against a fake ObjC bridge. That catches typos and protocol bugs, **not**
+bridge semantics — a fake must give every object an `isNil()` and return
+objects (not functions) for zero-arg methods, or the script's own
+`try/catch` swallows the resulting `TypeError` and the test fails in a
+confusing place. Real bridge behaviour still needs a Mac; the helper has
+not been run on one.
 
 ### UI (`src/ui/`)
 

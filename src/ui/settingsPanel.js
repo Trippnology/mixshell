@@ -272,6 +272,15 @@ export function createSettingsPanel({
 				showMessage(`Playlist Save Format: ${v}`);
 				break;
 			}
+			case 'media_keys': {
+				// The helper starts once at boot (issues/048), so the new value
+				// only takes effect on the next start.
+				const enabled = !config.get('mediaKeys');
+				config.set('mediaKeys', enabled);
+				config.save();
+				showMessage(`Media Keys: ${enabled ? 'ON' : 'OFF'} (next start)`);
+				break;
+			}
 			case 'albumart_style': {
 				const v = config.cycle('albumArtStyle', ART_STYLES);
 				onArtStyleChanged();

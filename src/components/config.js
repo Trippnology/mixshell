@@ -4,8 +4,10 @@ import { CONFIG_FILE, DEFAULT_CONFIG, SMOOTHING_LABELS } from '../constants.js';
 import { friendlyDeviceName } from '../utils/audioDevices.js';
 
 export class Config {
-	constructor() {
+	constructor({ platform = process.platform } = {}) {
 		this.data = { ...DEFAULT_CONFIG };
+		// Injectable for the settings rows that depend on the OS (issues/048).
+		this.platform = platform;
 		// True when load() created the file fresh — the first-run gate
 		// (issues/041) keys on this, not merely on the onboarded flag, so
 		// legacy installs that already have a config.json are never nagged.
@@ -93,6 +95,16 @@ export class Config {
 						'playlist_save_format',
 						`Playlist Save Format: ${this.get('playlistSaveFormat')}`,
 					],
+					// Only where a helper is bundled (issues/048); Linux media
+					// keys ride MPRIS and need no setting.
+					...(this.platform === 'darwin'
+						? [
+								[
+									'media_keys',
+									`Media Keys: ${this.get('mediaKeys') ? 'ON' : 'OFF'}`,
+								],
+							]
+						: []),
 				],
 			},
 			{

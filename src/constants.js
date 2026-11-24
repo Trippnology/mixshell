@@ -129,6 +129,11 @@ export const DEFAULT_CONFIG = {
 
 	// Playlist export container (issues/028): 'm3u' | 'pls'.
 	playlistSaveFormat: 'm3u',
+
+	// Media keys + Now Playing on macOS (issues/048): opt-in while the
+	// bundled helper awaits validation on real hardware. Linux is served
+	// by MPRIS regardless; Windows has no helper yet.
+	mediaKeys: false,
 };
 
 // Luminance ramps, dark to bright, for the charset art modes. Block

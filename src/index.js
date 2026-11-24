@@ -6,6 +6,7 @@ import { Command } from 'commander';
 import { Browser } from './components/browser.js';
 import { Config } from './components/config.js';
 import { Library } from './components/library.js';
+import { startMediaKeys } from './components/mediakeys.js';
 import { startMpris } from './components/mpris.js';
 import { Player } from './components/player.js';
 import { Playlist } from './components/playlist.js';
@@ -112,6 +113,17 @@ listOutputDevices();
 startMpris({ player, playlist, quit: shutdown }).catch((error) =>
 	DBG(`mpris failed: ${error?.message ?? error}`),
 );
+
+// Media keys on macOS (issues/048): same contract as MPRIS — opt-in via the
+// `mediaKeys` setting, fire-and-forget, and every failure path inside
+// startMediaKeys degrades to a null handle with one debug line. The helper
+// is a child process; process exit closes its stdin pipe and it exits on
+// the EOF.
+startMediaKeys({
+	player,
+	playlist,
+	enabled: config.get('mediaKeys') === true,
+}).catch((error) => DBG(`mediakeys failed: ${error?.message ?? error}`));
 
 // Scan the configured library directories on start if asked to
 if (config.get('libraryScanOnStart') && library.isConfigured()) {

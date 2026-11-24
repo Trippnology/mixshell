@@ -65,7 +65,9 @@ package didn't install), the current track is skipped with an error
 message and playback carries on — switch back to `ffmpeg` and nothing
 else changes.
 
-## Media keys and desktop remote control (Linux)
+## Media keys and desktop remote control
+
+### Linux
 
 On a Linux desktop your keyboard's media keys (play/pause, next,
 previous), `playerctl`, and desktop tray controls work while MixShell is
@@ -82,10 +84,27 @@ This uses the optional `dbus-next` package, which normally installs
 automatically. If it's missing — or you're on a headless machine —
 MixShell simply runs without it. Nothing else changes.
 
-Media keys on Windows and macOS aren't supported yet — we don't have
-access to those platforms, so we'd especially welcome pull requests
-implementing them (the APIs to target are SMTC on Windows and MediaRemote
-on macOS).
+### macOS
+
+Your keyboard's media keys and the Control Center playback controls
+drive MixShell while it runs, and Now Playing shows the current track.
+
+It's off by default. Switch it on in **Settings → General → Media Keys**
+(or set `"mediaKeys": true` in `~/mixshell/config.json`) and restart
+MixShell. The setting only appears on macOS; elsewhere the
+`"mediaKeys": false` line in `config.json` does nothing.
+
+There's nothing to install — no npm package and no compiler. MixShell
+runs a small built-in helper through macOS's own `osascript`. If the
+helper can't start, MixShell logs one debug line and runs as usual.
+
+This was written without access to a Mac and is untested on real
+hardware. Reports from macOS users — working or not — are very welcome.
+
+### Windows
+
+Not supported yet. The API to target is SMTC (System Media Transport
+Controls); pull requests welcome.
 
 ## Where MixShell keeps its data
 
