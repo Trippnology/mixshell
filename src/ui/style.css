@@ -354,6 +354,7 @@ kbd {
 
 .toast-msg {
 	border: 1px solid var(--border);
+	border-radius: 3px;
 	background-color: var(--bg);
 	color: var(--fg);
 	padding: 0 2ch;
