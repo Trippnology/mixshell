@@ -574,7 +574,7 @@ snug to the art. Art smaller than the box is letterboxed centered, never
 stretched; the viz wrapper is sized to the bars, not the bars to the
 wrapper: `fitVizBox()` picks `numBars` (quality cap vs the 2-cell bar +
 1-cell gap stride that fits the width budget) and sets width `3n-1+4` so
-`drawBarsCells` divides the grid into identical-width bars (Bresenham
+`bars.js` divides the grid into identical-width bars (Bresenham
 placement: 1-cell gaps, widths ±1 whenever cols isn't a fit), with
 `maxBars` in the refit key so quality changes resize the box without a
 terminal resize. Both refits share the window budgets
@@ -649,7 +649,7 @@ at each edge; even counts stop short of the top). Empty bins blank.
 #### VU
 
 Stereo vertical level meter, first in the cycle after album art, on a
-square canvas (`fitVizBox`'s square branch, shared with circles and the
+square canvas (the registry's `box: 'square'`, shared with circles and the
 cube). Two bars ~50% width each read the analyzer's per-channel envelopes
 raw and absolute (VU-reference gain ×5 lives in the analyzer — no
 auto-gain, which would read maxed at every steady volume); missing
@@ -669,9 +669,9 @@ keep per-cell emit cost at bars-mode levels. Do not reintroduce per-cell
 VU rendering — the regression test "stays off the half-block pipeline"
 locks it.
 
-A dB scale (0/-3/-6/-10/-20, `Visualizer.DB_TICKS`, tick d at level
-10^(d/20) of the height) sits in the 5-cell centre gap (`gap = 5` in
-`vu.js`, sized for the 3-cell `-10`/`-20` labels), drawn with cellgrid
+A dB scale (0/-3/-6/-10/-20, `DB_TICKS` in `vu.js`, tick d at level
+10^(d/20) of the height) sits in the centre gap (widest label length
+plus two margin cells, so 5 cells for `-10`/`-20`), drawn with cellgrid
 `fillText`, skipped under 10 rows — behind that gate ticks stay
 on-canvas and distinct (min spacing 1.85 rows). Tick rows use the same
 `rows − round(level·rows)` math as the bar tops; no track/background
@@ -714,7 +714,7 @@ analyzer's dtSec, so it never stalls between draws and stays draw-FPS
 independent). Its half-edge scales with a single pulse level fed by
 _both_ circles onset bands — any hit lifts the pulse to the hit's
 strength (τ = 0.3s release), and the most recent hit's band picks the
-edge colour (kick → accent, snare → playing). `drawCubeCells` rotates
+edge colour (kick → accent, snare → playing). `cube.js` rotates
 the ±1 corners (X then Y), perspective-divides at FOV 4 (> √3, so the
 divide stays finite), and budgets the half-edge at maxR/2 — the widest
 projected corner reach is ~1.92 half-edges at FOV 4 (magnification peaks
@@ -741,11 +741,12 @@ parses hex/rgb() theme values, builds gradients and ring fades, and
 provides the one band lookup that collapses unparseable system colour
 names to a single band for all five renderers.
 
-Adding a mode touches every registration point: `VIZ_MODES`
+Adding a mode touches three registration points: `VIZ_MODES`
 (`ui/constants.js`), the `visualizerMode` config default
-(`src/constants.js`), `syncVizNeeds()`'s spectrum list
-(`ui/controller.js`), `fitVizBox()`'s square branch (`ui/artPane.js`),
-and the `update()`/`drawCells()` dispatch in the visualizer facade.
+(`src/constants.js`), and one `MODES` entry in
+`src/ui/visualizer/index.js` (`needsSpectrum`, `box`, `update`, `draw`).
+`MODES` drives the dispatch, spectrum need and box shape — no per-mode
+branches remain in the controller, art pane or facade.
 
 ### Audio analysis (`src/utils/audioAnalyzer.js`)
 
@@ -764,10 +765,12 @@ setting read sluggish once the position-addressed tap (issues/034) started
 delivering smooth cadence; before that, starve gaps hit the 0.5s dtSec
 clamp and bars snapped per burst, which masked the slow ballistics.
 `setSpectrumEnabled(false)` skips the FFT for amplitude-only modes (VU) —
-the controller's `syncVizNeeds()` flips it per mode; the analyzer never
-knows mode names. `readSamples()` also returns per-channel sums of squares
-and the payload carries `amplitudeL`/`amplitudeR` (same ballistics as the
-mono envelope) for the VU meter.
+the controller's `syncVizNeeds()` flips it from the active mode's
+`needsSpectrum` flag; the analyzer never knows mode names. `readSamples()`
+also returns per-channel sums of squares. The `analysis` payload carries
+`frequencyBins`, `amplitude`, `amplitudeL`/`amplitudeR` (same ballistics
+as the mono envelope) and `sampleRate` (Hz, default 44100), which the
+onset bands use to map Hz → bins at any fftSize.
 
 ## ALSA
 

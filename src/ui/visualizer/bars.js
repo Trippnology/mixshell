@@ -31,7 +31,6 @@ export const bars = {
 		const barCells = cols - gaps;
 		const maxRows = rows - 1;
 
-		// Half-row heights, not whole rows.
 		const halfRows = rows * 2;
 		const heights = bandValues(frequencyBins, numBars).map((v) =>
 			Math.round(v * maxRows * 2),

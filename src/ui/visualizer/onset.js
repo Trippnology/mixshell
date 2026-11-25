@@ -27,9 +27,8 @@ export function freshBand(decayTau, noiseFloor, fluxFloor) {
 }
 
 // Kick ≈ 40-160Hz (tonal → band peak), snare ≈ 1.5-6kHz (broadband,
-// bins ~25× tinier → band mean). onsetBandEdges maps Hz with the
-// payload's real sampleRate, so the range holds at every fftSize.
-// stepBand turns those energies into flux-gated, amplitude-locked hits.
+// bins ~25× tinier → band mean). stepBand turns those energies into
+// flux-gated, amplitude-locked hits.
 export function updateCircles(viz, frequencyBins, now, sampleRate) {
 	const bins = frequencyBins;
 	const n = bins.length;

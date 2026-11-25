@@ -2,8 +2,7 @@ import { bars } from './bars.js';
 import { circles } from './circles.js';
 import { cube } from './cube.js';
 import { freshBand } from './onset.js';
-import { bandValues } from './spectrum.js';
-import { DB_TICKS, vu } from './vu.js';
+import { vu } from './vu.js';
 import { waveform } from './waveform.js';
 
 // Cellgrid-only rule and half-grid helpers live in ./grid.js; modes never
@@ -15,11 +14,9 @@ import { waveform } from './waveform.js';
 export const MODES = { bars, waveform, vu, circles, cube };
 
 export class Visualizer {
-	static DB_TICKS = DB_TICKS;
-
 	// Injectable clock for pulse decay tests.
 	constructor({ now = () => performance.now() } = {}) {
-		this.mode = 'bars'; // vu, bars, waveform, circles, cube, albumart
+		this.mode = 'bars';
 		this.data = { frequencyBins: [], amplitude: 0 };
 		// Render-detail cap; 0 = uncapped (standard stride).
 		this.maxBars = 0;
@@ -52,10 +49,6 @@ export class Visualizer {
 		this.cellRatio = ratio;
 	}
 
-	/**
-	 * Step onset state from one analysis frame.
-	 * @param {{frequencyBins: number[], sampleRate?: number, amplitude?: number, amplitudeL?: number, amplitudeR?: number}} data
-	 */
 	update(data) {
 		this.data = data;
 		MODES[this.mode]?.update?.(data, this, this._now());
@@ -68,29 +61,5 @@ export class Visualizer {
 	drawCells(grid, colors) {
 		grid.clearRect(0, 0, grid.cols, grid.rows);
 		MODES[this.mode]?.draw?.(grid, colors, this);
-	}
-
-	barValues(frequencyBins, numBars) {
-		return bandValues(frequencyBins, numBars);
-	}
-
-	drawBarsCells(grid, colors) {
-		bars.draw(grid, colors, this);
-	}
-
-	drawWaveformCells(grid, colors) {
-		waveform.draw(grid, colors, this);
-	}
-
-	drawVUCells(grid, colors) {
-		vu.draw(grid, colors, this);
-	}
-
-	drawCirclesCells(grid, colors) {
-		circles.draw(grid, colors, this);
-	}
-
-	drawCubeCells(grid, colors) {
-		cube.draw(grid, colors, this);
 	}
 }

@@ -100,7 +100,7 @@ export function createArtPane({ els, win, document, config, visualizer, log }) {
 	// Refit the wrapper for the visualizer: the box is sized to the bars,
 	// not the bars to the box. numBars = the bar count (quality cap vs the
 	// standard 2-cell bar + 1-cell gap stride) that fits the width budget,
-	// then cols = 3n-1 exactly — drawBarsCells splits the leftover evenly,
+	// then cols = 3n-1 exactly — bars.js splits the leftover evenly,
 	// so every bar renders the same width instead of a 2/3-cell mix. The
 	// wrapper must be its own width budget (cols+4) so grid.cols lands on
 	// 3n-1; the panel centers the box in the leftover width. Height stays

@@ -20,7 +20,7 @@ import assert from 'node:assert';
 import { VIZ_MODES } from '../src/ui/constants.js';
 import { MODES, Visualizer } from '../src/ui/visualizer/index.js';
 import { onsetBandEdges } from '../src/ui/visualizer/onset.js';
-import { bandEdges } from '../src/ui/visualizer/spectrum.js';
+import { bandEdges, bandValues } from '../src/ui/visualizer/spectrum.js';
 import { AudioAnalyzer } from '../src/utils/audioAnalyzer.js';
 
 const SR = 44100;
@@ -154,23 +154,15 @@ function assertInBounds(grid) {
 }
 
 describe('mode registry', () => {
-	it('covers every VIZ_MODES entry except albumart', () => {
-		for (const mode of VIZ_MODES) {
-			if (mode === 'albumart') continue;
-			assert.ok(MODES[mode], `missing mode module: ${mode}`);
-		}
-	});
-
-	it('has no mode module outside VIZ_MODES', () => {
-		for (const mode of Object.keys(MODES)) {
-			assert.ok(VIZ_MODES.includes(mode), `unregistered mode: ${mode}`);
-		}
+	it('mirrors VIZ_MODES minus albumart', () => {
+		assert.deepStrictEqual(
+			Object.keys(MODES).sort(),
+			VIZ_MODES.filter((mode) => mode !== 'albumart').sort(),
+		);
 	});
 });
 
 describe('visualizer pipeline', () => {
-	const viz = new Visualizer();
-
 	describe('band distinctness', () => {
 		const edges = bandEdges(NUM_BARS, FFT / 2);
 		const widths = [];
@@ -196,7 +188,7 @@ describe('visualizer pipeline', () => {
 					700,
 					clock,
 				);
-				const values = viz.barValues(last.frequencyBins, NUM_BARS);
+				const values = bandValues(last.frequencyBins, NUM_BARS);
 				const max = Math.max(...values);
 				// A pure on-bin tone leaks into adjacent bars through the Hann
 				// main lobe; the band's own bar must still read as a peak.
@@ -219,18 +211,16 @@ describe('visualizer pipeline', () => {
 				const perBin = rate / FFT;
 				const hz = (bin) => bin * perBin;
 				const label = `${rate}Hz`;
-				assert(
-					Math.abs(hz(kickHi) - 160) <= perBin,
-					`${label}: kick top ${hz(kickHi).toFixed(1)}Hz`,
-				);
-				assert(
-					Math.abs(hz(snareLo) - 1500) <= perBin,
-					`${label}: snare bottom ${hz(snareLo).toFixed(1)}Hz`,
-				);
-				assert(
-					Math.abs(hz(snareHi) - 6000) <= perBin,
-					`${label}: snare top ${hz(snareHi).toFixed(1)}Hz`,
-				);
+				for (const [bin, want] of [
+					[kickHi, 160],
+					[snareLo, 1500],
+					[snareHi, 6000],
+				]) {
+					assert(
+						Math.abs(hz(bin) - want) <= perBin,
+						`${label}: ${hz(bin).toFixed(1)}Hz vs ${want}Hz`,
+					);
+				}
 			}
 		});
 
@@ -246,7 +236,7 @@ describe('visualizer pipeline', () => {
 		it('pushes bars to ≥ 70% without pinning', () => {
 			const { analyzer, clock } = freshAnalyzer();
 			const last = run(analyzer, noise(1.0), 700, clock);
-			const values = viz.barValues(last.frequencyBins, NUM_BARS);
+			const values = bandValues(last.frequencyBins, NUM_BARS);
 			const max = Math.max(...values);
 			const pinned = values.filter((v) => v >= 0.999).length;
 			assert(
@@ -270,7 +260,7 @@ describe('visualizer pipeline', () => {
 				SUB_CHUNK_MS * 2,
 				clock,
 			);
-			const values = viz.barValues(last.frequencyBins, NUM_BARS);
+			const values = bandValues(last.frequencyBins, NUM_BARS);
 			assert(
 				Math.max(...values) >= 0.5,
 				`peak bar ${Math.max(...values).toFixed(2)} after 46ms`,
@@ -323,7 +313,7 @@ describe('visualizer pipeline', () => {
 				700,
 				clock,
 			);
-			const values = viz.barValues(plateau.frequencyBins, NUM_BARS);
+			const values = bandValues(plateau.frequencyBins, NUM_BARS);
 			const peakBar = values.indexOf(Math.max(...values));
 			// -20dB under log scaling lands at its own plateau, not near zero;
 			// measure convergence to the new level.
@@ -334,7 +324,7 @@ describe('visualizer pipeline', () => {
 				700,
 				qClock,
 			);
-			const quietTarget = viz.barValues(quietSettled.frequencyBins, NUM_BARS)[
+			const quietTarget = bandValues(quietSettled.frequencyBins, NUM_BARS)[
 				peakBar
 			];
 
@@ -345,7 +335,7 @@ describe('visualizer pipeline', () => {
 				last = run(analyzer, quiet, SUB_CHUNK_MS * 4, clock);
 				steps += 4;
 				if (
-					viz.barValues(last.frequencyBins, NUM_BARS)[peakBar] <=
+					bandValues(last.frequencyBins, NUM_BARS)[peakBar] <=
 					quietTarget * 1.1
 				) {
 					break;
@@ -365,7 +355,7 @@ describe('visualizer pipeline', () => {
 				700,
 				clock,
 			);
-			const values = viz.barValues(plateau.frequencyBins, NUM_BARS);
+			const values = bandValues(plateau.frequencyBins, NUM_BARS);
 			const peakBar = values.indexOf(Math.max(...values));
 			const plateauPeak = values[peakBar];
 
@@ -375,7 +365,7 @@ describe('visualizer pipeline', () => {
 				last = run(analyzer, () => 0, SUB_CHUNK_MS * 4, clock);
 				steps += 4;
 				if (
-					viz.barValues(last.frequencyBins, NUM_BARS)[peakBar] <
+					bandValues(last.frequencyBins, NUM_BARS)[peakBar] <
 					plateauPeak * 0.1
 				) {
 					break;
@@ -457,13 +447,9 @@ describe('visualizer pipeline', () => {
 
 		function drawWith(bins) {
 			const v = new Visualizer();
-			v.setMode('waveform');
 			v.data = { frequencyBins: bins, amplitude: 0 };
 			const grid = mockGrid(COLS, ROWS);
-			v.drawWaveformCells(grid, {
-				accent: '#f87a52',
-				playing: '#9ece6a',
-			});
+			MODES.waveform.draw(grid, { accent: '#f87a52', playing: '#9ece6a' }, v);
 			return grid;
 		}
 
@@ -525,13 +511,9 @@ describe('visualizer pipeline', () => {
 
 		function vuWith(dataUpdates, cols = COLS, rows = ROWS) {
 			const v = new Visualizer();
-			v.setMode('vu');
 			for (const d of dataUpdates) v.update(d);
 			const grid = mockGrid(cols, rows);
-			v.drawVUCells(grid, {
-				accent: '#f87a52',
-				playing: '#9ece6a',
-			});
+			MODES.vu.draw(grid, { accent: '#f87a52', playing: '#9ece6a' }, v);
 			return grid;
 		}
 
@@ -628,7 +610,6 @@ describe('visualizer pipeline', () => {
 
 		it('degrades to a single band on system colour names', () => {
 			const v = new Visualizer();
-			v.setMode('vu');
 			v.update({
 				frequencyBins: [],
 				amplitude: 1,
@@ -636,11 +617,11 @@ describe('visualizer pipeline', () => {
 				amplitudeR: 1,
 			});
 			const grid = mockGrid(COLS, ROWS);
-			v.drawVUCells(grid, {
-				accent: 'LinkText',
-				playing: 'CanvasText',
-				muted: 'GrayText',
-			});
+			MODES.vu.draw(
+				grid,
+				{ accent: 'LinkText', playing: 'CanvasText', muted: 'GrayText' },
+				v,
+			);
 			const fills = grid.fills.map((f) => f.color);
 			assert(fills.length > 0, 'no output');
 			assert(!fills.includes(undefined), 'fillStyle assigned undefined');
@@ -729,7 +710,7 @@ describe('visualizer pipeline', () => {
 			const cols = 284;
 			const rows = 67;
 			const grid = mockGrid(cols, rows);
-			v.drawBarsCells(grid, { accent: '#f87a52', playing: '#9ece6a' });
+			MODES.bars.draw(grid, { accent: '#f87a52', playing: '#9ece6a' }, v);
 
 			assert(grid.fills.length + grid.texts.length > 0, 'no output');
 			for (const f of grid.fills) {
@@ -757,7 +738,7 @@ describe('visualizer pipeline', () => {
 			v.setMaxBars(16);
 			v.data = { frequencyBins: new Array(512).fill(0.1) };
 			const grid = mockGrid(60, 20);
-			v.drawBarsCells(grid, { accent: 'LinkText', playing: 'CanvasText' });
+			MODES.bars.draw(grid, { accent: 'LinkText', playing: 'CanvasText' }, v);
 			const colors = new Set(coverage(grid).values());
 			assert.strictEqual(colors.size, 1, `${colors.size} bands`);
 		});
@@ -768,7 +749,7 @@ describe('visualizer pipeline', () => {
 			// whose half-row height lands off the whole-row grid
 			v.data = { frequencyBins: new Array(512).fill(0.012) };
 			const grid = mockGrid(40, 20);
-			v.drawBarsCells(grid, { accent: '#f87a52', playing: '#9ece6a' });
+			MODES.bars.draw(grid, { accent: '#f87a52', playing: '#9ece6a' }, v);
 			assert(grid.fills.length > 0, 'no fills');
 			assert(grid.texts.length > 0, 'no half-row glyph at the bar tops');
 			for (const t of grid.texts) {
@@ -807,7 +788,7 @@ describe('visualizer pipeline', () => {
 				v.setMaxBars(maxBars);
 				v.data = { frequencyBins: new Array(512).fill(0.1) };
 				const grid = mockGrid(cols, 30);
-				v.drawBarsCells(grid, { accent: '#f87a52', playing: '#9ece6a' });
+				MODES.bars.draw(grid, { accent: '#f87a52', playing: '#9ece6a' }, v);
 				const runs = barRuns(grid);
 				const label = `cols=${cols} maxBars=${maxBars}`;
 				assert(runs.length >= 2, `${label}: ${runs.length} bars`);
@@ -832,7 +813,7 @@ describe('visualizer pipeline', () => {
 				const v = new Visualizer();
 				v.data = { frequencyBins: new Array(512).fill(0.1) };
 				const grid = mockGrid(cols, 30);
-				v.drawBarsCells(grid, { accent: '#f87a52', playing: '#9ece6a' });
+				MODES.bars.draw(grid, { accent: '#f87a52', playing: '#9ece6a' }, v);
 				return barRuns(grid).map((r) => r.end - r.start + 1);
 			};
 			assert.strictEqual(Math.min(...widths(131)), 2, 'wide cols');
@@ -841,7 +822,7 @@ describe('visualizer pipeline', () => {
 
 		it('renders uniform bar widths at the 3n-1 cols the pane fits', () => {
 			// fitVizBox sizes the wrapper to cols = 3n-1 (2-cell bar + 1-cell
-			// gap stride); drawBarsCells must divide those cols into
+			// gap stride); bars.js must divide those cols into
 			// identical bars — the contract that makes the box sized to the
 			// bars, not the bars to the box.
 			for (const cap of [16, 32, 64, 0]) {
@@ -853,10 +834,7 @@ describe('visualizer pipeline', () => {
 					v.setMaxBars(cap);
 					v.data = { frequencyBins: new Array(512).fill(0.1) };
 					const grid = mockGrid(3 * n - 1, 30);
-					v.drawBarsCells(grid, {
-						accent: '#f87a52',
-						playing: '#9ece6a',
-					});
+					MODES.bars.draw(grid, { accent: '#f87a52', playing: '#9ece6a' }, v);
 					const runs = barRuns(grid);
 					const widths = runs.map((r) => r.end - r.start + 1);
 					assert.strictEqual(
@@ -1065,17 +1043,17 @@ describe('visualizer pipeline', () => {
 		// Render: mock grid, pulses set directly (detection covered above).
 		function drawCircles(pulses, cols = 61, rows = 31, colors) {
 			const v = new Visualizer();
-			v.setMode('circles');
 			v.circles.kick.pulse = pulses.kick;
 			v.circles.snare.pulse = pulses.snare;
 			const grid = mockGrid(cols, rows);
-			v.drawCirclesCells(
+			MODES.circles.draw(
 				grid,
 				colors || {
 					accent: '#f87a52',
 					playing: '#9ece6a',
 					bg: '#101010',
 				},
+				v,
 			);
 			return grid;
 		}
@@ -1093,24 +1071,6 @@ describe('visualizer pipeline', () => {
 				Math.abs(midX - (grid.cols - 1) / 2) <= 2,
 				`ring center x ${midX} off ${(grid.cols - 1) / 2}`,
 			);
-		});
-
-		it('stays in-bounds at a non-default cell ratio', () => {
-			for (const ratio of [1, 3]) {
-				const v = new Visualizer();
-				v.setMode('circles');
-				v.setCellRatio(ratio);
-				v.circles.kick.pulse = 1;
-				v.circles.snare.pulse = 1;
-				const grid = mockGrid(61, 31);
-				v.drawCirclesCells(grid, {
-					accent: '#f87a52',
-					playing: '#9ece6a',
-					bg: '#101010',
-				});
-				assert(grid.fills.length > 0, `no output at ratio ${ratio}`);
-				assertInBounds(grid);
-			}
 		});
 
 		it('snare ring paints on top of kick (full overlap)', () => {
@@ -1242,19 +1202,19 @@ describe('visualizer pipeline', () => {
 		// shared coverage() helper already unions both forms.
 		function drawCube(pulse, color, opts = {}) {
 			const v = new Visualizer();
-			v.setMode('cube');
 			v.cube.pulse = pulse;
 			v.cube.color = color;
 			if (opts.ax != null) v.cube.ax = opts.ax;
 			if (opts.ay != null) v.cube.ay = opts.ay;
 			const grid = mockGrid(opts.cols ?? 61, opts.rows ?? 31);
-			v.drawCubeCells(
+			MODES.cube.draw(
 				grid,
 				opts.colors || {
 					accent: '#f87a52',
 					playing: '#9ece6a',
 					bg: '#101010',
 				},
+				v,
 			);
 			return grid;
 		}
@@ -1294,26 +1254,6 @@ describe('visualizer pipeline', () => {
 				assert(
 					grid.fills.length + grid.texts.length > 0,
 					`no output at ax=${ax}`,
-				);
-				assertInBounds(grid);
-			}
-		});
-
-		it('stays in-bounds at a non-default cell ratio', () => {
-			for (const ratio of [1, 3]) {
-				const v = new Visualizer();
-				v.setMode('cube');
-				v.setCellRatio(ratio);
-				v.cube.pulse = 1;
-				const grid = mockGrid(61, 31);
-				v.drawCubeCells(grid, {
-					accent: '#f87a52',
-					playing: '#9ece6a',
-					bg: '#101010',
-				});
-				assert(
-					grid.fills.length + grid.texts.length > 0,
-					`no output at ratio ${ratio}`,
 				);
 				assertInBounds(grid);
 			}
@@ -1401,6 +1341,28 @@ describe('visualizer pipeline', () => {
 				assertInBounds(grid);
 			});
 		}
+
+		it('stays in-bounds at non-default cell ratios', () => {
+			for (const mode of ['circles', 'cube']) {
+				for (const ratio of [1, 3]) {
+					const v = new Visualizer();
+					v.setCellRatio(ratio);
+					if (mode === 'circles') {
+						v.circles.kick.pulse = 1;
+						v.circles.snare.pulse = 1;
+					} else {
+						v.cube.pulse = 1;
+					}
+					const grid = mockGrid(61, 31);
+					MODES[mode].draw(grid, colors, v);
+					assert(
+						grid.fills.length + grid.texts.length > 0,
+						`no output at ${mode}, ratio ${ratio}`,
+					);
+					assertInBounds(grid);
+				}
+			}
+		});
 
 		it('paints nothing for albumart or an unknown mode', () => {
 			const v = new Visualizer();

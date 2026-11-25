@@ -36,8 +36,8 @@ export const circles = {
 		return updateCircles(viz, data.frequencyBins, now, data.sampleRate);
 	},
 	// Two rings (kick accent, snare playing), radii from pulse levels,
-	// fading to bg over ~2 cells in three steps (no cellgrid alpha).
-	// Snare paints last and wins overlap; arcs rasterize per half-row.
+	// fading to bg over ~2 cells in three steps (no cellgrid alpha);
+	// arcs rasterize per half-row.
 	draw(grid, colors, viz) {
 		const cols = grid.cols;
 		const rows = grid.rows;

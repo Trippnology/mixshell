@@ -1,19 +1,16 @@
 // Log-spaced bin edges for one bar per band. Bin 0 is DC; edges are forced
 // strictly increasing so every bar owns at least one distinct bin.
 export function bandEdges(numBars, numBins) {
-	const minBin = 1;
-	const maxBin = numBins - 1;
-	const binRatio = maxBin / minBin;
-	const edges = [minBin];
+	const binRatio = numBins - 1;
+	const edges = [1];
 	for (let i = 1; i <= numBars; i++) {
-		const raw = Math.floor(minBin * binRatio ** (i / numBars));
+		const raw = Math.floor(binRatio ** (i / numBars));
 		edges.push(Math.max(raw, edges[i - 1] + 1));
 	}
 	return edges;
 }
 
-// Bar values: log-spaced bands (hearing is logarithmic), peak magnitude
-// per band, log10 height. Bin 0 (DC) skipped; edges forced increasing.
+// Bar values: log-spaced bands, peak magnitude per band, log10 height.
 export function bandValues(frequencyBins, numBars) {
 	const edges = bandEdges(numBars, frequencyBins.length);
 	const maxBin = frequencyBins.length - 1;

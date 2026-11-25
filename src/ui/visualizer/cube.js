@@ -38,7 +38,6 @@ export const cube = {
 		updateCube(viz, hits);
 	},
 	// Wireframe cube, half-edge from pulse; latest hit colours the edges.
-	// Far edges dim toward bg; far-to-near writes let near halves win.
 	draw(grid, colors, viz) {
 		const cols = grid.cols;
 		const rows = grid.rows;
