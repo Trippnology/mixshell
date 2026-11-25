@@ -1077,6 +1077,24 @@ describe('visualizer pipeline', () => {
 			);
 		});
 
+		it('stays in-bounds at a non-default cell ratio', () => {
+			for (const ratio of [1, 3]) {
+				const v = new Visualizer();
+				v.setMode('circles');
+				v.setCellRatio(ratio);
+				v.circles.kick.pulse = 1;
+				v.circles.snare.pulse = 1;
+				const grid = mockGrid(61, 31);
+				v.drawCirclesCells(grid, {
+					accent: '#f87a52',
+					playing: '#9ece6a',
+					bg: '#101010',
+				});
+				assert(grid.fills.length > 0, `no output at ratio ${ratio}`);
+				assertInBounds(grid);
+			}
+		});
+
 		it('snare ring paints on top of kick (full overlap)', () => {
 			// Equal pulses → equal radii → the snare ring covers the kick
 			// ring exactly; after compositing, no cell may keep kick colour.
@@ -1263,6 +1281,26 @@ describe('visualizer pipeline', () => {
 			}
 		});
 
+		it('stays in-bounds at a non-default cell ratio', () => {
+			for (const ratio of [1, 3]) {
+				const v = new Visualizer();
+				v.setMode('cube');
+				v.setCellRatio(ratio);
+				v.cube.pulse = 1;
+				const grid = mockGrid(61, 31);
+				v.drawCubeCells(grid, {
+					accent: '#f87a52',
+					playing: '#9ece6a',
+					bg: '#101010',
+				});
+				assert(
+					grid.fills.length + grid.texts.length > 0,
+					`no output at ratio ${ratio}`,
+				);
+				assertInBounds(grid);
+			}
+		});
+
 		it('uses half-block glyphs for 2× vertical resolution', () => {
 			const grid = drawCube(0.8, 'accent');
 			assert(grid.texts.length > 0, 'no glyph cells at rotation 0');
@@ -1311,6 +1349,54 @@ describe('visualizer pipeline', () => {
 			const grid = drawCube(0.8, 'accent', { cols: 4, rows: 4 });
 			assert.strictEqual(grid.fills.length, 0);
 			assert.strictEqual(grid.texts.length, 0);
+		});
+	});
+
+	describe('drawCells dispatch', () => {
+		const colors = {
+			accent: '#f87a52',
+			playing: '#9ece6a',
+			muted: '#545c6f',
+			bg: '#101010',
+		};
+		const loudBins = Array.from({ length: FFT / 2 }, () => 0.5);
+
+		for (const mode of ['bars', 'waveform', 'vu', 'circles', 'cube']) {
+			it(`paints through ${mode}`, () => {
+				const v = new Visualizer();
+				v.setMode(mode);
+				v.data = {
+					frequencyBins: loudBins,
+					amplitude: 0.8,
+					amplitudeL: 0.8,
+					amplitudeR: 0.6,
+				};
+				v.circles.kick.pulse = 0.8;
+				v.circles.snare.pulse = 0.4;
+				v.cube.pulse = 0.8;
+				const grid = mockGrid(61, 31);
+				v.drawCells(grid, colors);
+				assert(
+					grid.fills.length + grid.texts.length > 0,
+					`${mode} painted nothing`,
+				);
+				assertInBounds(grid);
+			});
+		}
+
+		it('paints nothing for albumart or an unknown mode', () => {
+			const v = new Visualizer();
+			for (const mode of ['albumart', 'nonsense']) {
+				v.setMode(mode);
+				const grid = mockGrid(61, 31);
+				v.drawCells(grid, colors);
+				assert.strictEqual(
+					grid.fills.length + grid.texts.length,
+					0,
+					`${mode} painted cells`,
+				);
+				assert.doesNotThrow(() => v.update({ frequencyBins: [] }));
+			}
 		});
 	});
 
