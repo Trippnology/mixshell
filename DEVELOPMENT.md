@@ -605,7 +605,10 @@ window size + cell ratio + theme colors so a theme switch repaints.
 `src/ui/visualizer/` renders the modes: a facade owns analysis state and
 one mode registry; every module draws only on the cellgrid `#vizCanvas`
 (invariant 1 — see `visualizer/grid.js`). The renderers are mutually
-exclusive with album art.
+exclusive with album art. The per-rect 2d bitmap path was removed: every
+`fillRect` there rasterized a full-canvas mask (O(bitmap px) per rect —
+32 bars at 1440p ≈ 180ms and audio starvation), so only cellgrid writes
+remain, including the cube's half-block glyphs.
 
 #### Bars
 

@@ -1,11 +1,3 @@
-// Visualizer: analysis state + renderers. All modes draw on the termdom
-// cellgrid context — direct per-cell writes, whole-cell coords (the cube
-// composes half-block glyphs — still pure cell ops). The 2d
-// bitmap context was removed: every fillRect there rasterizes a
-// full-canvas mask (O(bitmap px) per rect — 32 bars at 1440p ≈ 180ms and
-// audio starvation). Colors arrive as the theme's CSS values; the
-// terminal theme's system names degrade gradients to a single band.
-
 // Log-spaced bin edges for one bar per band. Bin 0 is DC; edges are forced
 // strictly increasing so every bar owns at least one distinct bin.
 export function bandEdges(numBars, numBins) {
@@ -20,10 +12,9 @@ export function bandEdges(numBars, numBins) {
 	return edges;
 }
 
-// Onset band edges in bin indices: kick bin 1..~160Hz, snare ~1.5-6kHz.
-// Bins span 0..Nyquist evenly, so an edge at Hz h is round(n·h/(sr/2)) —
-// the same Hz range at every fftSize, and correct at any reported rate.
-// Payloads without a sampleRate fall back to the analyzer's 44100 default.
+// Kick bin 1..~160Hz, snare ~1.5-6kHz: an edge at Hz h is
+// round(n·h/(sr/2)), so the range holds at every fftSize and rate.
+// Missing sampleRate falls back to the analyzer's 44100 default.
 export function onsetBandEdges(binCount, sampleRate) {
 	const rate =
 		Number.isFinite(sampleRate) && sampleRate > 0 ? sampleRate : 44100;
@@ -35,30 +26,24 @@ export function onsetBandEdges(binCount, sampleRate) {
 }
 
 export class Visualizer {
-	// `now` injectable: tests drive the circles pulse decay
-	// (same pattern as the analyzer's clock).
+	// Injectable clock for pulse decay tests.
 	constructor({ now = () => performance.now() } = {}) {
 		this.mode = 'bars'; // vu, bars, waveform, circles, cube, albumart
 		this.data = { frequencyBins: [], amplitude: 0 };
-		// Render-detail cap from the controller (quality → bar count).
-		// 0 = uncapped: fill the width at the standard stride.
+		// Render-detail cap; 0 = uncapped (standard stride).
 		this.maxBars = 0;
 		this._now = now;
-		// Circles state: per-band onset detector + pulse level. Bands are
-		// bin fractions (freq / Nyquist); the analyzer stays mode-agnostic.
+		// Circles bands are bin fractions; the analyzer stays mode-agnostic.
 		this.cellRatio = 2;
 		this._circlesAt = null;
 		// Floors scale with the band metric's range: the kick's peak-bin
 		// magnitudes run ~25× the snare's band-mean.
 		this.circles = {
 			kick: this._freshBand(0.18, 0.008, 0.006),
-			// Snares are short and snappy — a much faster release than the
-			// kick's thump.
+			// Snare releases much faster than the kick thump.
 			snare: this._freshBand(0.08, 0.0015, 0.001),
 		};
-		// Cube state: one pulse level fed by both circles bands, the
-		// colour of the most recent hit, and two tumbling angles that
-		// advance on the analysis clock (draw-FPS independent).
+		// Cube pulse/colour/angles, advanced on the analysis clock.
 		this.cube = { pulse: 0, color: 'accent', ax: 0, ay: 0 };
 	}
 
@@ -83,9 +68,8 @@ export class Visualizer {
 		this.maxBars = n;
 	}
 
-	// Cell height/width from the controller (measureCell / cellchange);
-	// circles render visually round by trading it for a smaller vertical
-	// radius. Defaults to the 2:1 guess until an answer lands.
+	// Cell aspect from the controller; circles trade it for a smaller
+	// vertical radius. Defaults to 2:1 until measured.
 	setCellRatio(ratio) {
 		this.cellRatio = ratio;
 	}
@@ -105,8 +89,7 @@ export class Visualizer {
 	}
 
 	/**
-	 * Render the current mode onto the cellgrid.
-	 * @param {CanvasCellGridContext} grid cols/rows in cells, fillRect in cells
+	 * Render the current mode onto the cellgrid (cols/rows in cells).
 	 * @param {{accent: string, playing: string, muted: string, bg?: string}} colors
 	 */
 	drawCells(grid, colors) {
@@ -129,20 +112,10 @@ export class Visualizer {
 		}
 	}
 
-	// --- Circles mode -----------------------------------------------------------
-
-	// Onset detection for the two pulse bands, run per analysis payload.
-	// Bands are bin fractions of Nyquist; the Hz range holds at every
-	// quality preset because fftSize changes the bin count, not the
-	// bin→Hz scale — that depends on the payload carrying its real
-	// sampleRate. Kick ≈ 40-160Hz, snare ≈ 1.5-6kHz (bass
-	// fundamentals stay out of the kick band, cymbal wash out of the
-	// snare band). The kick is tonal — a couple of hot bins — so its
-	// metric is the band peak; a snare is broadband, energy spread over
-	// ~100 bins each ~25× tinier, so its metric is the band mean.
-	// stepBand does the rest: flux-gated, amplitude-locked onsets (the
-	// band's "top" gates and scales every hit, so quiet and loud mixes
-	// pulse alike), one hit → one pulse via refractory + arming.
+	// Kick ≈ 40-160Hz (tonal → band peak), snare ≈ 1.5-6kHz (broadband,
+	// bins ~25× tinier → band mean). onsetBandEdges maps Hz with the
+	// payload's real sampleRate, so the range holds at every fftSize.
+	// stepBand turns those energies into flux-gated, amplitude-locked hits.
 	updateCircles(frequencyBins, now, sampleRate) {
 		const bins = frequencyBins;
 		const n = bins.length;
@@ -227,12 +200,8 @@ export class Visualizer {
 		return hit;
 	}
 
-	// --- Cube mode -----------------------------------------------------------
-
-	// One pulse level fed by both circles bands: any hit lifts the cube's
-	// scale to the hit's strength, and the most recent hit's band picks
-	// the edge colour (kick → accent, snare → playing). Rotation advances
-	// on the analysis clock so the tumble never stalls between draws.
+	// Any hit lifts the cube pulse; the latest hit's band picks the edge
+	// colour. Angles advance on the analysis clock, not the draw loop.
 	updateCube({ dtSec, kickHit, snareHit }) {
 		if (kickHit) {
 			this.cube.pulse = Math.max(this.cube.pulse, this.circles.kick.pulse);
@@ -247,12 +216,9 @@ export class Visualizer {
 		this.cube.ay += 1.3 * dtSec;
 	}
 
-	// Two centered rings (kick accent, snare playing), radii from the
-	// pulse levels, edge fading to theme bg over ~2 cells in three colour
-	// steps (the cellgrid has no alpha). Snare paints last, wins overlap;
-	// idle collapses to a tiny base ring. Rings rasterize per half-row
-	// through the shared half-grid — the arcs lose the whole-row
-	// staircase.
+	// Two rings (kick accent, snare playing), radii from pulse levels,
+	// fading to bg over ~2 cells in three steps (no cellgrid alpha).
+	// Snare paints last and wins overlap; arcs rasterize per half-row.
 	drawCirclesCells(grid, colors) {
 		const cols = grid.cols;
 		const rows = grid.rows;
@@ -305,12 +271,8 @@ export class Visualizer {
 		}
 	}
 
-	// One wireframe cube, tumbling on the analysis-clock angles, its
-	// half-edge scaled by the pulse level. Edges take the most recent
-	// hit's colour; far edges step halfway toward the theme bg so the
-	// wireframe reads as 3-D, and far-to-near write order makes near
-	// halves win shared cells. Edges rasterize into a half-row grid
-	// (2× vertical resolution via half-block glyphs) and emit per cell.
+	// Wireframe cube, half-edge from pulse; latest hit colours the edges.
+	// Far edges dim toward bg; far-to-near writes let near halves win.
 	drawCubeCells(grid, colors) {
 		const cols = grid.cols;
 		const rows = grid.rows;
@@ -352,8 +314,7 @@ export class Visualizer {
 
 		const edgeColor =
 			this.cube.color === 'accent' ? colors.accent : colors.playing;
-		// bands[0] is the pure edge colour, bands[1] halfway to the bg;
-		// unparseable names collapse to a single flat band.
+		// bands[0] pure, bands[1] halfway to bg; system names → one band.
 		const bands = gradientBands(edgeColor, colors.bg, 3);
 		const full = bands[0];
 		const dim = bands[Math.min(1, bands.length - 1)];
@@ -378,12 +339,8 @@ export class Visualizer {
 		emitHalfCells(grid, buf);
 	}
 
-	// Normalized bar values (0..1) from frequency bins. Bands are
-	// log-spaced (hearing is logarithmic: bar 0 spans a few bins, the last
-	// spans hundreds); each bar shows the peak magnitude in its band with
-	// dB-style log10 height scaling. Bin 0 is DC and is skipped; the raw
-	// geometric edges round to duplicates at the bass end, so edges are
-	// forced strictly increasing — every bar owns at least one distinct bin.
+	// Bar values: log-spaced bands (hearing is logarithmic), peak magnitude
+	// per band, log10 height. Bin 0 (DC) skipped; edges forced increasing.
 	barValues(frequencyBins, numBars) {
 		const edges = bandEdges(numBars, frequencyBins.length);
 		const maxBin = frequencyBins.length - 1;
@@ -406,14 +363,10 @@ export class Visualizer {
 		return values;
 	}
 
-	// Bars on the cellgrid context. Every write is a direct cell op and
-	// every coordinate is whole cells, so bars land exactly on the
-	// terminal grid — crisp edges, uniform gaps, and O(covered cells) per
-	// frame instead of O(bitmap) per rect. Bar tops quantize to half
-	// rows through the shared half-grid (half-block glyphs, 2× vertical
-	// resolution); the vertical gradient quantizes to horizontal bands
-	// (flat colours only on the grid), accent at the bottom rising to
-	// playing at the top.
+	// Bars: direct cell ops at whole-cell coords — crisp edges, uniform
+	// gaps, O(covered cells) per frame. Tops quantize to half rows; the
+	// vertical gradient quantizes to flat horizontal bands, accent at the
+	// bottom rising to playing at the top.
 	drawBarsCells(grid, colors) {
 		const { frequencyBins } = this.data;
 		if (!frequencyBins || frequencyBins.length === 0) {
@@ -426,23 +379,17 @@ export class Visualizer {
 			return;
 		}
 
-		// Fit the width at the standard stride (2-cell bar + 1-cell gap),
-		// then apply the render-detail cap. A capped count stretches: the
-		// bars grow so they still fill the full width — fewer, wider bars.
-		// Placement distributes cols across bars exactly (each bar takes
-		// its Bresenham share of the non-gap cells, widths ±1): rounding
-		// stride×i per bar instead made gaps vary 0-3 cells, and
-		// floor(stride×⅔) flipped to 1-cell bars near the 3-cell stride
-		// boundary, so terminals with slightly different cols rendered
-		// visibly different widths.
+		// Standard stride: 2-cell bar + 1-cell gap; the cap stretches bars.
+		// Distribute cols exactly (Bresenham share, widths ±1): rounding
+		// stride×i made gaps 0-3 cells and floor(stride×⅔) flipped to
+		// 1-cell bars near the boundary (87-col vs 131-col terminals).
 		const fitBars = Math.max(1, Math.floor((cols + 1) / 3));
 		const numBars = Math.max(1, Math.min(this.maxBars || fitBars, fitBars));
 		const gaps = numBars - 1;
 		const barCells = cols - gaps;
 		const maxRows = rows - 1;
 
-		// Half-row heights: a bar's top quantizes to a half, not a whole
-		// row.
+		// Half-row heights, not whole rows.
 		const halfRows = rows * 2;
 		const heights = this.barValues(frequencyBins, numBars).map((v) =>
 			Math.round(v * maxRows * 2),
@@ -485,15 +432,10 @@ export class Visualizer {
 		emitHalfCells(grid, buf);
 	}
 
-	// Mirrored spectrum on the grid, "waveform" mode: contiguous 1-cell
-	// columns, low frequencies left → high frequencies right, from the
-	// same barValues bands as bars. Each column grows from the mid
-	// cell's centre line outward in half-row steps through the shared
-	// half-grid, so the bars gradient folds: band 0 (accent, the bars'
-	// base colour) caps the mid cell and the playing colour sits at the
-	// top and bottom extremes symmetrically. No bars stride/gap and no
-	// maxBars cap — the cap exists to stretch gapped bars, while
-	// contiguous columns already fill the width.
+	// Waveform: contiguous 1-cell columns from the same barValues as bars,
+	// growing from the mid cell outward in half-rows; the gradient folds
+	// (accent at centre, playing at both extremes). No stride/gap or
+	// maxBars stretch — contiguous columns already fill the width.
 	drawWaveformCells(grid, colors) {
 		grid.clearRect(0, 0, grid.cols, grid.rows);
 		const { frequencyBins } = this.data;
@@ -507,18 +449,13 @@ export class Visualizer {
 		}
 
 		const mid = Math.floor(rows / 2);
-		// Full-scale half-height in halves: a column fills hH halves on
-		// each side of the mid cell's centre line and stays in-grid — odd
-		// row counts leave a half-cell tip at each edge, even counts stop
-		// short of the top.
+		// Half-height per side in halves; odd row counts leave a half-cell
+		// tip, even counts stop short of the top.
 		const amp = rows - mid - 1;
 		const halfAmp = amp * 2;
 
 		const values = this.barValues(frequencyBins, cols);
-		// Bands over the half-height, mirrored: band k spans half counts
-		// (d0, d1] from the centre line — count 1 is the mid cell's own
-		// halves. Bounds share edges, so adjacent bands meet with no
-		// gap.
+		// Mirrored bands over half-height, bounds shared so no gaps.
 		const bands = gradientBands(
 			colors.accent,
 			colors.playing,
@@ -536,8 +473,7 @@ export class Visualizer {
 				const d0 = bandBounds[k][0];
 				const dTop = Math.min(half, bandBounds[k][1]);
 				if (dTop <= d0) continue;
-				// Count c mirrors: c halves above and below the mid
-				// cell's centre line.
+				// Count c mirrors above and below the mid cell.
 				for (let c = d0 + 1; c <= dTop; c++) {
 					buf.slots[(2 * mid - c + 1) * cols + i] = bands[k];
 					buf.slots[(2 * mid + c) * cols + i] = bands[k];
@@ -547,15 +483,10 @@ export class Visualizer {
 		emitHalfCells(grid, buf);
 	}
 
-	// VU: stereo vertical level meter on a square canvas. Two bars — left
-	// then right — each ~half the width, with a dB scale in the centre
-	// gap. Levels are the analyzer's per-channel envelopes read raw and
-	// absolute (VU-reference gain lives in the analyzer; no auto-gain
-	// here — an auto-gained meter reads maxed at every steady volume,
-	// since the peak chases the level). Missing channel data falls back
-	// to the mono envelope mirrored. Gradient runs playing at the bottom
-	// to accent at the top, quantized to bands (flat colours only on the
-	// grid).
+	// VU: two ~half-width stereo bars + dB scale on a square canvas.
+	// Analyzer envelopes are read raw/absolute (VU gain ×5 lives there;
+	// auto-gain would max out at every steady volume); missing channels
+	// mirror mono. Gradient: playing at bottom, accent at top.
 
 	// Classic VU tick points, dB relative to meter full scale. The bar
 	// is linear in level and the analyzer clamps at its 0 VU reference,
@@ -592,13 +523,10 @@ export class Visualizer {
 			amplitudeR == null ? mono : clamp(amplitudeR),
 		];
 
-		// Whole-row fill runs — VU is excluded from the half-block
-		// pipeline. The meter is the always-on worst case: a solid,
-		// near-full fill across the square canvas every single frame, so
-		// per-cell emits (uniform or not) are ~17k cellgrid ops at 4K and
-		// starve the audio even when each cell is one fillRect. Row runs
-		// are O(rows) wide fills instead of O(cells) single writes; the
-		// meter's eye tracks the top edge, which steps per row here.
+		// Whole-row runs: VU stays off the half-block pipeline. The
+		// always-on near-full fill is ~17k cell writes/frame at 4K and
+		// starves audio even as plain fillRects; O(rows) wide fills avoid
+		// that. The eye tracks the top edge, which steps per row here.
 		const bands = gradientBands(colors.playing, colors.accent, rows);
 		for (let i = 0; i < 2; i++) {
 			const x = i === 0 ? 0 : rightX;
@@ -613,10 +541,8 @@ export class Visualizer {
 			}
 		}
 
-		// dB scale down the centre gap: labels at the same row the bar
-		// top reaches that level. Behind the rows >= 10 gate the ticks
-		// provably stay on-canvas and distinct (min spacing 1.85 rows),
-		// so no bounds or dedupe guards are needed.
+		// dB labels sit where the bar top reaches that level; rows >= 10
+		// keeps ticks on-canvas and distinct (min spacing 1.85 rows).
 		if (rows >= 10) {
 			grid.fillStyle = colors.muted;
 			for (const [db, label] of Visualizer.DB_TICKS) {
@@ -657,22 +583,17 @@ const CUBE_EDGES = [
 	[3, 7],
 ];
 
-// --- Half-block cell grid ----------------------------------------------------
-// A half-grid is a cols × rows×2 colour-slot buffer, one top and one
-// bottom half per cell. Rasterizers write into it; emitHalfCells turns
-// each cell's half pair into the cheapest cellgrid op. Still pure cell
-// ops — the 2d-bitmap ban is about the O(bitmap) rasterizer, not glyph
-// compositing; the VU dB scale already relies on fillText over cleared
-// cells.
+// Half-grid: cols × rows×2 colour slots (top/bottom per cell). Emitting
+// each cell's pair is still pure cell ops — the 2d-bitmap ban targets
+// the O(bitmap) rasterizer, not glyph compositing.
 
 function makeHalfGrid(cols, rows) {
 	return { cols, rows, slots: new Array(cols * rows * 2).fill(null) };
 }
 
-// Bresenham over the half grid: x in cells, y in half-rows. Later calls
-// overwrite earlier slots, so callers write far first to let near
-// halves win shared cells. The bounds guard keeps rounding artefacts
-// off the grid edge.
+// Bresenham in half-rows; later calls overwrite earlier slots, so write
+// far first to let near halves win shared cells. Bounds guard catches
+// rounding artefacts.
 function halfLine(buf, x0, y0, x1, y1, color) {
 	let x = Math.round(x0);
 	let y = Math.round(y0);
@@ -725,8 +646,6 @@ function emitHalfCells(ctx, buf) {
 		}
 	}
 }
-
-// --- Grid gradient helpers ----------------------------------------------------
 
 // Parse the colour forms the computed styles produce: hex and rgb().
 // Returns [r, g, b] or null (system colour names from the terminal theme
