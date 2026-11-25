@@ -23,7 +23,7 @@ import { createOnboarding } from './onboarding.js';
 import { createPlaylistPanel } from './playlistPanel.js';
 import { createSettingsPanel } from './settingsPanel.js';
 import { createSplash } from './splash.js';
-import { Visualizer } from './visualizer.js';
+import { Visualizer } from './visualizer/index.js';
 
 export function init(term, app, attachReady) {
 	const { document } = term;

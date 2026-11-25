@@ -17,7 +17,9 @@
 //      edges rasterize on a half-row grid (2× vertical resolution) and
 //      emit as fills + half-block glyphs
 import assert from 'node:assert';
-import { bandEdges, onsetBandEdges, Visualizer } from '../src/ui/visualizer.js';
+import { Visualizer } from '../src/ui/visualizer/index.js';
+import { onsetBandEdges } from '../src/ui/visualizer/onset.js';
+import { bandEdges } from '../src/ui/visualizer/spectrum.js';
 import { AudioAnalyzer } from '../src/utils/audioAnalyzer.js';
 
 const SR = 44100;
