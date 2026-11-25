@@ -17,7 +17,7 @@
 //      edges rasterize on a half-row grid (2× vertical resolution) and
 //      emit as fills + half-block glyphs
 import assert from 'node:assert';
-import { Visualizer } from '../src/ui/visualizer.js';
+import { bandEdges, onsetBandEdges, Visualizer } from '../src/ui/visualizer.js';
 import { AudioAnalyzer } from '../src/utils/audioAnalyzer.js';
 
 const SR = 44100;
@@ -92,19 +92,6 @@ function noise(amp) {
 		seed = (1103515245 * seed + 12345) % 2147483648;
 		return amp * ((seed / 2147483648) * 2 - 1);
 	};
-}
-
-// Replicate the barValues edge computation to know each band's bin range
-function bandEdges(numBars, numBins) {
-	const minBin = 1;
-	const maxBin = numBins - 1;
-	const binRatio = maxBin / minBin;
-	const edges = [minBin];
-	for (let i = 1; i <= numBars; i++) {
-		const raw = Math.floor(minBin * binRatio ** (i / numBars));
-		edges.push(Math.max(raw, edges[i - 1] + 1));
-	}
-	return edges;
 }
 
 // Cellgrid mock recording every fill and fillText
@@ -198,6 +185,42 @@ describe('visualizer pipeline', () => {
 				if (values[bar] < max * 0.95) failures++;
 			}
 			assert.strictEqual(failures, 0, `${failures} bands off-peak`);
+		});
+	});
+
+	describe('sample rate and onset band edges', () => {
+		it('reports the engine sample rate in the analysis payload', () => {
+			const { analyzer, clock } = freshAnalyzer();
+			const last = run(analyzer, () => 0, SUB_CHUNK_MS * 2, clock);
+			assert.strictEqual(last.sampleRate, SR);
+		});
+
+		it('maps kick to ~160Hz and snare to 1.5-6kHz at any rate', () => {
+			for (const rate of [44100, 48000]) {
+				const { kickHi, snareLo, snareHi } = onsetBandEdges(FFT / 2, rate);
+				const perBin = rate / FFT;
+				const hz = (bin) => bin * perBin;
+				const label = `${rate}Hz`;
+				assert(
+					Math.abs(hz(kickHi) - 160) <= perBin,
+					`${label}: kick top ${hz(kickHi).toFixed(1)}Hz`,
+				);
+				assert(
+					Math.abs(hz(snareLo) - 1500) <= perBin,
+					`${label}: snare bottom ${hz(snareLo).toFixed(1)}Hz`,
+				);
+				assert(
+					Math.abs(hz(snareHi) - 6000) <= perBin,
+					`${label}: snare top ${hz(snareHi).toFixed(1)}Hz`,
+				);
+			}
+		});
+
+		it('falls back to 44100 when the payload has no sample rate', () => {
+			assert.deepStrictEqual(
+				onsetBandEdges(FFT / 2),
+				onsetBandEdges(FFT / 2, 44100),
+			);
 		});
 	});
 

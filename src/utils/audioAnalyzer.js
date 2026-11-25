@@ -249,6 +249,7 @@ export class AudioAnalyzer extends EventEmitter {
 			amplitude: safe(this.smoothedAmplitude),
 			amplitudeL: safe(this.smoothedAmplitudeL),
 			amplitudeR: safe(this.smoothedAmplitudeR),
+			sampleRate: this.sampleRate,
 		});
 	}
 

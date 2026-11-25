@@ -5,6 +5,35 @@
 // full-canvas mask (O(bitmap px) per rect — 32 bars at 1440p ≈ 180ms and
 // audio starvation). Colors arrive as the theme's CSS values; the
 // terminal theme's system names degrade gradients to a single band.
+
+// Log-spaced bin edges for one bar per band. Bin 0 is DC; edges are forced
+// strictly increasing so every bar owns at least one distinct bin.
+export function bandEdges(numBars, numBins) {
+	const minBin = 1;
+	const maxBin = numBins - 1;
+	const binRatio = maxBin / minBin;
+	const edges = [minBin];
+	for (let i = 1; i <= numBars; i++) {
+		const raw = Math.floor(minBin * binRatio ** (i / numBars));
+		edges.push(Math.max(raw, edges[i - 1] + 1));
+	}
+	return edges;
+}
+
+// Onset band edges in bin indices: kick bin 1..~160Hz, snare ~1.5-6kHz.
+// Bins span 0..Nyquist evenly, so an edge at Hz h is round(n·h/(sr/2)) —
+// the same Hz range at every fftSize, and correct at any reported rate.
+// Payloads without a sampleRate fall back to the analyzer's 44100 default.
+export function onsetBandEdges(binCount, sampleRate) {
+	const rate =
+		Number.isFinite(sampleRate) && sampleRate > 0 ? sampleRate : 44100;
+	const atHz = (hz) => Math.round((binCount * hz) / (rate / 2));
+	const kickHi = Math.max(2, Math.min(binCount - 1, atHz(160)));
+	const snareLo = Math.max(kickHi + 1, Math.min(binCount - 2, atHz(1500)));
+	const snareHi = Math.max(snareLo + 1, Math.min(binCount - 1, atHz(6000)));
+	return { kickHi, snareLo, snareHi };
+}
+
 export class Visualizer {
 	// `now` injectable: tests drive the circles pulse decay
 	// (same pattern as the analyzer's clock).
@@ -64,7 +93,11 @@ export class Visualizer {
 	update(data) {
 		this.data = data;
 		if (this.mode === 'circles' || this.mode === 'cube') {
-			const bands = this.updateCircles(data.frequencyBins, this._now());
+			const bands = this.updateCircles(
+				data.frequencyBins,
+				this._now(),
+				data.sampleRate,
+			);
 			if (this.mode === 'cube') {
 				this.updateCube(bands);
 			}
@@ -99,8 +132,10 @@ export class Visualizer {
 	// --- Circles mode -----------------------------------------------------------
 
 	// Onset detection for the two pulse bands, run per analysis payload.
-	// Bands are bin fractions (freq / Nyquist), so the Hz range holds at
-	// every quality preset: kick ≈ 40-160Hz, snare ≈ 1.5-6kHz (bass
+	// Bands are bin fractions of Nyquist; the Hz range holds at every
+	// quality preset because fftSize changes the bin count, not the
+	// bin→Hz scale — that depends on the payload carrying its real
+	// sampleRate. Kick ≈ 40-160Hz, snare ≈ 1.5-6kHz (bass
 	// fundamentals stay out of the kick band, cymbal wash out of the
 	// snare band). The kick is tonal — a couple of hot bins — so its
 	// metric is the band peak; a snare is broadband, energy spread over
@@ -108,7 +143,7 @@ export class Visualizer {
 	// stepBand does the rest: flux-gated, amplitude-locked onsets (the
 	// band's "top" gates and scales every hit, so quiet and loud mixes
 	// pulse alike), one hit → one pulse via refractory + arming.
-	updateCircles(frequencyBins, now) {
+	updateCircles(frequencyBins, now, sampleRate) {
 		const bins = frequencyBins;
 		const n = bins.length;
 		const dtSec =
@@ -132,15 +167,7 @@ export class Visualizer {
 
 		// Kick: bin 1 .. ~160Hz. At least two bins so one silent bin can't
 		// blank the band at the smallest fftSize.
-		const kickHi = Math.max(2, Math.min(n - 1, Math.round((n * 160) / 22050)));
-		const snareLo = Math.max(
-			kickHi + 1,
-			Math.min(n - 2, Math.round((n * 1500) / 22050)),
-		);
-		const snareHi = Math.max(
-			snareLo + 1,
-			Math.min(n - 1, Math.round((n * 6000) / 22050)),
-		);
+		const { kickHi, snareLo, snareHi } = onsetBandEdges(n, sampleRate);
 
 		const kickHit = this.stepBand(
 			this.circles.kick,
@@ -358,14 +385,8 @@ export class Visualizer {
 	// geometric edges round to duplicates at the bass end, so edges are
 	// forced strictly increasing — every bar owns at least one distinct bin.
 	barValues(frequencyBins, numBars) {
-		const minBin = 1;
+		const edges = bandEdges(numBars, frequencyBins.length);
 		const maxBin = frequencyBins.length - 1;
-		const binRatio = maxBin / minBin;
-		const edges = [minBin];
-		for (let i = 1; i <= numBars; i++) {
-			const raw = Math.floor(minBin * binRatio ** (i / numBars));
-			edges.push(Math.max(raw, edges[i - 1] + 1));
-		}
 
 		// The multiplier tiers keep a full mix spanning the bar range at
 		// different bar counts. Calibrated against real music: per-bin
