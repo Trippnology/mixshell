@@ -62,3 +62,6 @@ samples-debug.txt
 # Issues — local working files; only EXAMPLE.md is tracked
 issues/*
 !issues/EXAMPLE.md
+
+# Tool caches
+graft/

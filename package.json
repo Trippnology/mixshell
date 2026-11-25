@@ -12,9 +12,9 @@
 	},
 	"scripts": {
 		"start": "node src/index.js",
-		"test": "mocha",
-		"lint": "biome check .",
-		"lint:fix": "biome check --write ."
+		"test": "node node_modules/mocha/bin/mocha.js",
+		"lint": "node node_modules/@biomejs/biome/bin/biome check .",
+		"lint:fix": "node node_modules/@biomejs/biome/bin/biome check --write ."
 	},
 	"keywords": [
 		"music",
@@ -43,6 +43,9 @@
 		"dbus-next": "0.10.2",
 		"node-web-audio-api": "2.2.0"
 	},
+	"overrides": {
+		"node-gyp": "12.4.0"
+	},
 	"allowScripts": {
 		"@ffmpeg-installer/linux-x64@4.1.0": true,
 		"@ffmpeg-installer/linux-arm64@4.1.0": true,
@@ -50,7 +53,6 @@
 		"@ffmpeg-installer/darwin-arm64@4.1.0": true,
 		"@ffmpeg-installer/win32-x64@4.1.0": true,
 		"speaker@0.5.5": true,
-		"better-sqlite3@13.2.0": true,
-		"usocket@0.3.0": true
+		"better-sqlite3@13.2.0": true
 	}
 }

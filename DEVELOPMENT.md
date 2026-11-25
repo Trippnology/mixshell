@@ -30,6 +30,27 @@ without them):
   fails with `DeviceUnavailable` until you launch under `pw-jack mixshell`
   or copy the package's `ld.so.conf.d` example file (see README).
 
+### Install caveats
+
+`package.json` uses npm 12's `allowScripts` allowlist to run only the native
+builds we need: `speaker` and `better-sqlite3` (which ships prebuilds but
+still triggers npm's default gyp build). npm ignores an `.npmrc`
+`allow-scripts` setting while that field exists. `usocket` is deliberately
+_not_ allowed: it is an optional native Unix-socket transport for
+`dbus-next`, its `node-gyp@7` dependency fails on Node 26 with `gyp ERR!
+Completion callback never invoked!`, and its runtime calls the removed
+`util.isError`. The `overrides.node-gyp = 12.4.0` pin keeps the hoisted
+`.bin/node-gyp` new enough for Node 26 while still supporting the declared
+Node 22.12.0 floor. dbus-next falls back to `net.Socket`, so MPRIS works
+with the `usocket@0.3.0 scripts blocked` warning from `npm ci` — do not
+approve that script.
+
+The `test`/`lint` scripts call `node node_modules/<pkg>/bin/...` directly.
+A `node_modules` carried over from Windows has cmd-shims in `.bin` that
+`exec node.exe` and fail on Linux, and npm on Linux will not replace
+non-symlink shims. If a script dies with `exec: node.exe: not found`,
+delete `node_modules` and run `npm ci`.
+
 User state lives in one directory, `~/mixshell/` (`config.json`,
 `library.db`). Relocate with the `MIXSHELL_DIR` environment variable.
 
