@@ -281,7 +281,7 @@ JXA notes — the bridge is the tricky part, so keep these invariants:
 - In JXA, zero-argument methods are property accesses
   (`$.NSData.data`, `fh.readInBackgroundAndNotify`) and `long`s arrive as
   strings — hence `Number(...)` around lengths and ranges.
-- Inbound lines are split on newline *bytes* (`NSData.rangeOfData…`)
+- Inbound lines are split on newline _bytes_ (`NSData.rangeOfData…`)
   before UTF-8 decoding, so a chunk boundary inside a codepoint can't
   corrupt a title.
 - The script ends with `main();` returning undefined so `osascript`
@@ -335,7 +335,7 @@ Ctrl+F haystack stays name+path); `subtabs.js` is the shared sub-screen
 tab-row factory — routes click and `[`/`]` paths through one `set` →
 `onChange` so view-switch side effects live only there; `ui/constants.js`
 holds UI data (TABS, VIZ_MODES, VIZ_BARS, shortcuts, THEMES, ART_STYLES,
-OVERSCAN/EDGE); `visualizer.js` renders the viz modes; `dom.js` exposes
+OVERSCAN/EDGE); `visualizer/` renders the viz modes; `dom.js` exposes
 `makeEl(document)`. Tabs switch via keys 1-6 or mouse click. Sub-screen
 panels (`.panel-subtabs`) pin an inner row of view tabs above their list,
 with the list inside a `.panel-scroll` wrapper.
@@ -550,9 +550,9 @@ re-uploads the whole canvas bitmap per version bump — ~1MB+ RGBA
 deflate+base64 per frame at animation cadence). Album art stays on the
 plain-2d `#artCanvas` — the engine's auto fallback (kitty pixels vs
 half-block raster) is the capability layer; there is no `<img>` in the art
-pipeline. Bars + waveform + VU share `#vizCanvas` (always cellgrid,
-separate node from the art canvas); the modes are mutually exclusive with
-album art.
+pipeline. All five renderers — bars, waveform, VU, circles and cube —
+share `#vizCanvas` (always cellgrid, separate node from the art canvas);
+they are mutually exclusive with album art.
 
 ### Art sizing
 
@@ -602,35 +602,114 @@ window size + cell ratio + theme colors so a theme switch repaints.
 
 ### Visualizer modes
 
-`src/ui/visualizer.js` renders the modes. VU (stereo level meter) is the
-only amplitude-only mode: two vertical bars ~50% of the square canvas each
-(fitVizBox's square branch, shared with circles), reading the analyzer's
-per-channel envelopes raw and absolute (VU-reference gain ×5 lives in the
-analyzer — no auto-gain, which would read maxed at every steady volume),
-playing at the bottom / accent at the top with one gradient band per row
-(the bars-mode 12-band cap reads as coarse steps on a meter — its eye
-tracks the top edge). VU is deliberately excluded from the half-block
-pipeline: it is the always-on worst case, a solid near-full fill across
-the square canvas every single frame, and per-cell emits starve the
-audio at 4K even as plain `fillRect`s (~17k single-cell ops/frame ≈
-500k+ context calls/s; termdom's `fillText` — grapheme segmentation +
-bidi per call — makes the half-grid glyph path far worse). VU draws
-whole-row fill runs instead (O(rows) wide fills, bars/waveform keep the
-half-grid: their coverage rides the music, gaps and band-uniform cells
-keep the per-cell emit cost at bars-mode levels). Do not reintroduce
-per-cell VU rendering — the regression test
-"stays off the half-block pipeline" locks it.
-first in the cycle after album art. A dB scale
-(0/-3/-6/-10/-20, `Visualizer.DB_TICKS`, tick d at level 10^(d/20) of the
-height) sits in the 5-cell centre gap (`DB_GAP` — sized for the 3-cell
-`-10`/`-20` labels), drawn with cellgrid `fillText`, skipped under 10
-rows; the tick rows use the same `rows − round(level·rows)` math as the
-bar tops; no track/background columns — bars only, on the cleared canvas.
-The cube (one wireframe, square box branch shared with circles/VU)
-tumbles on two analysis-clock angles (rotation is stepped in `update()`
-from the analyzer's dtSec, so it never stalls between draws and stays
-draw-FPS independent); its half-edge scales with a single pulse level
-fed by _both_ circles onset bands — any hit lifts the pulse to the hit's
+`src/ui/visualizer/` renders the modes: a facade owns analysis state and
+one mode registry; every module draws only on the cellgrid `#vizCanvas`
+(invariant 1 — see `visualizer/grid.js`). The renderers are mutually
+exclusive with album art.
+
+#### Bars
+
+Full-width spectrum, low frequencies left → high right. Bar count is the
+quality cap vs the 2-cell bar + 1-cell gap stride that fits the width
+budget; `fitVizBox()` sizes the wrapper to `3n-1+4` so the grid divides
+into identical bars. Placement distributes cols across bars exactly —
+each bar takes its Bresenham share of the non-gap cells, widths ±1 —
+because rounding `stride×i` made gaps vary 0-3 cells and
+`floor(stride×⅔)` flipped to 1-cell bars near the 3-cell stride boundary
+(an 87-col terminal drew 2-cell bars where a 131-col one drew 1-cell).
+Bar values are log-spaced bands (hearing is logarithmic: bar 0 spans a
+few bins, the last spans hundreds), each bar the peak magnitude in its
+band with log10 height scaling; bin 0 (DC) is skipped and edges forced
+strictly increasing so every bar owns a distinct bin. Multiplier tiers
+(500/250/125 at ≤16/≤32/more bars) keep a full mix spanning the range —
+per-bin peaks on real music run ~0.02 (vs a pure tone's 0.12), so K=250
+at 19 bars reads ~78% with headroom for transients. Tops quantize to
+half-rows through the shared half-grid; the vertical gradient quantizes
+to horizontal bands (flat colours only on the grid), accent at the
+bottom rising to playing at the top, capped at 12 bands (fewer read as
+coarse steps on a meter). Empty `frequencyBins` blank the bars, like
+waveform — the analyzer empties bins when spectrum analysis is off, so
+this shows around startup and mode switches.
+
+#### Waveform
+
+Mirrored spectrum on the grid: contiguous 1-cell columns, low left →
+high right, from the same bar values as bars. Each column grows from the
+mid cell's centre line outward in half-row steps through the shared
+half-grid, so the bars gradient folds — band 0 (accent, the bars' base
+colour) caps the mid cell, playing sits at both extremes symmetrically.
+No stride/gap and no `maxBars` cap: the cap exists to stretch gapped
+bars, while contiguous columns already fill the width. Full-scale
+columns mirror about the mid row (odd row counts leave a half-cell tip
+at each edge; even counts stop short of the top). Empty bins blank.
+
+#### VU
+
+Stereo vertical level meter, first in the cycle after album art, on a
+square canvas (`fitVizBox`'s square branch, shared with circles and the
+cube). Two bars ~50% width each read the analyzer's per-channel envelopes
+raw and absolute (VU-reference gain ×5 lives in the analyzer — no
+auto-gain, which would read maxed at every steady volume); missing
+channel data mirrors the mono envelope. Gradient runs playing at the
+bottom to accent at the top, one band per row (the bars 12-band cap
+reads as coarse steps — the eye tracks the top edge).
+
+VU is deliberately excluded from the half-block pipeline: the always-on
+worst case, a solid near-full fill across the canvas every frame, where
+per-cell emits starve audio at 4K even as plain `fillRect`s (~17k
+single-cell ops/frame ≈ 500k+ context calls/s; termdom's `fillText` —
+grapheme segmentation + bidi per call — makes the half-grid glyph path
+far worse). It draws whole-row fill runs (O(rows) wide fills), with a
+single-band fallback on system colour names; bars/waveform keep the
+half-grid because their coverage rides the music and band-uniform cells
+keep per-cell emit cost at bars-mode levels. Do not reintroduce per-cell
+VU rendering — the regression test "stays off the half-block pipeline"
+locks it.
+
+A dB scale (0/-3/-6/-10/-20, `Visualizer.DB_TICKS`, tick d at level
+10^(d/20) of the height) sits in the 5-cell centre gap (`gap = 5` in
+`vu.js`, sized for the 3-cell `-10`/`-20` labels), drawn with cellgrid
+`fillText`, skipped under 10 rows — behind that gate ticks stay
+on-canvas and distinct (min spacing 1.85 rows). Tick rows use the same
+`rows − round(level·rows)` math as the bar tops; no track/background
+columns — bars only, on the cleared canvas.
+
+#### Circles
+
+Two centred rings (kick accent, snare playing), radii from per-band
+pulse levels, edges fading to theme bg over ~2 cells in three colour
+steps (the cellgrid has no alpha); snare paints last and wins overlap,
+idle collapses to a tiny base ring. Onsets run once per analysis payload
+on two bands defined as bin fractions of Nyquist: kick ≈ 40-160Hz,
+snare ≈ 1.5-6kHz (bass fundamentals stay out of the kick band, cymbal
+wash out of the snare band). Edges come from `onsetBandEdges(binCount,
+sampleRate)` — fftSize changes the bin count, not the bin→Hz scale, so
+the Hz range holds at every quality preset and at any reported rate
+(the analyzer defaults to 44100); payloads without a sample rate fall
+back to 44100. The kick is tonal — a couple of hot bins — so its metric
+is the band peak; a snare is broadband, energy spread over ~100 bins
+each ~25× tinier, so its metric is the band mean. `stepBand` gates on
+positive flux (sustained material rides the level, never gates) against
+a lock-in top with instant attack and τ ≈ 4s decay, comparing against
+the pre-attack value so rising hits read at true strength; arming
+requires a dip below the last hit's plateau or a 400ms timeout, so a
+sustained tone's slow attack can't re-trigger past the 120ms refractory
+window. Floors scale with the metric's range (kick's peak-bin magnitudes
+run ~25× the snare's band-mean). Pulse strength is relative to the
+pre-hit top (strongest recent hit = full radius, weaker ones scaled).
+Level uses a fast trailing EMA (τ ≈ 0.06s) so dips between hits survive;
+release τ is shorter for snare than kick. Rings rasterize per half-row
+through the shared half-grid — per-half distance test, |d−1| quantized
+against the fade width into a colour band — which loses the whole-row
+staircase; later writes win overlaps, so kick is painted before snare.
+
+#### Cube
+
+One wireframe, square box branch shared with circles/VU, tumbling on two
+analysis-clock angles (rotation is stepped in `update()` from the
+analyzer's dtSec, so it never stalls between draws and stays draw-FPS
+independent). Its half-edge scales with a single pulse level fed by
+_both_ circles onset bands — any hit lifts the pulse to the hit's
 strength (τ = 0.3s release), and the most recent hit's band picks the
 edge colour (kick → accent, snare → playing). `drawCubeCells` rotates
 the ±1 corners (X then Y), perspective-divides at FOV 4 (> √3, so the
@@ -649,12 +728,21 @@ vertical resolution at O(cells) writes, still pure cell ops — the
 2d-bitmap ban (invariant 1) is about the O(bitmap) rasterizer, not
 glyph compositing. Far edges dim halfway to the theme bg for a depth
 cue, and unparseable system colour names collapse the palette to one
-flat band. Bars, waveform, and circles rasterize through the same
-half-grid + `emitHalfCells` (bars/waveform write column halves;
-circles writes its ring halves per half-row), so they carry the
-half-block resolution — VU is the exception (see above).
-Future viz modes: add a renderer + a line in the controller's
-`syncVizNeeds()`.
+flat band.
+
+#### Shared raster and colour helpers
+
+`grid.js` owns the half-grid (`makeHalfGrid`, `halfLine`, `emitHalfCells`)
+used by bars, waveform, circles and cube; VU is the exception. `color.js`
+parses hex/rgb() theme values, builds gradients and ring fades, and
+provides the one band lookup that collapses unparseable system colour
+names to a single band for all five renderers.
+
+Adding a mode touches every registration point: `VIZ_MODES`
+(`ui/constants.js`), the `visualizerMode` config default
+(`src/constants.js`), `syncVizNeeds()`'s spectrum list
+(`ui/controller.js`), `fitVizBox()`'s square branch (`ui/artPane.js`),
+and the `update()`/`drawCells()` dispatch in the visualizer facade.
 
 ### Audio analysis (`src/utils/audioAnalyzer.js`)
 

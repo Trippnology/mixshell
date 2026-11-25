@@ -9,7 +9,7 @@ import { DBG } from '../utils/debug.js';
 // half blocks on every other terminal — TermDOM's auto fallback IS the
 // capability layer, there is no renderer setting. #vizCanvas always
 // carries the termdom-cellgrid context (direct cell writes; the
-// 2d-fillRect mask cost is why the cellgrid won — see visualizer.js) and
+// 2d-fillRect mask cost is why the cellgrid won — see visualizer/grid.js) and
 // serves both the visualizer modes and the charset album-art styles (the
 // glyph grid is cell-native; per-cell text on the 2d context would land
 // as terminal text runs with no resolution gain). Art and viz are

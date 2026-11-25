@@ -659,10 +659,9 @@ const CUBE_EDGES = [
 
 // --- Half-block cell grid ----------------------------------------------------
 // A half-grid is a cols × rows×2 colour-slot buffer, one top and one
-// bottom half per cell. Rasterizers (lines today, spectrum column tops
-// later) write into it; emitHalfCells turns each cell's half pair into
-// the cheapest cellgrid op. Still pure cell ops — the 2d-bitmap ban at
-// the top of this file is about the O(bitmap) rasterizer, not glyph
+// bottom half per cell. Rasterizers write into it; emitHalfCells turns
+// each cell's half pair into the cheapest cellgrid op. Still pure cell
+// ops — the 2d-bitmap ban is about the O(bitmap) rasterizer, not glyph
 // compositing; the VU dB scale already relies on fillText over cleared
 // cells.
 
