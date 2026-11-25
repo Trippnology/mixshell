@@ -23,7 +23,7 @@ import { createOnboarding } from './onboarding.js';
 import { createPlaylistPanel } from './playlistPanel.js';
 import { createSettingsPanel } from './settingsPanel.js';
 import { createSplash } from './splash.js';
-import { Visualizer } from './visualizer/index.js';
+import { MODES, Visualizer } from './visualizer/index.js';
 
 export function init(term, app, attachReady) {
 	const { document } = term;
@@ -817,12 +817,10 @@ export function init(term, app, attachReady) {
 
 	// Map config onto the viz stack: which modes need the spectrum, and the
 	// render-detail bar cap for the current quality level. Future modes opt
-	// into the spectrum by editing the mode list here; the analyzer stays
+	// into the spectrum via their registry entry; the analyzer stays
 	// mode-agnostic.
 	function syncVizNeeds() {
-		analyzer.setSpectrumEnabled(
-			['bars', 'waveform', 'circles', 'cube'].includes(vizMode()),
-		);
+		analyzer.setSpectrumEnabled(Boolean(MODES[vizMode()]?.needsSpectrum));
 		const quality = config.get('visualizerQuality');
 		visualizer.setMaxBars(VIZ_BARS[quality] || VIZ_BARS.medium);
 	}

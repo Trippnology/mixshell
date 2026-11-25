@@ -1,5 +1,6 @@
 import { cellAspect, sampleCells, sniffImageMime } from '../utils/cellart.js';
 import { DBG } from '../utils/debug.js';
+import { MODES } from './visualizer/index.js';
 
 // Album art / visualizer canvases (issues/035). A canvas holds exactly one
 // context for life, so the two roles own separate nodes inside #artBox.
@@ -105,20 +106,15 @@ export function createArtPane({ els, win, document, config, visualizer, log }) {
 	// 3n-1; the panel centers the box in the leftover width. Height stays
 	// the full budget under the track meta. maxBars rides the key: a
 	// quality change must refit even if the terminal didn't resize.
-	// Mode-aware: bars size the box to the bar stride; circles, the cube,
-	// and the VU meter want a visually square box (width = height × cell
-	// aspect).
+	// Mode-aware: the registry's box shape picks bar-stride sizing or a
+	// visually square box (width = height × cell aspect).
 	// The mode and ratio ride the key so a mode switch or measurement
 	// change refits even when the terminal itself didn't resize.
 	function fitVizBox() {
 		const key = `${win.innerWidth}x${win.innerHeight}x${visualizer.maxBars || 0}x${visualizer.mode}x${cellRatio}`;
 		if (vizKey === key) return;
 		vizKey = key;
-		if (
-			visualizer.mode === 'circles' ||
-			visualizer.mode === 'cube' ||
-			visualizer.mode === 'vu'
-		) {
+		if (MODES[visualizer.mode]?.box === 'square') {
 			const rows = boxRows();
 			const cols = Math.min(artAvailW(), Math.round(rows * cellRatio));
 			els.artBox.style.width = `${cols + 4}px`;

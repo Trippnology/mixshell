@@ -17,7 +17,8 @@
 //      edges rasterize on a half-row grid (2× vertical resolution) and
 //      emit as fills + half-block glyphs
 import assert from 'node:assert';
-import { Visualizer } from '../src/ui/visualizer/index.js';
+import { VIZ_MODES } from '../src/ui/constants.js';
+import { MODES, Visualizer } from '../src/ui/visualizer/index.js';
 import { onsetBandEdges } from '../src/ui/visualizer/onset.js';
 import { bandEdges } from '../src/ui/visualizer/spectrum.js';
 import { AudioAnalyzer } from '../src/utils/audioAnalyzer.js';
@@ -151,6 +152,21 @@ function assertInBounds(grid) {
 		assert(t.y >= 0 && t.y < grid.rows, 'glyph y out of grid');
 	}
 }
+
+describe('mode registry', () => {
+	it('covers every VIZ_MODES entry except albumart', () => {
+		for (const mode of VIZ_MODES) {
+			if (mode === 'albumart') continue;
+			assert.ok(MODES[mode], `missing mode module: ${mode}`);
+		}
+	});
+
+	it('has no mode module outside VIZ_MODES', () => {
+		for (const mode of Object.keys(MODES)) {
+			assert.ok(VIZ_MODES.includes(mode), `unregistered mode: ${mode}`);
+		}
+	});
+});
 
 describe('visualizer pipeline', () => {
 	const viz = new Visualizer();

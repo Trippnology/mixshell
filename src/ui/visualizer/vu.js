@@ -25,9 +25,9 @@ export const vu = {
 		if (cols < 2 || rows < 1) {
 			return;
 		}
-		// Gap wide enough for the widest label ('-20', 3 cells) plus a
-		// margin column on each side.
-		const gap = 5;
+		// Gap wide enough for the widest dB label plus a margin column on
+		// each side (DB_TICKS' '-20' is 3 cells → gap 5).
+		const gap = Math.max(...DB_TICKS.map(([, label]) => label.length)) + 2;
 		const barW = Math.floor((cols - gap) / 2);
 		if (barW < 1) {
 			return;

@@ -52,6 +52,10 @@ export class Visualizer {
 		this.cellRatio = ratio;
 	}
 
+	/**
+	 * Step onset state from one analysis frame.
+	 * @param {{frequencyBins: number[], sampleRate?: number, amplitude?: number, amplitudeL?: number, amplitudeR?: number}} data
+	 */
 	update(data) {
 		this.data = data;
 		MODES[this.mode]?.update?.(data, this, this._now());
