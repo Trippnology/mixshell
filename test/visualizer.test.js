@@ -585,6 +585,31 @@ describe('visualizer pipeline', () => {
 			);
 		});
 
+		it('degrades to a single band on system colour names', () => {
+			const v = new Visualizer();
+			v.setMode('vu');
+			v.update({
+				frequencyBins: [],
+				amplitude: 1,
+				amplitudeL: 1,
+				amplitudeR: 1,
+			});
+			const grid = mockGrid(COLS, ROWS);
+			v.drawVUCells(grid, {
+				accent: 'LinkText',
+				playing: 'CanvasText',
+				muted: 'GrayText',
+			});
+			const fills = grid.fills.map((f) => f.color);
+			assert(fills.length > 0, 'no output');
+			assert(!fills.includes(undefined), 'fillStyle assigned undefined');
+			assert.deepStrictEqual(
+				new Set(fills),
+				new Set(['CanvasText']),
+				'bar rows did not all use the fallback band',
+			);
+		});
+
 		it('stays off the half-block pipeline (whole-row fill runs)', () => {
 			// The meter is the always-on full-coverage worst case —
 			// per-cell emits (half-grid or otherwise) starved the audio at

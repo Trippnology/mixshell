@@ -585,7 +585,9 @@ export class Visualizer {
 			const height = Math.round(levels[i] * rows);
 			if (height <= 0) continue;
 			for (let y = rows - height; y < rows; y++) {
-				grid.fillStyle = bands[rows - 1 - y];
+				// A single-band fallback has no row for the upper runs — reuse
+				// its only band instead of assigning undefined to fillStyle.
+				grid.fillStyle = bands[Math.min(bands.length - 1, rows - 1 - y)];
 				grid.fillRect(x, y, width, 1);
 			}
 		}
