@@ -38,11 +38,13 @@ export const tabShortcuts = (seekStep) => ({
 		['Enter', 'Play'],
 		['Alt+Enter', 'Queue'],
 		['Alt+J', 'Queue next'],
-		['←', 'Back'],
+		// Arrows share one entry so the footer stays one row (issues/051).
+		['←/→', 'Back/Open'],
 		['a', 'Add all'],
 		['L', 'Add to Library'],
 		['f', 'Favourite'],
 		['Ctrl+F', 'Filter'],
+		['g', 'Go to'],
 	],
 	[SCREENS.PLAYLIST]: [
 		['↑/↓', 'Select'],

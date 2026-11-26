@@ -16,6 +16,7 @@ import { startUI } from './ui/app.js';
 import { AudioAnalyzer } from './utils/audioAnalyzer.js';
 import { listOutputDevices } from './utils/audioDevices.js';
 import { DBG } from './utils/debug.js';
+import { resolveDirectoryInput } from './utils/pathInput.js';
 import { filterLoadable, readPlaylistFile } from './utils/playlistIO.js';
 
 // Initialize the program
@@ -48,8 +49,15 @@ DBG(
 const config = new Config();
 config.load();
 
-// Set directory from command line or use default from config
-const mediaDirectory = options.directory || config.get('mediaDirectory');
+// Set directory from command line or use default from config. Resolve -d
+// before the UI sees it, so a confirmed choice is never stored relative
+// (issues/051); an unusable path still reaches the picker for a notice.
+const requestedDirectory = options.directory || config.get('mediaDirectory');
+const resolvedStart = requestedDirectory
+	? resolveDirectoryInput(requestedDirectory, { base: process.cwd() })
+	: null;
+const mediaDirectory = resolvedStart?.path || requestedDirectory;
+const startDirectory = options.directory ? mediaDirectory : undefined;
 
 // Initialize player and playlist
 const playlist = new Playlist();
@@ -99,6 +107,7 @@ const ui = await startUI({
 	library,
 	analyzer,
 	debug: options.debug,
+	startDirectory,
 });
 
 // Output device enumeration (issues/042): warm the session cache so the

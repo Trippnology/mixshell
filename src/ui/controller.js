@@ -17,6 +17,7 @@ import {
 	VIZ_MODES,
 } from './constants.js';
 import { makeEl } from './dom.js';
+import { createGoToPrompt } from './goToPrompt.js';
 import { createLibraryPanel } from './libraryPanel.js';
 import { createListView } from './listView.js';
 import { createOnboarding } from './onboarding.js';
@@ -28,7 +29,16 @@ import { MODES, Visualizer } from './visualizer/index.js';
 export function init(term, app, attachReady) {
 	const { document } = term;
 	const win = term.window;
-	const { player, playlist, browser, config, library, analyzer, debug } = app;
+	const {
+		player,
+		playlist,
+		browser,
+		config,
+		library,
+		analyzer,
+		debug,
+		startDirectory,
+	} = app;
 
 	const $ = (sel) => document.querySelector(sel);
 
@@ -110,6 +120,10 @@ export function init(term, app, attachReady) {
 		baseCursor: 0,
 		map: [],
 	};
+
+	// Go-to prompt for the browser tab; owns its keys while open, above
+	// digits/globals and the filter (issues/051).
+	const goToBrowser = createGoToPrompt();
 
 	const visualizer = new Visualizer();
 	visualizer.setMode(vizMode());
@@ -433,6 +447,7 @@ export function init(term, app, attachReady) {
 		el,
 		config,
 		log,
+		startDirectory,
 		onFinished: ({ dir, scan }) => {
 			if (dir) browser.loadDirectory(dir);
 			if (scan) {
@@ -464,7 +479,6 @@ export function init(term, app, attachReady) {
 	const settingsPanel = createSettingsPanel({
 		config,
 		library,
-		browser,
 		analyzer,
 		syncVizNeeds,
 		els,
@@ -703,7 +717,7 @@ export function init(term, app, attachReady) {
 	}
 
 	function renderBrowser() {
-		els.browserPath.textContent = `Dir: ${browser.currentDirectory}${filterSuffix()}`;
+		els.browserPath.textContent = `Dir: ${browser.currentDirectory}${filterSuffix()}${goToBrowser.suffix()}`;
 		listView.render(els.browserList, listItems());
 	}
 
@@ -1125,10 +1139,18 @@ export function init(term, app, attachReady) {
 			!e.metaKey &&
 			!e.altKey &&
 			key === 'f' &&
+			!goToBrowser.isOpen() &&
 			(state.activeTab === SCREENS.BROWSER ||
 				(state.activeTab === SCREENS.PLAYLIST && !playlistPanel.getPrompt()))
 		) {
 			if (!filter.open) openFilter();
+			render();
+			return;
+		}
+
+		// Media Directory prompt owns keys ahead of digits/globals and the
+		// settings Y/N prompt (invariant 5).
+		if (state.activeTab === SCREENS.SETTINGS && settingsPanel.promptKey(e)) {
 			render();
 			return;
 		}
@@ -1144,6 +1166,13 @@ export function init(term, app, attachReady) {
 		// typed path can contain shortcut keys (q, w, s, digits…). key()
 		// is false when no prompt is open.
 		if (state.activeTab === SCREENS.PLAYLIST && playlistPanel.key(e)) {
+			render();
+			return;
+		}
+
+		// Browser go-to prompt (issues/051): typed paths may contain
+		// shortcut letters/digits without firing them.
+		if (goToBrowser.key(e)) {
 			render();
 			return;
 		}
@@ -1234,7 +1263,15 @@ export function init(term, app, attachReady) {
 
 			case SCREENS.BROWSER:
 				if (key === KEYS.NAVIGATE_LEFT) browser.goBack();
-				else if (key === KEYS.SELECT && (e.altKey || e.shiftKey))
+				else if (key === KEYS.NAVIGATE_RIGHT) {
+					const selected = browser.getSelected();
+					if (selected?.isDirectory) browser.loadDirectory(selected.path);
+				} else if (key === 'g') {
+					goToBrowser.start({
+						base: browser.currentDirectory,
+						onConfirm: (dir) => browser.loadDirectory(dir),
+					});
+				} else if (key === KEYS.SELECT && (e.altKey || e.shiftKey))
 					queueBrowserSelection(false);
 				else if (key === KEYS.SELECT && e.ctrlKey) queueBrowserSelection(true);
 				else if (key === KEYS.SELECT) openBrowserEntry();

@@ -87,7 +87,7 @@ export class Config {
 								: 'Default'
 						}`,
 					],
-					['default_dir', 'Set default directory'],
+					['default_dir', `Media Directory: ${this.get('mediaDirectory')}`],
 					['audio_engine', `Audio Engine: ${this.get('audioEngine')}`],
 					['volume_step', `Volume Step: ${this.get('volumeStep')}%`],
 					['seek_step', `Seek Step: ${this.get('seekStep')}s`],

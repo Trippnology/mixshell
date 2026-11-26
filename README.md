@@ -37,7 +37,9 @@ play/pause, `n`/`p` next/previous, `s` stop, `m` mute, `↑`/`↓` volume,
 
 `Enter` plays what's under the cursor; `Alt+Enter` adds it to the queue
 instead. In the browser, `a` adds every audio file under the browsed
-directory — including subdirectories.
+directory — including subdirectories. Press `g` to type a directory path
+(relative paths start from the directory you're viewing), `←` to go back or
+up, and `→` to open the highlighted folder.
 
 ## Sound
 

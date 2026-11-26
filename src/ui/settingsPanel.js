@@ -13,6 +13,7 @@ import {
 	resetDeviceProbe,
 } from '../utils/audioDevices.js';
 import { ART_STYLES, THEMES, VIZ_BARS } from './constants.js';
+import { createGoToPrompt } from './goToPrompt.js';
 import { createSubtabs } from './subtabs.js';
 
 // Settings panel (issues/024): the Library panel's sub-screen pattern
@@ -21,7 +22,6 @@ import { createSubtabs } from './subtabs.js';
 export function createSettingsPanel({
 	config,
 	library,
-	browser,
 	analyzer,
 	syncVizNeeds,
 	els,
@@ -42,6 +42,9 @@ export function createSettingsPanel({
 	// settings rows, mirroring the library panel's stack/cursor-restore
 	// pattern. `pending` holds the Y/N prompt awaiting an answer.
 	const drill = { active: false, rootCursor: 0, pending: null };
+	// Media Directory row's inline prompt (issues/051), based on the
+	// current value; Enter saves the typed directory.
+	const goTo = createGoToPrompt();
 
 	const subtabs = createSubtabs({
 		views: config.settingsViews,
@@ -85,9 +88,11 @@ export function createSettingsPanel({
 
 	function render() {
 		subtabs.render();
-		els.settingsPath.textContent = drill.active
-			? `Settings › ${activeView().label} › Library Dirs`
-			: `Settings › ${activeView().label}`;
+		els.settingsPath.textContent = `${
+			drill.active
+				? `Settings › ${activeView().label} › Library Dirs`
+				: `Settings › ${activeView().label}`
+		}${goTo.suffix()}`;
 		renderList(els.settingsList, rows());
 	}
 
@@ -241,9 +246,15 @@ export function createSettingsPanel({
 				cycleAudioDevice();
 				break;
 			case 'default_dir':
-				config.set('mediaDirectory', browser.currentDirectory);
-				config.save();
-				showMessage('Default directory set to current directory');
+				goTo.start({
+					base: config.get('mediaDirectory'),
+					onConfirm: (dir) => {
+						config.set('mediaDirectory', dir);
+						config.save();
+						showMessage(`Media Directory: ${dir}`);
+						render();
+					},
+				});
 				break;
 			case 'theme': {
 				const v = config.cycle('theme', THEMES);
@@ -352,6 +363,7 @@ export function createSettingsPanel({
 		openDirEntry,
 		removeSelected,
 		confirmKey,
+		promptKey: (e) => goTo.key(e),
 		applySelected,
 	};
 }

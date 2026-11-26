@@ -107,3 +107,45 @@ describe('Browser collectAudioFiles', () => {
 		}
 	});
 });
+
+describe('Browser navigation (issues/051)', () => {
+	let root;
+
+	beforeEach(() => {
+		root = fs.mkdtempSync(path.join(os.tmpdir(), 'mixshell-browse-'));
+		makeTree(root);
+	});
+
+	afterEach(() => {
+		fs.rmSync(root, { recursive: true, force: true });
+	});
+
+	it('lists symlinked directories as directories', () => {
+		fs.symlinkSync(path.join(root, 'a'), path.join(root, 'linked'));
+		const browser = makeBrowser(root);
+		const linked = browser.entries.find((entry) => entry.name === 'linked');
+		assert.equal(linked.isDirectory, true);
+		browser.selectedIndex = browser.entries.indexOf(linked);
+		assert.equal(browser.openSelected().type, 'directory');
+		assert.equal(browser.currentDirectory, path.join(root, 'linked'));
+	});
+
+	it('keeps broken links as plain rows', () => {
+		fs.symlinkSync(path.join(root, 'nowhere'), path.join(root, 'broken'));
+		const browser = makeBrowser(root);
+		const broken = browser.entries.find((entry) => entry.name === 'broken');
+		assert.equal(broken.isDirectory, false);
+	});
+
+	it('goBack with empty history loads the parent', () => {
+		const browser = makeBrowser(path.join(root, 'a'));
+		assert.equal(browser.goBack(), true);
+		assert.equal(browser.currentDirectory, path.resolve(root));
+		assert.deepStrictEqual(browser.history, []);
+	});
+
+	it('goBack at the filesystem root returns false', () => {
+		const browser = makeBrowser(path.parse(root).root);
+		assert.equal(browser.goBack(), false);
+	});
+});

@@ -1,8 +1,9 @@
 import { homedir } from 'node:os';
-import path from 'node:path';
 
 import { Browser } from '../components/browser.js';
 import { listOutputDevices, resetDeviceProbe } from '../utils/audioDevices.js';
+import { resolveDirectoryInput } from '../utils/pathInput.js';
+import { createGoToPrompt } from './goToPrompt.js';
 
 // Rows visible in the picker window (issues/041): the dialog paints
 // centered over the app; longer listings scroll inside this window.
@@ -16,7 +17,17 @@ const LIST_ROWS = 9;
 // picker when more than one device is detected (single-device machines
 // skip it silently). Esc skips the whole flow; completion *and* skip
 // persist `onboarded: true` so the flow never nags again.
-export function createOnboarding({ document, el, config, log, onFinished }) {
+export function createOnboarding({
+	document,
+	el,
+	config,
+	log,
+	onFinished,
+	startDirectory,
+	home = homedir(),
+	resolve = resolveDirectoryInput,
+	listDevices = listOutputDevices,
+}) {
 	const dialog = document.createElement('dialog');
 	dialog.className = 'onboard';
 	const title = el('div', 'onboard-title');
@@ -40,6 +51,11 @@ export function createOnboarding({ document, el, config, log, onFinished }) {
 		// and sees a "listing" line until then.
 		devicesPromise: null,
 		devices: null,
+		// Picker's own go-to prompt; base is the directory being shown.
+		goTo: createGoToPrompt(),
+		// Set only when the launch directory is unusable; cleared on the
+		// first navigation (issues/051).
+		notice: null,
 	};
 
 	function start() {
@@ -49,9 +65,18 @@ export function createOnboarding({ document, el, config, log, onFinished }) {
 		state.dir = null;
 		state.scan = false;
 		state.cursor = 0;
-		state.browser = new Browser(homedir());
+		const candidate = startDirectory ?? config.get('mediaDirectory');
+		const resolved = candidate
+			? resolve(candidate, { base: process.cwd(), home })
+			: null;
+		const usable = resolved && !resolved.error;
+		state.browser = new Browser(usable ? resolved.path : home);
+		state.notice =
+			candidate && !usable
+				? `${resolved?.error ?? `${candidate} is not a directory`} — showing ${home}`
+				: null;
 		state.devices = null;
-		state.devicesPromise = listOutputDevices();
+		state.devicesPromise = listDevices();
 		dialog.showModal();
 		log('Onboarding started');
 		render();
@@ -119,7 +144,13 @@ export function createOnboarding({ document, el, config, log, onFinished }) {
 
 	function activate() {
 		if (state.step === 'pick') {
-			const entry = state.browser.entries[state.cursor];
+			// Row 0 is synthetic "This folder" (issues/051): Enter confirms
+			// the directory currently shown, wherever navigation took us.
+			if (state.cursor === 0) {
+				confirmDir(state.browser.currentDirectory);
+				return;
+			}
+			const entry = state.browser.entries[state.cursor - 1];
 			if (!entry) return;
 			// Enter on a directory confirms the choice (issues/041); `..`
 			// stays a navigation row — confirming the parent is nonsense.
@@ -136,21 +167,22 @@ export function createOnboarding({ document, el, config, log, onFinished }) {
 
 	function loadDir(dirPath) {
 		state.browser.loadDirectory(dirPath);
-		state.cursor = state.browser.selectedIndex;
+		state.cursor = state.browser.selectedIndex + 1; // row 0 is "This folder"
+		state.notice = null;
 	}
 
 	function drill() {
-		const entry = state.browser.entries[state.cursor];
+		if (state.cursor === 0) return;
+		const entry = state.browser.entries[state.cursor - 1];
 		if (entry?.isDirectory) loadDir(entry.path);
 	}
 
 	function ascend() {
+		// Browser.goBack() now climbs to the parent with empty history too.
 		if (state.browser.goBack()) {
-			state.cursor = state.browser.selectedIndex;
-			return;
+			state.cursor = state.browser.selectedIndex + 1;
+			state.notice = null;
 		}
-		const parent = path.resolve(state.browser.currentDirectory, '..');
-		if (parent !== state.browser.currentDirectory) loadDir(parent);
 	}
 
 	// --- Keys -----------------------------------------------------------------
@@ -164,14 +196,28 @@ export function createOnboarding({ document, el, config, log, onFinished }) {
 
 	function key(e) {
 		if (!state.open) return false;
-		if (e.key === 'Escape') {
-			end('Onboarding skipped — defaults kept');
+		// Prompt owns every key while open (invariant 5): typed paths may
+		// contain q/s/n/p/m/Space/digits without firing shortcuts.
+		if (state.goTo.key(e)) {
+			render();
 			return true;
 		}
 		const key = e.key;
+		if (key === 'Escape') {
+			end('Onboarding skipped — defaults kept');
+			return true;
+		}
+		if (state.step === 'pick' && key === 'g') {
+			state.goTo.start({
+				base: state.browser.currentDirectory,
+				onConfirm: (dir) => confirmDir(dir),
+			});
+			render();
+			return true;
+		}
 		const count =
 			state.step === 'pick'
-				? state.browser.entries.length
+				? state.browser.entries.length + 1
 				: state.step === 'scan'
 					? 2
 					: deviceRows().length;
@@ -203,16 +249,19 @@ export function createOnboarding({ document, el, config, log, onFinished }) {
 
 	function stepRows() {
 		if (state.step === 'pick') {
-			return state.browser.entries.map((entry) => ({
-				icon: entry.isDirectory
-					? '▸'
-					: entry.isPlaylist
-						? '≡'
-						: entry.isAudio
-							? '♪'
-							: '·',
-				text: entry.isDirectory ? `${entry.name}/` : entry.name,
-			}));
+			return [
+				{ icon: '▸', text: 'This folder/' },
+				...state.browser.entries.map((entry) => ({
+					icon: entry.isDirectory
+						? '▸'
+						: entry.isPlaylist
+							? '≡'
+							: entry.isAudio
+								? '♪'
+								: '·',
+					text: entry.isDirectory ? `${entry.name}/` : entry.name,
+				})),
+			];
 		}
 		if (state.step === 'scan') {
 			return [
@@ -267,8 +316,10 @@ export function createOnboarding({ document, el, config, log, onFinished }) {
 		if (!state.open) return;
 		if (state.step === 'pick') {
 			title.textContent = 'Welcome to MixShell — where is your music?';
-			sub.textContent = state.browser.currentDirectory;
-			hint.textContent = '↑↓ move · → open · ← back · Enter choose · Esc skip';
+			sub.textContent = `${state.notice ?? state.browser.currentDirectory}${state.goTo.suffix()}`;
+			hint.textContent = state.goTo.isOpen()
+				? 'Enter confirm · Esc cancel'
+				: '↑↓ move · → open · ← Back/up · g Go to · Enter choose · Esc skip';
 		} else if (state.step === 'scan') {
 			title.textContent = 'Scan into the library?';
 			sub.textContent = state.dir;

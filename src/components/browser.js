@@ -56,8 +56,18 @@ export class Browser extends EventEmitter {
 
 			// Process each item
 			this.entries = items.map((item) => {
-				const isDirectory = item.isDirectory();
 				const fullPath = path.join(dirPath, item.name);
+				// Dirent.isDirectory() is false for symlinks; a guarded stat
+				// follows the link so linked folders list and open like real
+				// ones (issues/051). Broken links stay plain rows.
+				let isDirectory = item.isDirectory();
+				if (item.isSymbolicLink()) {
+					try {
+						isDirectory = fs.statSync(fullPath).isDirectory();
+					} catch {
+						isDirectory = false;
+					}
+				}
 				const isAudio = !isDirectory && isAudioFile(item.name);
 				// Playlist containers (issues/028) are listed and loadable but
 				// never decode as audio.
@@ -113,7 +123,11 @@ export class Browser extends EventEmitter {
 			this.loadDirectory(previousDir, true); // true = skipHistory
 			return true;
 		}
-		return false;
+		// Fresh launch: ← climbs to the parent, same as the onboarding
+		// picker. At the filesystem root there is nowhere to go (issues/051).
+		const parent = path.resolve(this.currentDirectory, '..');
+		if (parent === path.resolve(this.currentDirectory)) return false;
+		return this.loadDirectory(parent, true);
 	}
 
 	isParentDirectory(child, parent) {
