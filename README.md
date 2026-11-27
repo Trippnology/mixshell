@@ -10,6 +10,13 @@ Under the hood it renders a full terminal UI
 ffmpeg can decode (MP3, FLAC, WAV, OGG, m4a, …), shows album art and a
 live visualizer — all without leaving the terminal.
 
+![MixShell's Main tab showing album art and keyboard shortcuts in the footer](assets/mixshell-screenshot.png)
+
+MixShell is in beta. It works well for its author on Linux, but has had few
+other users yet. Feedback, bug reports, and macOS reports (see
+[Media keys](#macos)) are very welcome at
+[github.com/Trippnology/mixshell/issues](https://github.com/Trippnology/mixshell/issues).
+
 ## Installation
 
 You'll need [Node.js](https://nodejs.org) 22.12.0 or newer (check with
@@ -179,11 +186,27 @@ the condensed version of the same document.
 
 ## History
 
-TODO: Write history
+MixShell began on 2 March 2025 as a small terminal MP3 player built on
+[terminal-kit](https://github.com/cronvel/terminal-kit), with album art
+drawn as ASCII. terminal-kit served it well for a year and a half, but
+TermDOM came along and was a lot more enjoyable to work with: HTML, CSS and
+a real DOM, in the terminal. The UI was rewritten on TermDOM in August 2026.
+
+The rest followed quickly: ffmpeg decoding and a SQLite library (October
+2026), MPRIS and media keys, a second audio engine, native album art, and
+five visualizer modes.
 
 ## Credits
 
-TODO: Write credits
+MixShell was created by [Trippnology](https://trippnology.com/), but it would not be possible without:
+
+- **[Brian Kim](https://github.com/brainkim)** — author of
+  [TermDOM](https://github.com/bikeshaving/termdom), the terminal UI engine
+  MixShell is built on.
+- **[titanism](https://github.com/titanism)** ([Forward Email](https://forwardemail.net)) —
+  TermDOM's `<img>` and `<canvas>` support
+  ([PR #125](https://github.com/bikeshaving/termdom/pull/125)), which
+  MixShell's album art is drawn with.
 
 ## License
 

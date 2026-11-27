@@ -1,11 +1,11 @@
 {
 	"name": "@trippnology/mixshell",
 	"version": "0.6.0",
-	"description": "Console-based music player",
+	"description": "Terminal-based music player",
 	"main": "src/index.js",
 	"type": "module",
 	"bin": {
-		"mixshell": "./src/index.js"
+		"mixshell": "src/index.js"
 	},
 	"engines": {
 		"node": ">=22.12.0"
@@ -16,6 +16,11 @@
 		"lint": "node node_modules/@biomejs/biome/bin/biome check .",
 		"lint:fix": "node node_modules/@biomejs/biome/bin/biome check --write ."
 	},
+	"prepublishOnly": "npm test && npm run lint",
+	"files": [
+		"src",
+		"assets"
+	],
 	"keywords": [
 		"music",
 		"player",
@@ -25,6 +30,17 @@
 	],
 	"author": "Rikki Tripp - Trippnology",
 	"license": "MIT",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/Trippnology/mixshell.git"
+	},
+	"bugs": {
+		"url": "https://github.com/Trippnology/mixshell/issues"
+	},
+	"homepage": "https://github.com/Trippnology/mixshell#readme",
+	"publishConfig": {
+		"registry": "https://registry.npmjs.org/"
+	},
 	"dependencies": {
 		"@b9g/termdom": "0.2.7",
 		"@ffmpeg-installer/ffmpeg": "1.1.0",

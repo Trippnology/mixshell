@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { mkdirSync } from 'node:fs';
+import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
 import './alsa-setup.js';
 import { Command } from 'commander';
@@ -26,7 +27,7 @@ const program = new Command();
 program
 	.name('mixshell')
 	.description('Console-based music player')
-	.version('1.0.0')
+	.version(createRequire(import.meta.url)('../package.json').version)
 	.option('-d, --directory <path>', 'specify media directory')
 	.option('-p, --playlist <path>', 'load playlist file')
 	.option('--debug', 'show the debug tab')
