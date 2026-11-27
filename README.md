@@ -39,11 +39,12 @@ mixshell -p ./playlist.json       # load a saved playlist
 
 Everything on screen can be reached with the arrow keys and `Enter`, and
 the keys you can press are always listed in the footer. The global keys:
-`Space` play/pause, `n`/`p` next/previous, `s` stop, `m` mute, `1`–`5`
-switch tabs (`6` with `--debug`), `q` quit. The arrow keys depend on the
-tab: `↑`/`↓` volume and `←`/`→` seek on Main; `↑`/`↓` select on Browser,
-Playlist, Library and Settings; `←`/`→` Back/Open on Browser, step ±1 on
-Settings. `w` save playlist is on Playlist only.
+`Space` play/pause, `n`/`p` next/previous, `s` stop, `m` mute. `1`–`5`
+switch tabs in the order shown in the header (`6` with `--debug`); `q`
+quits. The arrow keys depend on the tab: `↑`/`↓` volume and `←`/`→` seek
+on Main; `↑`/`↓` select on Playlist, Library, Browser and Settings;
+`←`/`→` Back/Open on Browser, step ±1 on Settings. `w` save playlist is
+on Playlist only.
 
 `Enter` plays what's under the cursor; `Alt+Enter` adds it to the queue
 instead. In the browser, `a` adds every audio file under the browsed

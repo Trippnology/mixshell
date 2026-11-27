@@ -202,9 +202,9 @@ function pressKey(ui, name, mods = {}) {
 
 const TABS = [
 	SCREENS.MAIN,
-	SCREENS.BROWSER,
 	SCREENS.PLAYLIST,
 	SCREENS.LIBRARY,
+	SCREENS.BROWSER,
 	SCREENS.SETTINGS,
 ];
 
@@ -419,6 +419,27 @@ describe('headless layout (issues/066)', () => {
 		assert.ok(screen[1].includes('[ Settings ]'));
 		assert.ok(screen[2].startsWith('╭'));
 		assert.equal(screen.length, 39);
+	});
+
+	it('shows tabs in order and maps digits 1-5 to the visible bar', () => {
+		const ui = makeUI(80, 39);
+		const header = ui.rowsOf()[0];
+		let at = -1;
+		for (const tab of TABS) {
+			const label = `[ ${tab[0].toUpperCase()}${tab.slice(1)} ]`;
+			const found = header.indexOf(label, at + 1);
+			assert.ok(found > at, `${label}: visible in header order`);
+			at = found;
+		}
+		for (const [i, tab] of TABS.entries()) {
+			ui.switchTab(SCREENS.MAIN);
+			pressKey(ui, String(i + 1));
+			assert.equal(
+				ui.document.querySelector('.tab.active')?.dataset.tab,
+				tab,
+				`key ${i + 1} opens ${tab}`,
+			);
+		}
 	});
 
 	it('keeps the art box and meta block inside the panel', () => {
