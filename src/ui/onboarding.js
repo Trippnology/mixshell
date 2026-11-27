@@ -15,7 +15,8 @@ const LIST_ROWS = 9;
 // mode is needed. Steps: pick the music directory (a private Browser
 // rooted at $HOME), offer the initial scan, offer the output-device
 // picker when more than one device is detected (single-device machines
-// skip it silently). Esc skips the whole flow; completion *and* skip
+// skip it silently). Esc skips only the first step; on later steps it
+// finishes with the answers already applied (issues/056). Both routes
 // persist `onboarded: true` so the flow never nags again.
 export function createOnboarding({
 	document,
@@ -98,6 +99,13 @@ export function createOnboarding({
 		if (callback) callback({ dir: state.dir, scan: state.scan });
 	}
 
+	// Every completion route — last question, auto-skip of the device step,
+	// and Esc after a choice — shares this call, so the app's follow-up
+	// (browser reload, optional scan, post-onboarding advice) cannot drift.
+	function finish() {
+		end('Onboarding complete', onFinished);
+	}
+
 	// --- Steps ---------------------------------------------------------------
 
 	function confirmDir(dir) {
@@ -126,7 +134,7 @@ export function createOnboarding({
 			state.devices = devices;
 			// Single-device machines skip the step silently (issues/041).
 			if (devices.length > 1) render();
-			else end('Onboarding complete', onFinished);
+			else finish();
 		});
 	}
 
@@ -139,7 +147,7 @@ export function createOnboarding({
 			// clears any poisoned probe verdict.
 			resetDeviceProbe(id);
 		}
-		end('Onboarding complete', onFinished);
+		finish();
 	}
 
 	function activate() {
@@ -208,7 +216,11 @@ export function createOnboarding({
 		}
 		const key = e.key;
 		if (key === 'Escape') {
-			end('Onboarding skipped — defaults kept');
+			// Only the pick step skips: later steps already applied their
+			// answers to config (issues/056), so finish through the same
+			// path as a completed run and let onFinished apply them.
+			if (state.step === 'pick') end('Onboarding skipped — defaults kept');
+			else finish();
 			return true;
 		}
 		if (state.step === 'pick' && key === 'g') {
@@ -327,11 +339,11 @@ export function createOnboarding({
 		} else if (state.step === 'scan') {
 			title.textContent = 'Scan into the library?';
 			sub.textContent = state.dir;
-			hint.textContent = '↑↓ choose · Enter confirm · Esc skip';
+			hint.textContent = '↑↓ choose · Enter confirm · Esc finish (no scan)';
 		} else {
 			title.textContent = 'Choose output device';
 			sub.textContent = 'Applies from the next play';
-			hint.textContent = '↑↓ choose · Enter confirm · Esc skip';
+			hint.textContent = '↑↓ choose · Enter confirm · Esc finish';
 		}
 		paintRows(stepRows());
 	}

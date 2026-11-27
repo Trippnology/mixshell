@@ -40,10 +40,10 @@ function fakeNode(tag) {
 	return node;
 }
 
-function setup({ startDirectory, mediaDirectory }) {
+function setup({ startDirectory, mediaDirectory, devices = [], audioDevice }) {
 	const document = { createElement: fakeNode, body: fakeNode('body') };
 	const config = {
-		data: { mediaDirectory },
+		data: { mediaDirectory, audioDevice },
 		get(key) {
 			return this.data[key];
 		},
@@ -61,7 +61,7 @@ function setup({ startDirectory, mediaDirectory }) {
 		onFinished: (result) => finished.push(result),
 		startDirectory,
 		home: mediaDirectory,
-		listDevices: async () => [],
+		listDevices: async () => devices,
 	});
 	const dialog = document.body.children[0];
 	return {
@@ -165,5 +165,47 @@ describe('Onboarding directory picker (issues/051)', () => {
 		ui.onboarding.key({ key: 'Enter' });
 		assert.equal(ui.config.get('mediaDirectory'), music);
 		assert.equal(ui.title.textContent, 'Scan into the library?');
+	});
+
+	it('Esc on scan finishes with the folder applied and no scan (056)', () => {
+		const ui = setup({ startDirectory: music, mediaDirectory: home });
+		ui.onboarding.start();
+		assert.match(ui.hint.textContent, /Esc skip/);
+		ui.onboarding.key({ key: 'Enter' }); // "This folder" → music
+		assert.match(ui.hint.textContent, /Esc finish \(no scan\)/);
+		ui.onboarding.key({ key: 'Escape' });
+		assert.equal(ui.onboarding.isOpen(), false);
+		assert.equal(ui.config.get('onboarded'), true);
+		assert.equal(ui.config.get('mediaDirectory'), music);
+		assert.equal(ui.config.get('libraryDirs'), undefined);
+		assert.deepEqual(ui.finished, [{ dir: music, scan: false }]);
+	});
+
+	it('Esc on device keeps the scan answer and the stored device (056)', async () => {
+		const ui = setup({
+			startDirectory: music,
+			mediaDirectory: home,
+			audioDevice: 'stored',
+			devices: [
+				{ id: 'one', name: 'One' },
+				{ id: 'two', name: 'Two' },
+			],
+		});
+		ui.onboarding.start();
+		ui.onboarding.key({ key: 'Enter' });
+		ui.onboarding.key({ key: 'y' });
+		assert.equal(ui.config.get('libraryScanOnStart'), true);
+		assert.match(ui.hint.textContent, /Esc finish$/);
+		await Promise.resolve(); // enumeration resolves with two devices
+		assert.deepEqual(
+			ui.body.children.map((row) => row.children[1].textContent),
+			['Default (system output)', 'One', 'Two'],
+		);
+		ui.onboarding.key({ key: 'Escape' });
+		assert.equal(ui.onboarding.isOpen(), false);
+		assert.equal(ui.config.get('onboarded'), true);
+		assert.equal(ui.config.get('audioDevice'), 'stored');
+		assert.deepEqual(ui.config.get('libraryDirs'), [music]);
+		assert.deepEqual(ui.finished, [{ dir: music, scan: true }]);
 	});
 });
