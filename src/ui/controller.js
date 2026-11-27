@@ -68,6 +68,7 @@ export function init(term, app, attachReady) {
 		browserList: $('#browserList'),
 		playlistInfo: $('#playlistInfo'),
 		playlistList: $('#playlistList'),
+		playlistEmpty: $('#playlistEmpty'),
 		librarySubtabs: $('#librarySubtabs'),
 		libraryPath: $('#libraryPath'),
 		libraryList: $('#libraryList'),
@@ -142,6 +143,9 @@ export function init(term, app, attachReady) {
 		favPaths: new Set(),
 		debugMessages: [],
 		toastTimer: null,
+		// Onboarding advice waits for scanDone when a scan was started:
+		// scanProgress owns the single toast slot until then (issues/060).
+		adviceAfterScan: false,
 		vizInterval: null,
 		vizHandler: null,
 	};
@@ -479,6 +483,7 @@ export function init(term, app, attachReady) {
 	});
 
 	// --- Onboarding (issues/041) -------------------------------------------------
+	const LOAD_ADVICE = 'Visit the Library or Browser to load music';
 	// First-run setup as a real top-layer <dialog> (termdom showModal — the
 	// page behind is inert, so nothing else needs parking). Completion hands
 	// back the chosen directory + scan answer: the app browser follows the
@@ -498,10 +503,15 @@ export function init(term, app, attachReady) {
 		log,
 		startDirectory,
 		onFinished: ({ dir, scan }) => {
+			state.adviceAfterScan = scan && playlist.tracks.length === 0;
+			if (!scan && playlist.tracks.length === 0) showMessage(LOAD_ADVICE);
 			if (dir) reloadBrowserDirectory(dir);
 			if (scan) {
 				showMessage('Scanning library…');
-				library.scan().catch(handleError);
+				library.scan().catch((error) => {
+					state.adviceAfterScan = false;
+					handleError(error);
+				});
 			}
 		},
 	});
@@ -822,6 +832,7 @@ export function init(term, app, attachReady) {
 
 	function renderPlaylist() {
 		renderPlaylistHeader();
+		els.playlistEmpty.classList.toggle('hidden', playlist.tracks.length > 0);
 		listView.render(els.playlistList, listItems());
 	}
 
@@ -1486,8 +1497,11 @@ export function init(term, app, attachReady) {
 		if (state.activeTab === SCREENS.LIBRARY) render();
 	});
 	library.on('scanDone', ({ indexed, failed = 0 }) => {
+		const empty = !playlist.tracks.length;
+		const advice = state.adviceAfterScan && empty ? ` — ${LOAD_ADVICE}` : '';
+		state.adviceAfterScan = false;
 		showMessage(
-			`Library scan complete: ${indexed} tracks${failed ? ` (${failed} unreadable)` : ''}`,
+			`Library scan complete: ${indexed} tracks${failed ? ` (${failed} unreadable)` : ''}${advice}`,
 		);
 		// Scan changed list membership; drilled snapshots are stale. The
 		// settings dir list shows index counts, so it refreshes too.

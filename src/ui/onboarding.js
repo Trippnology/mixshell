@@ -219,7 +219,8 @@ export function createOnboarding({
 			// Only the pick step skips: later steps already applied their
 			// answers to config (issues/056), so finish through the same
 			// path as a completed run and let onFinished apply them.
-			if (state.step === 'pick') end('Onboarding skipped — defaults kept');
+			if (state.step === 'pick')
+				end('Onboarding skipped — defaults kept', onFinished);
 			else finish();
 			return true;
 		}

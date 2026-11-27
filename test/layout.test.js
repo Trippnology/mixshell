@@ -38,7 +38,7 @@ function stripWhitespace(node) {
 	}
 }
 
-function makeUI(cols, rows) {
+function makeUI(cols, rows, { fresh = false } = {}) {
 	const proc = {
 		stdout: {
 			columns: cols,
@@ -121,7 +121,7 @@ function makeUI(cols, rows) {
 		reset() {},
 	});
 	const config = new Config();
-	config.fresh = false;
+	config.fresh = fresh;
 	const app = {
 		player,
 		playlist,
@@ -175,6 +175,7 @@ function makeUI(cols, rows) {
 		document,
 		library,
 		player,
+		playlist,
 		rowsOf,
 		footerRows,
 		headerRows,
@@ -207,6 +208,30 @@ const TABS = [
 ];
 
 describe('headless layout (issues/066)', () => {
+	it('toasts load advice after onboarding skip, never on ordinary launch (060)', () => {
+		const ordinary = makeUI(80, 39);
+		assert.equal(ordinary.document.querySelector('#toastMsg').textContent, '');
+		const ui = makeUI(80, 39, { fresh: true });
+		pressKey(ui, 'Escape');
+		assert.equal(
+			ui.document.querySelector('#toastMsg').textContent,
+			'Visit the Library or Browser to load music',
+		);
+	});
+
+	it('shows the playlist placeholder only for an empty queue (060)', () => {
+		const ui = makeUI(80, 39);
+		ui.switchTab(SCREENS.PLAYLIST);
+		const placeholder = ui.document.querySelector('#playlistEmpty');
+		assert.ok(!placeholder.classList.contains('hidden'));
+		ui.playlist.tracks = [{ path: '/music/a.mp3' }];
+		ui.playlist.emit('updated');
+		assert.ok(placeholder.classList.contains('hidden'));
+		ui.playlist.tracks = [];
+		ui.playlist.emit('updated');
+		assert.ok(!placeholder.classList.contains('hidden'));
+	});
+
 	it('keeps the footer row count when the seek row hides or shows', () => {
 		const ui = makeUI(80, 39);
 		assert.equal(ui.footerRows(), 4);
