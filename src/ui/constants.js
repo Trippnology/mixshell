@@ -106,7 +106,17 @@ export const SEARCH_SHORTCUTS = [
 
 // Theme: one class per palette (default is classless) — blocks in
 // style.css; list must match the cycle order in applySetting().
-export const THEMES = ['default', 'terminal', 'nord', 'dracula', 'gruvbox'];
+export const THEMES = [
+	'default',
+	'terminal',
+	'nord',
+	'dracula',
+	'gruvbox',
+	'monokai',
+	'tokyo-night',
+	'solarized-dark',
+	'night-owl',
+];
 
 // Album art style cycle order for the settings panel (applySetting).
 export const ART_STYLES = [

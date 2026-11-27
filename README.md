@@ -181,8 +181,11 @@ row names the setting you want. Changes are saved as soon as you make them
 
 ### UI
 
-- **Theme** — `theme`: `default` (default), `terminal`, `nord`, `dracula`
-  or `gruvbox`.
+- **Theme** — `theme`: `default` (default), `terminal`, `nord`, `dracula`,
+  `gruvbox`, `monokai`, `tokyo-night`, `solarized-dark` or `night-owl`.
+  `terminal` has no palette of its own: it uses the colours of whatever
+  colour scheme your terminal is configured with (its default foreground
+  and background, plus blue and bright black).
 - **Album Art Style** — `albumArtStyle`: `blocks` (default), `basic`,
   `binary`, `braille`, `braille_plus`, `medium` or `complex`.
 

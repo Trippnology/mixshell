@@ -13,6 +13,7 @@ import { SCREENS } from '../src/constants.js';
 import {
 	globalShortcuts,
 	SEARCH_SHORTCUTS,
+	THEMES,
 	tabShortcuts,
 } from '../src/ui/constants.js';
 import { init } from '../src/ui/controller.js';
@@ -38,7 +39,11 @@ function stripWhitespace(node) {
 	}
 }
 
-function makeUI(cols, rows, { fresh = false, startupNotices = [] } = {}) {
+function makeUI(
+	cols,
+	rows,
+	{ fresh = false, startupNotices = [], theme } = {},
+) {
 	const proc = {
 		stdout: {
 			columns: cols,
@@ -122,6 +127,8 @@ function makeUI(cols, rows, { fresh = false, startupNotices = [] } = {}) {
 	});
 	const config = new Config();
 	config.fresh = fresh;
+	// In-memory only: set() never touches the config file.
+	if (theme) config.set('theme', theme);
 	const app = {
 		player,
 		playlist,
@@ -564,4 +571,46 @@ describe('Startup notices (issues/063)', () => {
 		pressKey(ui, 'Escape');
 		assert.equal(toast.textContent, notice);
 	});
+});
+
+describe('Themes', () => {
+	// A mistyped class, or a name listed in THEMES without a CSS block,
+	// falls back to the default palette silently — so every entry is
+	// resolved through the real engine.
+	const PALETTE = [
+		'--fg',
+		'--bg',
+		'--accent',
+		'--muted',
+		'--playing',
+		'--sel-bg',
+		'--sel-fg',
+		'--border',
+	];
+	// System colour keywords, not hex.
+	const KEYWORD_THEMES = new Set(['default', 'terminal']);
+
+	for (const theme of THEMES) {
+		it(`${theme}: applies as the only body theme class`, () => {
+			const ui = makeUI(80, 39, { theme });
+			const classes = [...ui.document.body.classList]
+				.filter((name) => name.startsWith('theme-'))
+				.sort();
+			assert.deepEqual(classes, [`theme-${theme}`]);
+		});
+
+		if (!KEYWORD_THEMES.has(theme)) {
+			it(`${theme}: resolves all eight palette vars`, () => {
+				const ui = makeUI(80, 39, { theme });
+				const style = ui.term.window.getComputedStyle(ui.document.body);
+				for (const v of PALETTE) {
+					assert.match(
+						style.getPropertyValue(v).trim(),
+						/^#[0-9a-f]{6}$/,
+						`${theme} ${v}`,
+					);
+				}
+			});
+		}
+	}
 });

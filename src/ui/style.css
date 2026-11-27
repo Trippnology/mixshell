@@ -481,3 +481,52 @@ body.theme-gruvbox {
 	--sel-fg: #282828;
 	--border: #504945;
 }
+
+/* Monokai — the classic Sublime Text palette */
+body.theme-monokai {
+	--fg: #f8f8f2;
+	--bg: #272822;
+	--accent: #f92672;
+	--muted: #75715e;
+	--playing: #a6e22e;
+	--sel-bg: #f92672;
+	--sel-fg: #272822;
+	--border: #49483e;
+}
+
+/* Tokyo Night (github.com/tokyo-night/tokyo-night-vscode-theme) */
+body.theme-tokyo-night {
+	--fg: #c0caf5;
+	--bg: #1a1b26;
+	--accent: #7aa2f7;
+	--muted: #787c99;
+	--playing: #9ece6a;
+	--sel-bg: #7aa2f7;
+	--sel-fg: #1a1b26;
+	--border: #3d59a1;
+}
+
+/* Solarized Dark (ethanschoonover.com/solarized) — base03 bg, base0 body
+ * text, base01 secondary, per the palette's own use table. */
+body.theme-solarized-dark {
+	--fg: #839496;
+	--bg: #002b36;
+	--accent: #268bd2;
+	--muted: #586e75;
+	--playing: #859900;
+	--sel-bg: #268bd2;
+	--sel-fg: #002b36;
+	--border: #586e75;
+}
+
+/* Night Owl (github.com/sdras/night-owl-vscode-theme) */
+body.theme-night-owl {
+	--fg: #d6deeb;
+	--bg: #011627;
+	--accent: #7fdbca;
+	--muted: #5f7e97;
+	--playing: #addb67;
+	--sel-bg: #7fdbca;
+	--sel-fg: #011627;
+	--border: #5f7e97;
+}
