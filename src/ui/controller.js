@@ -12,6 +12,7 @@ import { createConfirm } from './confirmPrompt.js';
 import {
 	globalShortcuts,
 	SEARCH_SHORTCUTS,
+	SETTINGS_DEVICE_SHORTCUTS,
 	SETTINGS_DIR_SHORTCUTS,
 	THEMES,
 	tabShortcuts,
@@ -106,9 +107,11 @@ export function init(term, app, attachReady) {
 	function localShortcutEntries() {
 		let local = isSearchRoot()
 			? SEARCH_SHORTCUTS
-			: state.activeTab === SCREENS.SETTINGS && settingsPanel.isDrilled()
-				? SETTINGS_DIR_SHORTCUTS
-				: tabShortcuts(config.get('seekStep'))[state.activeTab];
+			: state.activeTab === SCREENS.SETTINGS && settingsPanel.isDeviceList()
+				? SETTINGS_DEVICE_SHORTCUTS
+				: state.activeTab === SCREENS.SETTINGS && settingsPanel.isDrilled()
+					? SETTINGS_DIR_SHORTCUTS
+					: tabShortcuts(config.get('seekStep'))[state.activeTab];
 		// `t` only applies on the Most Played view (issues/032).
 		if (
 			state.activeTab === SCREENS.LIBRARY &&
@@ -1379,10 +1382,20 @@ export function init(term, app, attachReady) {
 			case SCREENS.SETTINGS:
 				if (key === '[') settingsPanel.cycleView(-1);
 				else if (key === ']') settingsPanel.cycleView(1);
+				else if (key === 'Escape' && settingsPanel.isDeviceList())
+					settingsPanel.ascend();
+				else if (key === KEYS.SELECT && settingsPanel.isDeviceList())
+					settingsPanel.chooseDevice();
 				else if (key === KEYS.SELECT && settingsPanel.isDrilled())
 					settingsPanel.openDirEntry();
 				else if (key === KEYS.SELECT) settingsPanel.applySelected();
-				else if (key === KEYS.NAVIGATE_LEFT) settingsPanel.ascend();
+				else if (key === KEYS.NAVIGATE_LEFT && settingsPanel.isDrilled())
+					settingsPanel.ascend();
+				else if (key === KEYS.NAVIGATE_LEFT) {
+					// Value rows step back; action rows keep ← as Back/no-op.
+					if (!settingsPanel.applySelected(-1)) settingsPanel.ascend();
+				} else if (key === KEYS.NAVIGATE_RIGHT && !settingsPanel.isDrilled())
+					settingsPanel.applySelected(1);
 				else if (key === KEYS.DELETE) settingsPanel.removeSelected();
 				break;
 		}

@@ -74,6 +74,7 @@ export const tabShortcuts = (seekStep) => ({
 	[SCREENS.SETTINGS]: [
 		['[ / ]', 'View'],
 		['↑/↓', 'Select'],
+		['←/→', 'Step ±1'],
 		['Enter', 'Change'],
 	],
 });
@@ -84,6 +85,13 @@ export const SETTINGS_DIR_SHORTCUTS = [
 	['Del', 'Remove'],
 	['Enter', 'Info'],
 	['←', 'Back'],
+];
+
+// Settings → General → Output device list (issue 058): its own footer row.
+export const SETTINGS_DEVICE_SHORTCUTS = [
+	['↑/↓', 'Choose'],
+	['Enter', 'Apply'],
+	['←/Esc', 'Back'],
 ];
 
 // Library › Search at root level eats plain typing, so its local row

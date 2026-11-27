@@ -57,8 +57,20 @@ export class Config {
 	// Cycle a setting through its option list (wraps), persist, return the
 	// new value. Unknown/missing current lands on options[0].
 	cycle(key, options) {
+		return this.step(key, options, 1);
+	}
+
+	// Step a setting through its options, wrapping in either direction.
+	// Missing/stale values land on the first option forward, the last back.
+	step(key, options, direction = 1) {
 		const index = options.indexOf(this.get(key));
-		const value = options[(index + 1) % options.length];
+		const next =
+			index === -1
+				? direction > 0
+					? 0
+					: options.length - 1
+				: (index + direction + options.length) % options.length;
+		const value = options[next];
 		this.set(key, value);
 		this.save();
 		return value;

@@ -2,6 +2,7 @@ import assert from 'node:assert';
 
 import { Config } from '../src/components/config.js';
 import { DEFAULT_CONFIG } from '../src/constants.js';
+import { THEMES } from '../src/ui/constants.js';
 
 const generalView = (config) =>
 	config.settingsViews.find((view) => view.key === 'general');
@@ -24,5 +25,19 @@ describe('Config settings views (issues/048)', () => {
 		assert.equal(label(), 'Media Keys: OFF');
 		config.set('mediaKeys', true);
 		assert.equal(label(), 'Media Keys: ON');
+	});
+
+	it('steps settings backward and forward, wrapping both ways', () => {
+		const config = new Config({ platform: 'linux' });
+		config.save = () => {}; // never write the real config file in a test
+		config.set('theme', 'nord');
+		assert.equal(config.step('theme', THEMES, -1), 'terminal');
+		assert.equal(config.step('theme', THEMES, 1), 'nord');
+		assert.equal(config.cycle('theme', THEMES), 'dracula');
+		config.set('theme', THEMES[0]);
+		assert.equal(config.step('theme', THEMES, -1), THEMES.at(-1));
+		config.set('theme', 'not-an-option');
+		assert.equal(config.step('theme', THEMES, -1), THEMES.at(-1));
+		assert.equal(config.step('theme', THEMES, 1), THEMES[0]);
 	});
 });

@@ -132,10 +132,11 @@ queue-after-current in any terminal. Other terminals can't tell
 `Shift+Enter` from plain `Enter`, so MixShell doesn't guess — use the
 `Alt` spellings there.
 
-**Choosing a sound device.** Settings → General → Output device cycles
-through your system's output devices. As an override (for scripts and
-launchers), the default engine also honours the `MIXSHELL_AUDIO_DEVICE`
-environment variable, e.g. `MIXSHELL_AUDIO_DEVICE=pulse:my-sink mixshell`.
+**Choosing a sound device.** Settings → General → Output device opens a list
+of your output devices; pick one with `↑`/`↓` and `Enter`. `←`/`→` on the row
+step through devices directly. As an override (for scripts and launchers),
+the default engine also honours the `MIXSHELL_AUDIO_DEVICE` environment
+variable, e.g. `MIXSHELL_AUDIO_DEVICE=pulse:my-sink mixshell`.
 
 **`webaudio` on Linux (JACK).** The `webaudio` prebuilts use the JACK
 audio API. Most desktops running PipeWire just need the `pipewire-jack`

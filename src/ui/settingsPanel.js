@@ -39,16 +39,29 @@ export function createSettingsPanel({
 	startVisualizer,
 	runOnboarding,
 	onMediaDirectoryChanged,
+	listDevices = listOutputDevices,
+	resetProbe = resetDeviceProbe,
 }) {
-	// Library Dirs drill level (issues/031): one level below the Library
-	// settings rows, mirroring the library panel's stack/cursor-restore
-	// pattern. Y/N prompts live in the controller's shared confirm, so the
-	// Browser's scan question (issues/053) and the playlist overwrite
-	// question (issues/057) can be answered from any tab.
-	const drill = { active: false, rootCursor: 0 };
+	// Drilled levels (issues/031, /058), mirroring the library panel's
+	// stack/cursor-restore pattern: `dirs` for scan roots, `devices` for the
+	// output-device picker. Y/N prompts live in the controller's shared
+	// confirm, so the Browser's scan question (issues/053) and the playlist
+	// overwrite question (issues/057) can be answered from any tab.
+	const drill = { level: null, rootCursor: 0 };
 	// Media Directory row's inline prompt (issues/051), based on the
 	// current value; Enter saves the typed directory.
 	const goTo = createGoToPrompt();
+
+	// Rows that act rather than hold a steppable value (issue 058): ←/→
+	// leave these alone so ← keeps its Back/no-op meaning.
+	const ACTION_PATHS = new Set([
+		'default_dir',
+		'library_dirs',
+		'library_rescan',
+		'run_setup',
+	]);
+	// Null while enumeration runs: deviceRows shows the listing hint.
+	const deviceList = { devices: null };
 
 	const subtabs = createSubtabs({
 		views: config.settingsViews,
@@ -90,8 +103,10 @@ export function createSettingsPanel({
 	function render() {
 		subtabs.render();
 		els.settingsPath.textContent = `${
-			drill.active
-				? `Settings › ${activeView().label} › Library Dirs`
+			drill.level
+				? `Settings › ${activeView().label} › ${
+						drill.level === 'dirs' ? 'Library Dirs' : 'Output Device'
+					}`
 				: `Settings › ${activeView().label}`
 		}${goTo.suffix()}`;
 		renderList(els.settingsList, rows());
@@ -100,7 +115,8 @@ export function createSettingsPanel({
 	// Rows are [path, label] pairs at the root level; the label is what the
 	// list shows. Drilled levels supply their own row objects.
 	function rows() {
-		if (drill.active) return dirRows();
+		if (drill.level === 'dirs') return dirRows();
+		if (drill.level === 'devices') return deviceRows();
 		return activeView().rows.map(([, name]) => ({ icon: '·', text: name }));
 	}
 
@@ -112,22 +128,26 @@ export function createSettingsPanel({
 	}
 
 	function descendIntoDirs() {
-		drill.active = true;
+		drill.level = 'dirs';
 		drill.rootCursor = getCursor();
 		setCursor(0);
 		refreshShortcuts();
 	}
 
 	function ascend() {
-		if (!drill.active) return;
-		drill.active = false;
+		if (!drill.level) return;
+		drill.level = null;
 		if (confirm.isOpen()) confirm.cancel();
 		setCursor(drill.rootCursor);
 		refreshShortcuts();
 	}
 
 	function isDrilled() {
-		return drill.active;
+		return drill.level !== null;
+	}
+
+	function isDeviceList() {
+		return drill.level === 'devices';
 	}
 
 	function openDirEntry() {
@@ -165,7 +185,7 @@ export function createSettingsPanel({
 	}
 
 	function removeSelected() {
-		if (!drill.active) return;
+		if (drill.level !== 'dirs') return;
 		if (confirm.isOpen()) confirm.cancel();
 		const row = dirRows()[getCursor()];
 		if (!row) return;
@@ -205,28 +225,84 @@ export function createSettingsPanel({
 		library.scan().catch(onScanError);
 	}
 
-	// Output device (issues/042): enumeration is async (spawns a probe with
-	// a timeout), so the first Enter lists the devices and then cycles;
-	// results are cached per session. "Default" (null) is always options[0].
-	// Stale ids (unplugged hardware) self-heal — indexOf misses land the
-	// cycle on Default.
-	function cycleAudioDevice() {
-		showMessage('Listing output devices…');
-		listOutputDevices().then((devices) => {
-			const options = [null, ...devices.map((d) => d.id)];
-			const value = config.cycle('audioDevice', options);
-			// Re-picking a device clears its probe verdict (issues/047) so
-			// the next play re-probes it — a replugged device heals instead
-			// of staying on the system default until restart.
-			if (value) resetDeviceProbe(value);
-			const label = value ? friendlyDeviceName(value) : 'Default';
-			showMessage(
-				devices.length
-					? `Output device: ${label} (next play)`
-					: 'No output devices detected — using Default',
-			);
+	// Output device (issues/042, /058). Arrows step through the same
+	// `[Default, …devices]` options Enter used to cycle; Enter opens a list.
+	// Enumeration is async, so the list shows a hint row until it lands.
+	// A stored id no longer attached stays visible, marked as such.
+	function announceDevice(value, devices) {
+		// Re-picking a device clears its probe verdict (issues/047) so the
+		// next play re-probes it — a replugged device heals instead of
+		// staying on the system default until restart.
+		if (value) resetProbe(value);
+		const label = value
+			? (friendlyDeviceName(value) ??
+				devices.find((device) => device.id === value)?.name ??
+				value)
+			: 'Default';
+		showMessage(
+			devices.length || value
+				? `Output device: ${label} (next play)`
+				: 'No output devices detected — using Default',
+		);
+	}
+
+	function deviceRows() {
+		if (!deviceList.devices) {
+			return [{ icon: ' ', text: 'Listing output devices…' }];
+		}
+		const devices = deviceList.devices;
+		const rows = [
+			{ icon: ' ', text: 'Default (system output)' },
+			...devices.map((device) => ({
+				icon: ' ',
+				text: device.name || device.id,
+			})),
+		];
+		const stored = config.get('audioDevice');
+		if (stored && !devices.some((device) => device.id === stored)) {
+			rows.push({
+				icon: ' ',
+				text: `${friendlyDeviceName(stored) ?? stored} (not connected)`,
+			});
+		}
+		return rows;
+	}
+
+	function openDeviceList() {
+		drill.level = 'devices';
+		drill.rootCursor = getCursor();
+		setCursor(0);
+		deviceList.devices = null;
+		refreshShortcuts();
+		listDevices().then((devices) => {
+			if (!isDeviceList()) return; // left while the probes ran
+			deviceList.devices = devices;
 			render();
 		});
+	}
+
+	function stepAudioDevice(direction) {
+		showMessage('Listing output devices…');
+		listDevices().then((devices) => {
+			const options = [null, ...devices.map((d) => d.id)];
+			const value = config.step('audioDevice', options, direction);
+			announceDevice(value, devices);
+			render();
+		});
+	}
+
+	function chooseDevice() {
+		if (!isDeviceList() || !deviceList.devices) return;
+		const devices = deviceList.devices;
+		const index = getCursor() - 1;
+		// Below row 0 is Default; a row past the enumerated devices is the
+		// stored (disconnected) id.
+		const value =
+			index < 0 ? null : (devices[index]?.id ?? config.get('audioDevice'));
+		config.set('audioDevice', value);
+		config.save();
+		announceDevice(value, devices);
+		ascend();
 	}
 
 	// Y/N prompts: y/Y answers yes; n/N/Escape/Enter answer no. Other keys
@@ -237,19 +313,23 @@ export function createSettingsPanel({
 	// Path of the row under the cursor — applySelected keys on it.
 	// Undefined while drilled: root rows are not settings paths.
 	function selectedPath() {
-		return drill.active ? undefined : activeView().rows[getCursor()]?.[0];
+		return drill.level ? undefined : activeView().rows[getCursor()]?.[0];
 	}
 
 	// Keyed on the selected row's path, not the positional index —
 	// positional cases break silently when rows reorder. View-key-only
 	// side effects (theme body class, art repaint) stay in the controller
-	// via the injected callbacks.
-	function applySelected() {
+	// via the injected callbacks. `direction` is 0 for Enter, ±1 for arrows
+	// (issue 058); action rows ignore arrows so ← stays Back/no-op.
+	function applySelected(direction = 0) {
 		const path = selectedPath();
-		if (!path) return;
+		if (!path) return false;
+		if (direction && ACTION_PATHS.has(path)) return false;
+		const step = direction || 1;
 		switch (path) {
 			case 'audio_device':
-				cycleAudioDevice();
+				if (direction) stepAudioDevice(direction);
+				else openDeviceList();
 				break;
 			case 'default_dir':
 				goTo.start({
@@ -264,29 +344,33 @@ export function createSettingsPanel({
 				});
 				break;
 			case 'theme': {
-				const v = config.cycle('theme', THEMES);
+				const v = config.step('theme', THEMES, step);
 				applyTheme();
 				showMessage(`Theme: ${v}`);
 				break;
 			}
 			case 'audio_engine': {
-				const v = config.cycle('audioEngine', AUDIO_ENGINES);
+				const v = config.step('audioEngine', AUDIO_ENGINES, step);
 				showMessage(`Audio Engine: ${v} (next play)`);
 				break;
 			}
 			case 'volume_step': {
-				const v = config.cycle('volumeStep', VOLUME_STEP_OPTIONS);
+				const v = config.step('volumeStep', VOLUME_STEP_OPTIONS, step);
 				showMessage(`Volume Step: ${v}%`);
 				break;
 			}
 			case 'seek_step': {
-				const v = config.cycle('seekStep', SEEK_STEP_OPTIONS);
+				const v = config.step('seekStep', SEEK_STEP_OPTIONS, step);
 				refreshShortcuts();
 				showMessage(`Seek Step: ${v}s`);
 				break;
 			}
 			case 'playlist_save_format': {
-				const v = config.cycle('playlistSaveFormat', PLAYLIST_FORMAT_OPTIONS);
+				const v = config.step(
+					'playlistSaveFormat',
+					PLAYLIST_FORMAT_OPTIONS,
+					step,
+				);
 				showMessage(`Playlist Save Format: ${v}`);
 				break;
 			}
@@ -300,26 +384,26 @@ export function createSettingsPanel({
 				break;
 			}
 			case 'albumart_style': {
-				const v = config.cycle('albumArtStyle', ART_STYLES);
+				const v = config.step('albumArtStyle', ART_STYLES, step);
 				onArtStyleChanged();
 				showMessage(`Album Art Style: ${v}`);
 				break;
 			}
 			case 'visualizer_quality': {
-				const v = config.cycle('visualizerQuality', Object.keys(VIZ_BARS));
+				const v = config.step('visualizerQuality', Object.keys(VIZ_BARS), step);
 				analyzer.updateQualitySettings();
 				syncVizNeeds();
 				showMessage(`Visualizer Quality: ${v}`);
 				break;
 			}
 			case 'visualizer_fps': {
-				const v = config.cycle('visualizerFPS', FPS_OPTIONS);
+				const v = config.step('visualizerFPS', FPS_OPTIONS, step);
 				startVisualizer();
 				showMessage(`Visualizer FPS: ${v}`);
 				break;
 			}
 			case 'visualizer_smoothing': {
-				const v = config.cycle('visualizerSmoothing', SMOOTHING_OPTIONS);
+				const v = config.step('visualizerSmoothing', SMOOTHING_OPTIONS, step);
 				analyzer.updateQualitySettings();
 				showMessage(`Visualizer Smoothing: ${SMOOTHING_LABELS[v] ?? v}`);
 				break;
@@ -358,6 +442,7 @@ export function createSettingsPanel({
 				runOnboarding();
 				break;
 		}
+		return true;
 	}
 
 	return {
@@ -367,6 +452,8 @@ export function createSettingsPanel({
 		descendIntoDirs,
 		ascend,
 		isDrilled,
+		isDeviceList,
+		chooseDevice,
 		openDirEntry,
 		removeSelected,
 		addDirAndAskScan,
