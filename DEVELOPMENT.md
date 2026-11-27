@@ -424,12 +424,13 @@ gotchas:
   printable key lands in the path text, so it must intercept before `1-6`
   tab switching and the `q`/`s`/`n`/`p` globals.
 - Footer seek bar (issues/038, completed): `#seekRow` (`<progress>` +
-  clock) is footer row 3 of 4 — footer height 4px, body padding-bottom 4px,
-  `.panel.active` height `calc(100vh - 7px)` must all move together.
-  `#footer { justify-content: flex-end }` pins rows to the bottom so
-  hiding the row when stopped restores the old 3-row geometry — except
-  that it does not hide today (`#seekRow { display: flex }` outranks
-  `.hidden`; issues/066). Fill is driven from `renderSeekBar()` (plain
+  clock) is the first footer row. `#seekRow.hidden { display: none }`
+  hides it when stopped but keeps its row blank, so the footer's count —
+  packed local lines + packed global lines + seek + status — never
+  changes when playback starts. `#footer { justify-content: flex-end }`
+  pins rows to the bottom; body padding, `#footer` and `.panel.active`
+  heights all derive from the row counts JS sets on `:root` (issues/066).
+  Fill is driven from `renderSeekBar()` (plain
   DOM per timeUpdate, 1 Hz playing / frozen paused — never canvas).
   Click-to-seek computes the fraction from `clientX` against
   `#seekBar`'s own `getBoundingClientRect()` — the engine's hit test
@@ -561,11 +562,10 @@ height. Invariants:
   `.panel`/`.panel.active` display only — never rebuild chrome or swap
   panel nodes on tab switch.
 - Keep footer rows and panel content bounded: `overflow: hidden` on
-  `#footer div`. A long row does not clip, as this rule used to say: it
-  wraps inside its box, and in the fixed four-row footer the global row
-  is pushed onto the seek row's row. issues/066 makes the wrapping
-  deliberate and derives the footer's height from it — see Responsive
-  layout.
+  `#footer div`. Rows wrap deliberately now (issues/066):
+  `packShortcuts()` packs each row in JS and `renderShortcuts()` emits one
+  `.shortcut-line` per line. The footer's height comes from the
+  line count — see Responsive layout.
 
 ### Responsive layout
 
@@ -583,14 +583,14 @@ way round.
   constant that happens to match the CSS — calculated from what was
   rendered, or measured. Both have a precedent: `viewportRows()` in
   `src/ui/listView.js` measures the rows above the port, "measured, not
-  assumed"; `boxRows` in `src/ui/artPane.js` works from the window
-  because "reading the panel mid-layout is unstable" — issues/066
-  retires that one in favour of the next bullet.
+  assumed"; `boxRows` in `src/ui/artPane.js` no longer works from the
+  window — issues/066 retired that in favour of the next bullet: it
+  reads the laid-out box.
 - **Let the layout size what depends on its surroundings.** A budget
   knows only what JS tells it; the layout knows the real chrome. Where
   an element must fill the rows left around it, flexbox does that
   (`flex: 1 1 auto; min-height: 0`) and JS reads the result back after
-  layout. issues/066 moves the art box and the idle splash to this rule.
+  layout. issues/066 moved the art box and the idle splash to this rule.
   The art box's computed height assumed a three-row track meta block and
   cut the track info whenever a long value wrapped; the splash's was
   computed from the window and stops fitting once the header wraps. The
@@ -602,8 +602,9 @@ way round.
   the chrome does.
 - **Fixed chrome may stay literal** where deriving it is not practical:
   the `#content` border. The header's one row is not such a case: its
-  tab bar wraps on narrow terminals, so its height is a row count too
-  (issues/066 measures it).
+  tab bar wraps on narrow terminals, so its height is a row count too —
+  `Math.round(#tabs.getBoundingClientRect().height)`, re-measured on
+  every render (issues/066).
 - **Check it headless.** The engine renders without a terminal: a
   `ProcessLike` stand-in whose `stdout` has `columns` and `rows` and
   discards writes goes into `transportFromProcess()`, the document is
@@ -611,7 +612,7 @@ way round.
   screen as text (`getBoundingClientRect()` gives the boxes; one cell is
   one pixel). The footer and header measurements in issues/066 were made
   that way. Two traps: a unitless custom property is dropped inside
-  `calc()` — multiply it by `1px`; and `src/ui/index.html` ships the
+  `calc()` — set it as `4px`, not `4`; and `src/ui/index.html` ships the
   footer rows empty (`renderShortcuts()` fills them), so fill them
   before measuring — an empty row has height 0. A third:
   `win.requestAnimationFrame` exists headless but never fires without
@@ -621,26 +622,22 @@ way round.
   member to the real window: on an object made with `Object.create(win)`
   the engine's `getComputedStyle` throws `TypeError: Illegal invocation`.
 
-The footer is the case in point. Its height is hard-coded today, in three
-CSS rules that must move together (`body` padding, `#footer { height:
-4px }`, `.panel.active { height: calc(100vh - 7px) }` in
-`src/ui/style.css`) and in JS budgets that carry the same number in
-their constants (`viewportRows` in `src/ui/listView.js`, `targetRows` in
-`src/ui/splash.js`, `boxRows` in `src/ui/artPane.js`). AGENTS.md invariant
-3 requires them to move together, and they no longer agree:
-`viewportRows()` subtracts 6 rows where the CSS reserves 7, and the
-`boxRows` comment still describes the three-row footer. Rendered headless,
-the difference is invisible — the scroll port clips the extra list row on
-the border's row, and the panel clips the meta block's bottom margin —
-which is how it went unnoticed. issues/066 replaces the literals with two
-JS row counts — the footer's, computed from the lines it packs; the
-header's, measured from the tab bar — lets the shortcut rows wrap, and
-retires `boxRows` and `targetRows` in favour of the flex rule above. The
-seek row is the model: `#seekBar { flex: 1 1 auto }` — one row, the bar
-takes the width left beside the clock. Two more defects hide behind the
-same literals: the seek row never hides (`#seekRow { display: flex }`
-outranks `.hidden`), and on Main the art box is one row too tall —
-issues/038 gave the footer its fourth row and `boxRows` did not follow.
+The footer is the case in point. issues/066 retired the hard-coded
+heights. `renderShortcuts()` packs both footer rows and sets
+`--footer-rows` to `local lines + global lines + 2` (seek, status);
+`--header-rows` is measured from `#tabs`. Both land on `:root` as px lengths
+and drop straight into `calc()` for `body` padding,
+`#header`, `#footer`, `.panel.active` and `.toast` in
+`src/ui/style.css`. `viewportRows()` in `src/ui/listView.js` takes
+`win.innerHeight - footerRows - headerRows - 2` minus its measured chrome;
+`boxRows` in `src/ui/artPane.js` and `fit()` in `src/ui/splash.js` read
+their flex-sized boxes back. The seek row hides with
+`#seekRow.hidden { display: none }` but its row stays reserved; the art
+box no longer assumes a three-row meta block, so a long title no longer
+gets clipped. `#seekBar { flex: 1 1 auto }` is the model for the row:
+the bar takes the width left beside the clock. Headless tests in
+`test/layout.test.js` hold every tab to one screen line per row and every
+shortcut to one visible occurrence (see "Check it headless" above).
 
 ## Art & visualizer pipeline
 
@@ -659,8 +656,9 @@ they are mutually exclusive with album art.
 ### Art sizing
 
 `#artBox` (plain div with border + 1px padding) wraps `#artCanvas` +
-`#vizCanvas`; `fitArtSize()` (in `src/ui/artPane.js`) sets the wrapper's
-inline size from `win.innerWidth/innerHeight`. Invariants (measured on the
+`#vizCanvas`; `fitArtSize()` (in `src/ui/artPane.js`) sets only the
+wrapper's inline width from `win.innerWidth` — the panel's flex rule gives
+it the rows left under the track meta (issues/066). Invariants (measured on the
 0.2.0 engine): the engine clamps `max-width`/`max-height` independently on
 replaced elements and `object-fit` letterboxes on cell-rounded natural
 sizes — both reasons the `<img>` path was replaced by canvas `drawImage`;
@@ -669,22 +667,22 @@ plain-div wrapper); and the cellgrid context re-derives `cols`/`rows` a
 frame or more after the wrapper resizes, so the cell renderer's paint
 polls until the grid matches the fit (`renderArt`'s rAF loop — the bitmap
 art path needs no poll: its bitmap is version-stamped and the engine
-rescales it on relayout). The wrapper must never be stretched: any unknown
-box excess (e.g. a `flex-grow`) makes the grid unpredictable and the poll
-diverges, so `.art` has no flex-grow — `applyArtSize` sets the size inline,
-snug to the art. issues/066 replaces that inline height with the rule
-above, `flex: 1 1 auto; min-height: 0`, and has the renderer read the
-box's rows back after layout; measured on 0.2.7, the grid then follows
-the box. Art smaller than the box is letterboxed centered, never
+rescales it on relayout). The wrapper's height is no longer computed at
+all: `.art { flex: 1 1 auto; min-height: 0 }` lets the panel size it and
+`boxRows()` reads the rows back after layout (issues/066); measured on
+0.2.7, the grid then follows the box and a long meta block pushes the box
+down instead of being clipped. A border-only box leaves the canvas zero
+high — `drawArtPixels` skips the draw then. Width stays inline and snug
+around the art; art smaller than the box is letterboxed centered, never
 stretched; the viz wrapper is sized to the bars, not the bars to the
 wrapper: `fitVizBox()` picks `numBars` (quality cap vs the 2-cell bar +
 1-cell gap stride that fits the width budget) and sets width `3n-1+4` so
 `bars.js` divides the grid into identical-width bars (Bresenham
 placement: 1-cell gaps, widths ±1 whenever cols isn't a fit), with
 `maxBars` in the refit key so quality changes resize the box without a
-terminal resize. Both refits share the window budgets
-(`artAvailW`/`boxRows`); `renderArt` nulls `vizKey` after resizing the
-wrapper or the next `drawViz` would keep the art-sized box.
+terminal resize. Both refits share `artAvailW` (from `win.innerWidth`) but
+take the row budget from the laid-out box; `renderArt` nulls `vizKey` after
+resizing the wrapper or the next `drawViz` would keep the art-sized box.
 
 ### Idle splash (`src/ui/splash.js`, issues/049)
 
@@ -702,12 +700,12 @@ viz, never 2d fills or kitty pixels. Mouse frames emit only dirty cells
 are live; the `mousemove`/`mouseleave`/`click` listeners attach only
 while the splash is visible, which is also what keeps termdom's mode-1003
 hover reporting off during playback. The grid re-fit polls for the
-cellgrid's delayed cols/rows re-derivation like `renderArt`, keyed on
-window size + cell ratio + theme colors so a theme switch repaints.
-issues/066 replaces the inline `targetCols`/`targetRows` budgets with
-`flex: 1 1 auto; min-height: 0; width: 100%`, keys the refit on the size
-read back from the canvas, and has `fit()` read that size after layout;
-measured on 0.2.7, the grid then follows the canvas.
+cellgrid's delayed cols/rows re-derivation like `renderArt`, keyed on the
+canvas's own size + cell ratio + theme colors so a theme switch repaints
+and a chrome change refits. issues/066 replaced the inline
+`targetCols`/`targetRows` budgets with
+`flex: 1 1 auto; min-height: 0; width: 100%`; `fit()` reads that box after
+layout. Measured on 0.2.7, the grid then follows the canvas.
 
 ### Visualizer modes
 

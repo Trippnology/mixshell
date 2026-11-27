@@ -97,15 +97,12 @@ export function createSplash({ els, win, document }) {
 		};
 	}
 
-	// Width/height budgets inside #panel-main: every column inside
-	// #content's border + padding and .panel's 1ch sides, every row the
-	// panel has left (100vh - 7) under the hint line and its margins.
-	const targetCols = () => Math.max(8, win.innerWidth - 6);
-	const targetRows = () => Math.max(3, win.innerHeight - 10);
-
-	function buildGrid() {
-		cols = targetCols();
-		rows = targetRows();
+	// Grid size comes from the canvas itself: CSS gives it the panel's full
+	// inner width and every row left under the placeholder (issues/066), and
+	// fit() reads that box back after it is shown.
+	function buildGrid(w, h) {
+		cols = w;
+		rows = h;
 		const n = cols * rows;
 		base = new Uint8Array(n);
 		for (let i = 0; i < n; i++)
@@ -205,15 +202,17 @@ export function createSplash({ els, win, document }) {
 	}
 
 	// The cellgrid re-derives cols/rows a frame or more after the box
-	// resizes — same wait as renderArt's poll (≤30 tries, then draw).
+	// resizes — same wait as renderArt's poll (≤30 tries, then draw). The
+	// refit key is the canvas's own size, not the window's: the canvas now
+	// changes whenever the chrome does, so a footer/header change refits.
 	function fit() {
 		colors = readColors();
-		const key = `${win.innerWidth}x${win.innerHeight}x${ratio}|${colors.bg}|${colors.fg}|${colors.accent}|${colors.muted}`;
+		const w = Math.max(0, Math.round(canvas.getBoundingClientRect().width));
+		const h = Math.max(0, Math.round(canvas.getBoundingClientRect().height));
+		const key = `${w}x${h}x${ratio}|${colors.bg}|${colors.fg}|${colors.accent}|${colors.muted}`;
 		if (paintedKey === key) return;
 		paintedKey = key;
-		canvas.style.width = `${targetCols()}px`;
-		canvas.style.height = `${targetRows()}px`;
-		buildGrid();
+		buildGrid(w, h);
 		let tries = 0;
 		const settle = () => {
 			grid ??= canvas.getContext('termdom-cellgrid');

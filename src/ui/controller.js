@@ -23,6 +23,7 @@ import { createListView } from './listView.js';
 import { createOnboarding } from './onboarding.js';
 import { createPlaylistPanel } from './playlistPanel.js';
 import { createSettingsPanel } from './settingsPanel.js';
+import { packShortcuts } from './shortcuts.js';
 import { createSplash } from './splash.js';
 import { MODES, Visualizer } from './visualizer/index.js';
 
@@ -50,6 +51,7 @@ export function init(term, app, attachReady) {
 	}
 
 	const els = {
+		tabbar: $('#tabs'),
 		tabs: [...document.querySelectorAll('.tab')],
 		panels: [...document.querySelectorAll('.panel')],
 		headerInfo: $('#headerInfo'),
@@ -83,6 +85,30 @@ export function init(term, app, attachReady) {
 	};
 
 	const tabs = els.tabs.map((tab) => tab.dataset.tab);
+
+	// Chrome row counts (issues/066). The footer's count is computed from
+	// the packed lines — never measured, so it cannot change when the seek
+	// row hides. The header's is measured from the tab bar's content height.
+	// Both are handed to CSS as custom properties; every chrome size and
+	// every panel budget derives from them.
+	let footerRows = 4;
+	let headerRows = 1;
+
+	// Local shortcuts depend on the tab and its current view/drill state.
+	function localShortcutEntries() {
+		let local =
+			state.activeTab === SCREENS.SETTINGS && settingsPanel.isDrilled()
+				? SETTINGS_DIR_SHORTCUTS
+				: tabShortcuts(config.get('seekStep'))[state.activeTab];
+		// `t` only applies on the Most Played view (issues/032).
+		if (
+			state.activeTab === SCREENS.LIBRARY &&
+			libraryPanel.isMostPlayedView()
+		) {
+			local = [...local, ['t', 'Timeframe']];
+		}
+		return local ?? [];
+	}
 
 	// --- State ---------------------------------------------------------------
 	const state = {
@@ -428,7 +454,7 @@ export function init(term, app, attachReady) {
 
 	const listView = createListView({
 		document,
-		win,
+		getViewportBase: () => win.innerHeight - footerRows - headerRows - 2,
 		getCursor: () => cursor(),
 		setCursor,
 		onSelectionChange: () => render(),
@@ -557,6 +583,9 @@ export function init(term, app, attachReady) {
 	// ResizeObserver below covers this — body is min-height: 100vh, so it
 	// resizes with the terminal.
 	function render() {
+		// Repack the footer and remeasure the header first: every budget
+		// below (and the art box's flex height) reads the counts set here.
+		renderShortcuts();
 		renderStatus();
 		// Leaving the Main tab stops the splash (its rAF loop and mouse
 		// listeners only run while the field is on screen).
@@ -588,34 +617,33 @@ export function init(term, app, attachReady) {
 		els.headerInfo.textContent = `Viz: ${vizMode()} · Vol: ${vol}`;
 	}
 
-	function shortcutNodes(group) {
-		const frag = document.createDocumentFragment();
-		group.forEach(([key, label], i) => {
-			if (i > 0) frag.appendChild(document.createTextNode(' · '));
-			frag.appendChild(el('kbd', null, key));
-			frag.appendChild(document.createTextNode(` ${label}`));
+	// One line of shortcuts: keys and labels separated by middle dots.
+	function shortcutLine(line) {
+		const div = el('div', 'shortcut-line');
+		line.forEach(([key, label], i) => {
+			if (i > 0) div.appendChild(document.createTextNode(' · '));
+			div.appendChild(el('kbd', null, key));
+			div.appendChild(document.createTextNode(` ${label}`));
 		});
-		return frag;
+		return div;
 	}
 
+	// Pack both rows, measure the header, publish the sizes, draw. Called on
+	// tab switch, view change, drill and resize.
 	function renderShortcuts() {
-		els.shortcutsGlobal.replaceChildren(
-			shortcutNodes(globalShortcuts(tabs.length)),
+		const cols = Math.max(0, win.innerWidth - 2);
+		const globalLines = packShortcuts(globalShortcuts(tabs.length), cols);
+		const localLines = packShortcuts(localShortcutEntries(), cols);
+		footerRows = localLines.length + globalLines.length + 2;
+		headerRows = Math.max(
+			1,
+			Math.round(els.tabbar.getBoundingClientRect().height),
 		);
-		let local =
-			state.activeTab === SCREENS.SETTINGS && settingsPanel.isDrilled()
-				? SETTINGS_DIR_SHORTCUTS
-				: tabShortcuts(config.get('seekStep'))[state.activeTab];
-		// `t` only applies on the Most Played view (issues/032).
-		if (
-			state.activeTab === SCREENS.LIBRARY &&
-			libraryPanel.isMostPlayedView()
-		) {
-			local = [...local, ['t', 'Timeframe']];
-		}
-		els.shortcutsLocal.replaceChildren(
-			local ? shortcutNodes(local) : document.createTextNode(''),
-		);
+		const root = document.documentElement.style;
+		root.setProperty('--footer-rows', `${footerRows}px`);
+		root.setProperty('--header-rows', `${headerRows}px`);
+		els.shortcutsGlobal.replaceChildren(...globalLines.map(shortcutLine));
+		els.shortcutsLocal.replaceChildren(...localLines.map(shortcutLine));
 	}
 
 	function renderStatus() {
@@ -805,7 +833,6 @@ export function init(term, app, attachReady) {
 		} else {
 			stopVisualizer();
 		}
-		renderShortcuts();
 		log(`Switched to tab: ${name}`);
 		render();
 	}
@@ -1508,7 +1535,6 @@ export function init(term, app, attachReady) {
 	// --- Initial paint ---------------------------------------------------------------
 	applyTheme();
 	updateHeaderInfo();
-	renderShortcuts();
 	render();
 
 	// First run (issues/041): a freshly created config.json, or an explicit

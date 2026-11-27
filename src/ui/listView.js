@@ -10,12 +10,12 @@ import { makeEl } from './dom.js';
 // (no loop).
 export function createListView({
 	document,
-	win,
 	getCursor,
 	setCursor,
 	onSelectionChange,
 	onActivate,
 	activeContainer,
+	getViewportBase,
 }) {
 	const el = makeEl(document);
 	const listWindows = new Map(); // container -> { first, top, scroll, items, selRow }
@@ -36,7 +36,7 @@ export function createListView({
 				chrome += Math.round(pinned.getBoundingClientRect().height) + 1;
 			}
 		}
-		return Math.max(8, win.innerHeight - 6 - chrome);
+		return Math.max(8, getViewportBase() - chrome);
 	}
 
 	function listStateFor(container) {

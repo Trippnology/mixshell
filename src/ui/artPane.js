@@ -46,15 +46,12 @@ export function createArtPane({ els, win, document, config, visualizer, log }) {
 	}
 
 	// Fit an art aspect (w × h in cell space) into the main panel: 80% of
-	// the usable width, capped by the full box height. The box itself fills
-	// every row the panel has left under the track meta: panel height
-	// (100vh - 6 = body padding 1+3 + #content border 2), meta block (3
-	// text rows + margin 1+1), art border (2). Measured from the window,
-	// not the DOM — reading the panel mid-layout is unstable. The art is
-	// drawn centered in the box at the fitted size, so the box can be
-	// taller than the art without stretching it (drawArt letterboxes;
-	// flex-grow must stay off the wrapper — an unknown stretched height
-	// makes the canvas grid unpredictable and distorts).
+	// the usable width, capped by the box's inner rows. The box fills every
+	// row the panel has left under the track meta (flex in style.css) and
+	// JS reads that height back after layout (issues/066) — the old window
+	// budget assumed a three-row meta block and clipped long track info.
+	// The art is drawn centered in the box at the fitted size, so the box
+	// can be taller than the art without stretching it.
 	// The width snaps to one of a few candidates below the maximum: single
 	// rounding of rows is up to ±0.5 rows of error, worth 20-50% distortion
 	// when the grid is only a few rows tall (narrow windows), so the pair
@@ -80,21 +77,21 @@ export function createArtPane({ els, win, document, config, visualizer, log }) {
 		return { cols: best.cols, rows: best.rows, boxRows: box };
 	}
 
-	// The box budgets, measured from the window: width = 80% of the usable
-	// width minus slack; height = every row left under the track meta.
+	// Width budget from the window; height comes from the laid-out box
+	// (border only — .art has no vertical padding). Read after the box is
+	// shown: the engine's rect is correct straight after flex sizes it.
 	const artAvailW = () =>
 		Math.max(4, Math.floor((win.innerWidth - 8) * 0.8) - 4);
-	const boxRows = () => Math.max(2, win.innerHeight - 13);
+	const boxRows = () =>
+		Math.round(els.artBox.getBoundingClientRect().height) - 2;
 
-	// Size the wrapper: width snug around the art (border + side padding),
-	// height the full leftover under the track meta (border only — .art has
-	// no vertical padding). Returns the art fit plus the box grid the
-	// canvas settles at: cols × boxRows.
+	// Width snug around the art (border + side padding); the layout owns
+	// the height. Returns the art fit plus the box rows read back, which
+	// drive the bitmap height and the cellgrid poll.
 	function applyArtSize(w, h) {
-		const { cols, rows, boxRows } = fitArtSize(w, h);
-		els.artBox.style.width = `${cols + 4}px`;
-		els.artBox.style.height = `${boxRows + 2}px`;
-		return { cols, rows, boxRows };
+		const fit = fitArtSize(w, h);
+		els.artBox.style.width = `${fit.cols + 4}px`;
+		return fit;
 	}
 
 	// Refit the wrapper for the visualizer: the box is sized to the bars,
@@ -103,9 +100,9 @@ export function createArtPane({ els, win, document, config, visualizer, log }) {
 	// then cols = 3n-1 exactly — bars.js splits the leftover evenly,
 	// so every bar renders the same width instead of a 2/3-cell mix. The
 	// wrapper must be its own width budget (cols+4) so grid.cols lands on
-	// 3n-1; the panel centers the box in the leftover width. Height stays
-	// the full budget under the track meta. maxBars rides the key: a
-	// quality change must refit even if the terminal didn't resize.
+	// 3n-1; the panel centers the box in the leftover width. The layout
+	// owns the height. maxBars rides the key: a quality change must refit
+	// even if the terminal didn't resize.
 	// Mode-aware: the registry's box shape picks bar-stride sizing or a
 	// visually square box (width = height × cell aspect).
 	// The mode and ratio ride the key so a mode switch or measurement
@@ -118,7 +115,6 @@ export function createArtPane({ els, win, document, config, visualizer, log }) {
 			const rows = boxRows();
 			const cols = Math.min(artAvailW(), Math.round(rows * cellRatio));
 			els.artBox.style.width = `${cols + 4}px`;
-			els.artBox.style.height = `${rows + 2}px`;
 			return;
 		}
 		const fitBars = Math.max(1, Math.floor((artAvailW() + 1) / 3));
@@ -127,7 +123,6 @@ export function createArtPane({ els, win, document, config, visualizer, log }) {
 			Math.min(visualizer.maxBars || fitBars, fitBars),
 		);
 		els.artBox.style.width = `${3 * numBars - 1 + 4}px`;
-		els.artBox.style.height = `${boxRows() + 2}px`;
 	}
 
 	// Colors resolve from the CSS vars each draw, so theme cycling recolors
@@ -229,8 +224,11 @@ export function createArtPane({ els, win, document, config, visualizer, log }) {
 	// needs one only because its grid re-derives a frame or more after the
 	// wrapper resizes.
 	function drawArtPixels(bitmap, cols, rows, boxRows) {
-		if (cols < 1 || rows < 1) return;
+		// A long meta block can leave the box at border-only height (issues/066):
+		// the canvas is then 0×0 and has no 2d context. Nothing to draw.
+		if (cols < 1 || rows < 1 || boxRows < 1) return;
 		const ctx = els.artCanvas.getContext('2d');
+		if (!ctx) return;
 		const px = cellPx ?? { width: 10, height: 10 * cellRatio };
 		// Bitmap = the box's device pixels. .art is border-box: width
 		// cols+4 minus border(2) + side padding(2) leaves exactly cols for

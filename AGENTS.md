@@ -68,7 +68,7 @@ DEVELOPMENT.md.
 
 1. Visualizer draws **only on the cellgrid** `#vizCanvas` — no per-rect 2d fills, no kitty pixel path (art stays on the plain-2d `#artCanvas`; the engine's auto fallback is the capability layer) → §Art & visualizer
 2. `PLAYLIST_EXTENSIONS` stays separate from `AUDIO_EXTENSIONS`; `isAudioFile` must keep rejecting containers → §Utilities
-3. `body { min-height: 100vh }`, footer height, and `.panel.active` calc heights move together; document must stay exactly one viewport tall → §TermDOM
+3. `body { min-height: 100vh }`, body padding, header/footer heights and `.panel.active` height all derive from the row counts JS sets (`--header-rows`, `--footer-rows`); document must stay exactly one viewport tall → §Responsive layout
 4. The keydown guard at the top of the controller handler must stay — without it consumed keys also scroll panels → §TermDOM
 5. Key-capture prompts (playlist save, filter, library search) intercept above digit/global key handlers → §UI
 6. Library walks/scans yield to the event loop every 50 entries so the TUI keeps painting → §Library

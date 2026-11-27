@@ -10,6 +10,9 @@
 	--sel-bg: #f87a52;
 	--sel-fg: black;
 	--border: #f87a52;
+	/* Chrome sizes JS sets every render (issues/066). */
+	--header-rows: 1px;
+	--footer-rows: 4px;
 }
 
 * {
@@ -21,10 +24,10 @@
  * engine takes over the screen from row 0 (prompt pushed to scrollback) and
  * the fixed bars stay pinned; shorter content would leave the frame anchored
  * below the prompt and the fixed footer would paint past the screen bottom.
- * body's padding-top clears the 1px header. */
+ * Padding and both bars derive from the row counts JS sets (issues/066). */
 body {
 	min-height: 100vh;
-	padding: 1px 0 4px;
+	padding: var(--header-rows) 0 var(--footer-rows);
 }
 
 #header {
@@ -32,7 +35,7 @@ body {
 	top: 0;
 	right: 0;
 	left: 0;
-	height: 1px;
+	height: var(--header-rows);
 	display: flex;
 	flex-direction: row;
 	justify-content: space-between;
@@ -49,7 +52,19 @@ body {
 	color: var(--accent);
 }
 
+/* The tab bar is a block so buttons break between lines on narrow screens.
+ * flex-start keeps its box the content's height, not the header's, so JS
+ * measures the row count from it. */
+#tabs {
+	align-self: flex-start;
+}
+
+/* Info yields before the tabs wrap, then ellipsizes, then disappears. */
 #headerInfo {
+	flex: 0 1000 auto;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 	margin-left: auto;
 	color: var(--muted);
 }
@@ -84,7 +99,7 @@ body {
 	bottom: 0;
 	left: 0;
 	right: 0;
-	height: 4px;
+	height: var(--footer-rows);
 	display: flex;
 	flex-direction: column;
 	/* Rows pin to the bottom: hiding the seek row (no track) leaves the
@@ -105,6 +120,10 @@ kbd {
 
 #footer div {
 	overflow: hidden;
+}
+
+#seekRow.hidden {
+	display: none;
 }
 
 #status {
@@ -157,7 +176,7 @@ kbd {
 .panel.active {
 	display: flex;
 	flex-direction: column;
-	height: calc(100vh - 7px);
+	height: calc(100vh - var(--footer-rows) - var(--header-rows) - 2px);
 }
 
 /* Panel breadcrumbs: pinned above the scroll port, structurally — rows
@@ -261,12 +280,13 @@ kbd {
  * always the termdom-cellgrid and serves both the visualizer modes and
  * the charset album-art styles. Art and viz are mutually exclusive modes;
  * only one canvas is visible. The controller sets the wrapper's
- * width/height inline: width snug around the art, height every row the
- * panel has left under the track meta — no flex-grow, whose unknown
- * stretched height would make the canvas grid unpredictable (the art is
- * drawn centered at its fitted size instead). Cellgrid fillText defaults
- * to the element's color. */
+ * width inline: width snug around the art; the layout gives it every row
+ * left under the track meta (issues/066) and JS reads that height back.
+ * The art is drawn centered at its fitted size, never stretched. Cellgrid
+ * fillText defaults to the element's color. */
 .art {
+	flex: 1 1 auto;
+	min-height: 0;
 	color: var(--muted);
 	border: 1px solid var(--border);
 	border-radius: 3px;
@@ -286,7 +306,6 @@ kbd {
 
 .meta {
 	margin: 1px 0;
-	flex-grow: 0;
 }
 
 .meta-row {
@@ -325,10 +344,14 @@ kbd {
 	margin: 1px 0;
 }
 
-/* Idle splash (issues/049): sized inline by splash.js — no wrapper,
- * border or padding — so the cellgrid equals the width/height budget. */
+/* Idle splash (issues/049): no wrapper, border or padding — the cellgrid
+ * equals the box. The layout sizes it (issues/066): full inner width, every
+ * row left under the placeholder; splash.js reads the size back. */
 .splash {
 	display: block;
+	flex: 1 1 auto;
+	min-height: 0;
+	width: 100%;
 	color: var(--muted);
 	user-select: none;
 }
@@ -341,7 +364,7 @@ kbd {
 /* Toast overlay */
 .toast {
 	position: fixed;
-	top: 2px;
+	top: calc(var(--header-rows) + 1px);
 	left: 0;
 	right: 0;
 	display: none;
