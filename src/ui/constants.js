@@ -53,7 +53,7 @@ export const tabShortcuts = (seekStep) => ({
 		['u/d', 'Move'],
 		['c', 'Clear'],
 		['w', 'Save'],
-		['o', 'Open'],
+		['o', 'Open saved playlist'],
 		['r/h', 'Rep/Shuf'],
 		['f', 'Favourite'],
 		['Ctrl+F', 'Filter'],
