@@ -64,7 +64,7 @@ export const tabShortcuts = (seekStep) => ({
 		['Enter', 'Play'],
 		['Alt+Enter', 'Queue'],
 		['Alt+J', 'Queue next'],
-		['←', 'Up'],
+		['←/→', 'Up/Open'],
 		['a', 'Add all'],
 		['f', 'Favourite'],
 		['S', 'Sort'],

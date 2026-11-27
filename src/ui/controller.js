@@ -1383,8 +1383,21 @@ export function init(term, app, attachReady) {
 					libraryPanel.queueNext();
 				else if (key === KEYS.SELECT) libraryPanel.openEntry();
 				else if (key === KEYS.NAVIGATE_LEFT) libraryPanel.ascend();
-				else if (key === 'a') libraryPanel.addAll();
-				else if (key === 'f') libraryPanel.toggleFavourite();
+				else if (
+					key === KEYS.NAVIGATE_RIGHT &&
+					!e.ctrlKey &&
+					!e.altKey &&
+					!e.metaKey
+				)
+					libraryPanel.openGroup();
+				else if (key === 'a') {
+					showMessage('Adding tracks...');
+					// Paint the toast before the synchronous query + queue blocks
+					// the event loop on a large library.
+					win.requestAnimationFrame(() =>
+						setTimeout(() => libraryPanel.addAll(), 0),
+					);
+				} else if (key === 'f') libraryPanel.toggleFavourite();
 				else if (key === 't') libraryPanel.cycleWindow();
 				else if (key === 'S') libraryPanel.cycleSort();
 				else if (key === 'D') libraryPanel.flipSortDir();

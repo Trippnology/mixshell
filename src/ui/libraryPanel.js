@@ -284,10 +284,28 @@ export function createLibraryPanel({
 		}
 	}
 
+	// Right arrow mirrors Enter only on group rows; on a track list Enter
+	// already plays, so → stays inert.
+	function openGroup() {
+		const row = selectedRow();
+		if (row?.kind === 'group') descend(row);
+	}
+
 	function addAll() {
-		const rows = libraryLevel().rows.filter((row) => row.path);
-		playlist.addMultiple(rows.map((row) => row.path));
-		showMessage(`Added ${rows.length} tracks to playlist`);
+		// Group roots show group rows, not tracks; empty search is the
+		// existing all-tracks query (all tag columns are NOT NULL).
+		// ponytail: add Library.all() if search semantics ever narrow.
+		const paths = trackPaths(
+			currentLevelIsGroup()
+				? library.search('', trackSort)
+				: libraryLevel().rows,
+		);
+		if (paths.length === 0) {
+			showMessage('Nothing to add');
+			return;
+		}
+		playlist.addMultiple(paths);
+		showMessage(`Added ${paths.length} tracks to playlist`);
 	}
 
 	function render() {
@@ -377,6 +395,7 @@ export function createLibraryPanel({
 		flipSortDir,
 		ascend,
 		openEntry,
+		openGroup,
 		playViewSelection,
 		queueSelection,
 		queueNext,
