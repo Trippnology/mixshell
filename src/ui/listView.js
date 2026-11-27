@@ -179,5 +179,31 @@ export function createListView({
 		});
 	});
 
-	return { render };
+	// Cursor-only navigation reuses the rows painted by the last render.
+	// Panel renderers (Library) build rows from SQLite; rebuilding them on
+	// every held arrow key stalls the TUI and the audio thread (issues/053
+	// follow-up). Data changes still go through render(), which refreshes
+	// these items.
+	function activeList() {
+		const container = activeContainer();
+		const st = container && listWindows.get(container);
+		return st?.items ? { container, st } : null;
+	}
+
+	function selectBy(delta) {
+		const hit = activeList();
+		if (!hit || hit.st.items.length === 0) return;
+		const len = hit.st.items.length;
+		setCursor((getCursor() + delta + len) % len);
+		render(hit.container, hit.st.items);
+	}
+
+	function selectAt(index) {
+		const hit = activeList();
+		if (!hit || hit.st.items.length === 0) return;
+		setCursor(Math.min(Math.max(0, index), hit.st.items.length - 1));
+		render(hit.container, hit.st.items);
+	}
+
+	return { render, selectBy, selectAt };
 }

@@ -295,12 +295,6 @@ export function init(term, app, attachReady) {
 		return listItems().length;
 	}
 
-	function navigate(delta) {
-		const length = listLength();
-		if (length === 0) return;
-		setCursor((cursor() + delta + length) % length);
-	}
-
 	// --- Filter mode (issues/040, Library in issues/052) -----------------------
 	// Opened by Ctrl+F on Browser/Playlist/Library and cleared by switchTab,
 	// so filter.open alone means "filtering".
@@ -1058,17 +1052,10 @@ export function init(term, app, attachReady) {
 		showMessage(`Added ${audioFiles.length} files to playlist`);
 	}
 
-	// Add the browsed directory to the library scan roots (issues/023).
+	// Add the browsed directory to the library scan roots (issues/023), then
+	// offer a scan (issues/053) — even when it was already configured.
 	function addLibraryDir() {
-		const dir = browser.currentDirectory;
-		const dirs = config.get('libraryDirs');
-		if (dirs.includes(dir)) {
-			showMessage('Directory already in library');
-			return;
-		}
-		config.set('libraryDirs', [...dirs, dir]);
-		config.save();
-		showMessage(`Added to library: ${dir}`);
+		settingsPanel.addDirAndAskScan(browser.currentDirectory);
 	}
 
 	// Star the selected track (issues/045, `f`).
@@ -1210,9 +1197,10 @@ export function init(term, app, attachReady) {
 			return;
 		}
 
-		// Settings Y/N prompt (Library Dirs removal, issues/031): answers are
-		// consumed here so `n` cancels the prompt instead of skipping tracks.
-		if (state.activeTab === SCREENS.SETTINGS && settingsPanel.confirmKey(e)) {
+		// Y/N prompt (Library Dirs removal, issues/031; scan question,
+		// issues/053): answers are consumed here wherever the question was
+		// asked, so `n` declines instead of skipping tracks.
+		if (settingsPanel.confirmKey(e)) {
 			render();
 			return;
 		}
@@ -1272,8 +1260,7 @@ export function init(term, app, attachReady) {
 		}
 
 		if (isListTab() && (key === KEYS.PAGE_UP || key === KEYS.PAGE_DOWN)) {
-			navigate(key === KEYS.PAGE_UP ? -10 : 10);
-			render();
+			listView.selectBy(key === KEYS.PAGE_UP ? -10 : 10);
 			return;
 		}
 
@@ -1281,11 +1268,7 @@ export function init(term, app, attachReady) {
 		// input modes (save prompt, filter) intercept above for their text
 		// cursor.
 		if (isListTab() && (key === KEYS.HOME || key === KEYS.END)) {
-			const length = listLength();
-			if (length > 0) {
-				setCursor(key === KEYS.HOME ? 0 : length - 1);
-			}
-			render();
+			listView.selectAt(key === KEYS.HOME ? 0 : Infinity);
 			return;
 		}
 
@@ -1294,10 +1277,10 @@ export function init(term, app, attachReady) {
 				(key === KEYS.VOLUME_UP ? 1 : -1) * (config.get('volumeStep') / 100);
 			if (state.activeTab === SCREENS.MAIN) {
 				player.setVolume(Math.min(1, Math.max(0, player.volume + delta)));
+				render();
 			} else if (isListTab()) {
-				navigate(delta > 0 ? -1 : 1);
+				listView.selectBy(delta > 0 ? -1 : 1);
 			}
-			render();
 			return;
 		}
 

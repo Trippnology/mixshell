@@ -301,7 +301,7 @@ export function createLibraryPanel({
 				: viewKey === 'favourites'
 					? 'No favourites yet. Press f on a track to star it.'
 					: !library.isConfigured()
-						? 'No library dirs. Press L in the browser to add one, then rescan in Settings.'
+						? 'No library dirs. Press L in the browser to add one.'
 						: library.scanning
 							? 'Scanning library…'
 							: 'Library is empty.';

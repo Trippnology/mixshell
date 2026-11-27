@@ -184,6 +184,20 @@ function makeUI(cols, rows) {
 	};
 }
 
+function pressKey(ui, name, mods = {}) {
+	const ev = new ui.term.window.Event('keydown');
+	for (const [prop, value] of Object.entries({
+		key: name,
+		ctrlKey: false,
+		metaKey: false,
+		altKey: false,
+		...mods,
+	})) {
+		Object.defineProperty(ev, prop, { value });
+	}
+	ui.document.dispatchEvent(ev);
+}
+
 const TABS = [
 	SCREENS.MAIN,
 	SCREENS.BROWSER,
@@ -311,6 +325,22 @@ describe('headless layout (issues/066)', () => {
 				`restored ${key} ${label}`,
 			);
 		}
+	});
+
+	it('moves the Library cursor without re-querying the library', () => {
+		const ui = makeUI(80, 39);
+		let queries = 0;
+		ui.library.groupBy = () => {
+			queries++;
+			return Array.from({ length: 20 }, (_, i) => ({
+				value: `Artist ${i}`,
+				count: 1,
+			}));
+		};
+		ui.switchTab(SCREENS.LIBRARY);
+		queries = 0;
+		for (let i = 0; i < 10; i++) pressKey(ui, 'ArrowDown');
+		assert.equal(queries, 0, 'cursor moves reuse the painted rows');
 	});
 
 	it('shows every shortcut exactly once on every tab, idle and playing', () => {

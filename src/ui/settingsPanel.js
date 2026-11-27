@@ -12,6 +12,7 @@ import {
 	listOutputDevices,
 	resetDeviceProbe,
 } from '../utils/audioDevices.js';
+import { createConfirm } from './confirmPrompt.js';
 import { ART_STYLES, THEMES, VIZ_BARS } from './constants.js';
 import { createGoToPrompt } from './goToPrompt.js';
 import { createSubtabs } from './subtabs.js';
@@ -40,8 +41,10 @@ export function createSettingsPanel({
 }) {
 	// Library Dirs drill level (issues/031): one level below the Library
 	// settings rows, mirroring the library panel's stack/cursor-restore
-	// pattern. `pending` holds the Y/N prompt awaiting an answer.
-	const drill = { active: false, rootCursor: 0, pending: null };
+	// pattern. Y/N prompts live in the shared confirm so the Browser's
+	// scan question (issues/053) can be answered from any tab.
+	const drill = { active: false, rootCursor: 0 };
+	const confirm = createConfirm({ showMessage, hideMessage });
 	// Media Directory row's inline prompt (issues/051), based on the
 	// current value; Enter saves the typed directory.
 	const goTo = createGoToPrompt();
@@ -52,10 +55,7 @@ export function createSettingsPanel({
 		mount: els.settingsSubtabs,
 		onChange: () => {
 			drill.active = false;
-			if (drill.pending) {
-				drill.pending = null;
-				hideMessage();
-			}
+			if (confirm.isOpen()) confirm.cancel();
 			setCursor(0);
 			refreshShortcuts();
 			render();
@@ -120,10 +120,7 @@ export function createSettingsPanel({
 	function ascend() {
 		if (!drill.active) return;
 		drill.active = false;
-		if (drill.pending) {
-			drill.pending = null;
-			hideMessage();
-		}
+		if (confirm.isOpen()) confirm.cancel();
 		setCursor(drill.rootCursor);
 		refreshShortcuts();
 	}
@@ -136,25 +133,49 @@ export function createSettingsPanel({
 		const row = dirRows()[getCursor()];
 		if (!row) return;
 		if (row.kind === 'hint') {
-			showMessage('Press L in the browser to add a directory');
+			openAddDirPrompt();
 			return;
 		}
 		showMessage(`${row.dir} — ${library.countForRoot(row.dir)} indexed tracks`);
 	}
 
+	// Add a scan root from Settings (issues/053), based at the current media
+	// directory. The Browser's `L` asks through the same helper.
+	function addDirAndAskScan(dir) {
+		const dirs = config.get('libraryDirs');
+		if (!dirs.includes(dir)) {
+			config.set('libraryDirs', [...dirs, dir]);
+			config.save();
+		}
+		render();
+		confirm.ask(
+			`Scan "${dir}" into the library now? Y/N`,
+			() => rescanLibrary(),
+			() =>
+				showMessage(`Added to library: ${dir} — rescan in Settings › Library`),
+		);
+	}
+
+	function openAddDirPrompt() {
+		goTo.start({
+			base: config.get('mediaDirectory'),
+			onConfirm: addDirAndAskScan,
+		});
+	}
+
 	function removeSelected() {
 		if (!drill.active) return;
-		drill.pending = null;
+		if (confirm.isOpen()) confirm.cancel();
 		const row = dirRows()[getCursor()];
 		if (!row) return;
 		if (row.kind === 'hint') {
 			showMessage('Press L in the browser to add a directory');
 			return;
 		}
-		drill.pending = { kind: 'remove', dir: row.dir };
-		showMessage(
+		confirm.ask(
 			'Are you sure you want to remove this item from the library? Y/N',
-			{ sticky: true },
+			() => removeDir(row.dir),
+			hideMessage,
 		);
 	}
 
@@ -165,10 +186,10 @@ export function createSettingsPanel({
 		config.set('libraryDirs', dirs);
 		config.save();
 		clampCursor();
-		drill.pending = { kind: 'rescan' };
-		showMessage(
+		confirm.ask(
 			'Would you like to rescan the library to clear removed items? Y/N',
-			{ sticky: true },
+			() => rescanLibrary(),
+			hideMessage,
 		);
 	}
 
@@ -210,23 +231,7 @@ export function createSettingsPanel({
 	// Y/N prompts: y/Y answers yes; n/N/Escape/Enter answer no. Other keys
 	// leave the prompt up and handle normally, so global playback and quit
 	// shortcuts keep working while it is visible.
-	function confirmKey(e) {
-		if (!drill.pending) return false;
-		const key = e.key;
-		if (key === 'y' || key === 'Y') {
-			const pending = drill.pending;
-			drill.pending = null;
-			if (pending.kind === 'remove') removeDir(pending.dir);
-			else rescanLibrary();
-			return true;
-		}
-		if (key === 'n' || key === 'N' || key === 'Escape' || key === 'Enter') {
-			drill.pending = null;
-			hideMessage();
-			return true;
-		}
-		return false;
-	}
+	const confirmKey = (e) => confirm.key(e);
 
 	// Path of the row under the cursor — applySelected keys on it.
 	// Undefined while drilled: root rows are not settings paths.
@@ -326,7 +331,7 @@ export function createSettingsPanel({
 			}
 			case 'library_rescan': {
 				if (!library.isConfigured()) {
-					showMessage('No library dirs — press L in the browser first');
+					openAddDirPrompt();
 					break;
 				}
 				rescanLibrary();
@@ -362,6 +367,7 @@ export function createSettingsPanel({
 		isDrilled,
 		openDirEntry,
 		removeSelected,
+		addDirAndAskScan,
 		confirmKey,
 		promptKey: (e) => goTo.key(e),
 		applySelected,
