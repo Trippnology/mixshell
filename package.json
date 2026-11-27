@@ -1,6 +1,6 @@
 {
 	"name": "@trippnology/mixshell",
-	"version": "0.5.0",
+	"version": "0.6.0",
 	"description": "Console-based music player",
 	"main": "src/index.js",
 	"type": "module",
