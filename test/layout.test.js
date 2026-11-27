@@ -38,7 +38,7 @@ function stripWhitespace(node) {
 	}
 }
 
-function makeUI(cols, rows, { fresh = false } = {}) {
+function makeUI(cols, rows, { fresh = false, startupNotices = [] } = {}) {
 	const proc = {
 		stdout: {
 			columns: cols,
@@ -131,6 +131,7 @@ function makeUI(cols, rows, { fresh = false } = {}) {
 		config,
 		debug: false,
 		startDirectory: '/music',
+		startupNotices,
 	};
 	// An unresolved attach promise skips measureCell: no cellchange noise.
 	init(term, app, new Promise(() => {}));
@@ -521,5 +522,25 @@ describe('headless layout (issues/066)', () => {
 			}
 			assert.equal(ui.rowsOf().length, rows);
 		}
+	});
+});
+
+describe('Startup notices (issues/063)', () => {
+	const notice = 'Playlist load failed: missing.m3u — ENOENT';
+
+	it('toasts a queued notice once the UI is up', () => {
+		const ui = makeUI(80, 39, { startupNotices: [notice] });
+		assert.equal(ui.document.querySelector('#toastMsg').textContent, notice);
+	});
+
+	it('waits for onboarding to close before toasting', () => {
+		const ui = makeUI(80, 39, {
+			fresh: true,
+			startupNotices: [notice],
+		});
+		const toast = ui.document.querySelector('#toastMsg');
+		assert.equal(toast.textContent, '');
+		pressKey(ui, 'Escape');
+		assert.equal(toast.textContent, notice);
 	});
 });

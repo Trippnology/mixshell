@@ -142,8 +142,13 @@ describe('Session persistence (issues/027)', () => {
 
 		const playlist = new Playlist();
 		const player = makePlayer();
+		const dropped = [];
 
-		restoreSession({ player, playlist }, file);
+		restoreSession(
+			{ player, playlist, onDropped: (count) => dropped.push(count) },
+			file,
+		);
+		assert.deepStrictEqual(dropped, [2]);
 		assert.strictEqual(playlist.length, 1);
 		assert.strictEqual(playlist.currentIndex, 0);
 		assert.strictEqual(playlist.current.name, 'track-2.mp3');

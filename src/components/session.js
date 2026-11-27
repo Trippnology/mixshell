@@ -41,8 +41,12 @@ export function saveSession(
 // Load the last session into playlist/player without starting playback.
 // Returns true on a usable session. Missing, corrupt, or wholly-dead
 // sessions fall back to today's defaults; files that no longer exist are
-// dropped here with a debug count (issues/027).
-export function restoreSession({ player, playlist }, file = SESSION_FILE) {
+// dropped here with a debug count and an optional onDropped(count) callback
+// (issues/027, :063).
+export function restoreSession(
+	{ player, playlist, onDropped },
+	file = SESSION_FILE,
+) {
 	try {
 		if (!existsSync(file)) return false;
 
@@ -59,9 +63,6 @@ export function restoreSession({ player, playlist }, file = SESSION_FILE) {
 			return false;
 		}
 		const dropped = data.tracks.length - alive.length;
-		if (dropped > 0) {
-			DBG(`session restore: dropped ${dropped} missing file(s)`);
-		}
 
 		// Fold the stored index down onto the surviving list (out-of-range
 		// or dead current track → -1, selecting none).
@@ -77,6 +78,10 @@ export function restoreSession({ player, playlist }, file = SESSION_FILE) {
 			shuffle: Boolean(data.shuffle),
 			repeat: data.repeat,
 		});
+		if (dropped > 0) {
+			DBG(`session restore: dropped ${dropped} missing file(s)`);
+			onDropped?.(dropped);
+		}
 
 		const track = playlist.current;
 		const position = Number(data.position);

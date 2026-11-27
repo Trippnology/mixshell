@@ -7,7 +7,7 @@ import { init } from './controller.js';
 /**
  * Boot the TermDOM interface for the given app components.
  * @param {{player: object, playlist: object, browser: object, config: object, library: object, analyzer: object}} app
- * @returns {Promise<{log: Function, showMessage: Function, cleanup: Function}>}
+ * @returns {Promise<{cleanup: Function}>}
  */
 export async function startUI(app) {
 	// 0.2.0 dropped COLORTERM env reading in favour of querying the terminal,

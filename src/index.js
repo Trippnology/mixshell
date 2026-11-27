@@ -65,13 +65,18 @@ const startDirectory = options.directory ? mediaDirectory : undefined;
 // the mount returning restores the stored path. Onboarding shows its own
 // notice, so no startup toast is queued for the same problem.
 let browserDirectory = mediaDirectory;
-let startupNotice = null;
+// Startup notices stay as data until the UI is up: the terminal attach
+// wipes console lines (issues/063). The UI decides when to toast them —
+// a first-run onboarding dialog owns the toast slot until it closes.
+const startupNotices = [];
 if (resolvedStart?.error) {
 	browserDirectory = fallbackDirectory(resolvedStart.path, {
 		home: homedir(),
 	});
 	if (!config.needsOnboarding()) {
-		startupNotice = `Media directory unavailable: ${requestedDirectory} — showing ${browserDirectory}`;
+		startupNotices.push(
+			`Media directory unavailable: ${requestedDirectory} — showing ${browserDirectory}`,
+		);
 	}
 	DBG(`media directory fallback: ${resolvedStart.error} → ${browserDirectory}`);
 }
@@ -92,14 +97,26 @@ if (options.playlist) {
 			readPlaylistFile(options.playlist),
 		);
 		playlist.loadTracks(tracks);
-		if (skipped > 0)
+		if (skipped > 0) {
 			DBG(`playlist load: skipped ${skipped} dead/foreign entries`);
+			startupNotices.push(`Loaded ${tracks.length} tracks, skipped ${skipped}`);
+		}
 	} catch (error) {
 		DBG(`playlist load failed: ${error?.message ?? error}`);
-		console.error(`Error loading playlist: ${error.message}`);
+		startupNotices.push(
+			`Playlist load failed: ${options.playlist} — ${error?.message ?? error}`,
+		);
 	}
 } else {
-	restoreSession({ player, playlist });
+	restoreSession({
+		player,
+		playlist,
+		onDropped: (dropped) => {
+			startupNotices.push(
+				`Restored ${playlist.length} tracks — ${dropped} missing files removed from the queue`,
+			);
+		},
+	});
 }
 
 // Keep the session file fresh between quits: track changes rewrite it with
@@ -125,11 +142,8 @@ const ui = await startUI({
 	analyzer,
 	debug: options.debug,
 	startDirectory,
+	startupNotices,
 });
-
-// Deferred startup notices reach the TUI only once the UI is up; the
-// terminal attach would wipe an earlier console line (issues/063).
-if (startupNotice) ui.showMessage(startupNotice);
 
 // Output device enumeration (issues/042): warm the session cache so the
 // settings row can label the stored device with its friendly name. The

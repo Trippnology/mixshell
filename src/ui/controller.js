@@ -42,6 +42,7 @@ export function init(term, app, attachReady) {
 		analyzer,
 		debug,
 		startDirectory,
+		startupNotices = [],
 	} = app;
 
 	const $ = (sel) => document.querySelector(sel);
@@ -513,6 +514,10 @@ export function init(term, app, attachReady) {
 					handleError(error);
 				});
 			}
+			// The modal is closed now: queued startup notices can finally own
+			// the toast slot (issues/063). Goes last so a real failure wins
+			// over the follow-up advice/scan messages.
+			showStartupNotice();
 		},
 	});
 
@@ -996,6 +1001,14 @@ export function init(term, app, attachReady) {
 			state.toastTimer = null;
 		}
 		els.toast?.classList.remove('show');
+	}
+
+	// One toast slot: stagger notices by the toast's own lifetime so a
+	// directory fallback can't bury a playlist failure (issues/063).
+	function showStartupNotice() {
+		if (!startupNotices.length) return;
+		showMessage(startupNotices.shift());
+		if (startupNotices.length) setTimeout(showStartupNotice, 5000);
 	}
 
 	// --- Actions ---------------------------------------------------------------
@@ -1620,7 +1633,9 @@ export function init(term, app, attachReady) {
 	// flag absent) never nag.
 	if (config.needsOnboarding()) {
 		onboarding.start();
+	} else {
+		showStartupNotice();
 	}
 
-	return { log, showMessage, cleanup: quit };
+	return { cleanup: quit };
 }
