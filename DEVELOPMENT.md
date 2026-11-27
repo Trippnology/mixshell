@@ -82,6 +82,14 @@ Keep the pattern for new components: anything a test can't otherwise
 control (fs paths, process spawns, time) should be a constructor option.
 Mocha picks up `test/*.test.js` by default glob.
 
+The run is also sandboxed away from the real `~/mixshell`: `.mocharc.json`
+loads `test/support/stateDir.js` before any spec, and it points
+`MIXSHELL_DIR` (sampled once, at import, by `src/constants.js`) at a
+throwaway temp directory. A test that reaches a real `Config` therefore
+cannot clobber the user's `config.json`, `session.json` or `library.db`.
+The sandbox is a backstop, not an excuse: stub `config.save` in tests that
+don't assert persistence.
+
 ## Lint / format
 
 Biome (`biome.json`, pinned devDependency): `npm run lint` /

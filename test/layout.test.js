@@ -126,6 +126,9 @@ function makeUI(
 		reset() {},
 	});
 	const config = new Config();
+	// Finishing onboarding (Escape on a fresh config) persists `onboarded`
+	// through config.save(); keep this Config in memory only.
+	config.save = () => {};
 	config.fresh = fresh;
 	// In-memory only: set() never touches the config file.
 	if (theme) config.set('theme', theme);
