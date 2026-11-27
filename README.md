@@ -7,8 +7,8 @@ footer. If you can use a file manager, you already know how to drive it.
 
 Under the hood it renders a full terminal UI
 ([@b9g/termdom](https://github.com/bikeshaving/termdom)): plays everything
-ffmpeg can decode (MP3, FLAC, WAV, OGG, m4a, …), shows album art and a
-live visualizer — all without leaving the terminal.
+ffmpeg can decode (MP3, FLAC, WAV, OGG, m4a, …), shows
+[album art](#album-art), and runs a live visualizer — all in the terminal.
 
 ![MixShell's Main tab showing album art and keyboard shortcuts in the footer](assets/mixshell-screenshot.png)
 
@@ -16,6 +16,13 @@ MixShell is in beta. It works well for its author on Linux, but has had few
 other users yet. Feedback, bug reports, and macOS reports (see
 [Media keys](#macos)) are very welcome at
 [github.com/Trippnology/mixshell/issues](https://github.com/Trippnology/mixshell/issues).
+
+One thing to know before you ask, though: MixShell is deliberately simple
+and will stay that way. It plays music and gets out of the way, and it
+will not gain advanced features such as tag editing, an equaliser,
+scrobbling, or smart playlists — requests for them will be politely
+declined. Bugs and small improvements to what's already there are another
+matter; those are very welcome.
 
 ## Installation
 
@@ -84,6 +91,27 @@ package didn't install), the current track is skipped with an error
 message and playback carries on — switch back to `ffmpeg` and nothing
 else changes.
 
+## Album art
+
+Nothing to set up. MixShell checks what your terminal can draw when it
+starts, and shows the cover the best way it can:
+
+- In **kitty** or **Ghostty**, the cover is a real image, drawn at the
+  full resolution of the space it takes up.
+- In every other terminal, the same cover is drawn with block characters
+  instead — the same picture in the same colours, just chunkier. Nothing
+  else changes.
+
+Inside tmux, the real image needs tmux's `allow-passthrough` option
+(`set -g allow-passthrough on`); with it off you get the block version.
+
+Prefer the classic character look? **Settings → UI → Album Art Style**
+(`"albumArtStyle"` in `config.json`) swaps the cover for a rendition in
+plain characters — shade ramps, ones and zeros, or Braille — that doesn't
+depend on which terminal you use. The change applies immediately.
+`blocks`, the default, is the style that becomes a real image in kitty
+and Ghostty.
+
 ## Media keys and desktop remote control
 
 ### Linux
@@ -130,6 +158,56 @@ Controls); pull requests welcome.
 All your settings and library data live in one folder, `~/mixshell/`.
 Back it up, move it, or delete it as a unit. To put it somewhere else,
 set the `MIXSHELL_DIR` environment variable.
+
+## Configuration
+
+Every option below can be changed in Settings — you don't need to edit
+`config.json` by hand. The headings match the Settings screens, and each
+row names the setting you want. Changes are saved as soon as you make them
+(except Media Keys, which takes effect on the next start).
+
+### General
+
+- **Media Directory** — `mediaDirectory`: a path (default: your home dir).
+- **Output device** — `audioDevice`: a device id, or `null` for the system
+  default. The `MIXSHELL_AUDIO_DEVICE` environment variable overrides it.
+- **Audio Engine** — `audioEngine`: `ffmpeg` (default) or `webaudio`.
+- **Volume Step** — `volumeStep`: `1`, `2`, `5` (default) or `10`, in percent.
+- **Seek Step** — `seekStep`: `5` (default), `10`, `15` or `30` seconds.
+- **Playlist Save Format** — `playlistSaveFormat`: `m3u` (default) or `pls`.
+- **Auto-play First Queued** — `play_when_first_track_queued`: `true`
+  (default) or `false`.
+- **Media Keys** (macOS only) — `mediaKeys`: `false` (default) or `true`.
+
+### UI
+
+- **Theme** — `theme`: `default` (default), `terminal`, `nord`, `dracula`
+  or `gruvbox`.
+- **Album Art Style** — `albumArtStyle`: `blocks` (default), `basic`,
+  `binary`, `braille`, `braille_plus`, `medium` or `complex`.
+
+### Visualiser
+
+- **Visualizer Quality** — `visualizerQuality`: `low`, `medium` or `high`
+  (default).
+- **Visualizer FPS** — `visualizerFPS`: `5`, `7`, `10`, `15`, `30` or `60`
+  (default).
+- **Visualizer Smoothing** — `visualizerSmoothing`: `1` (Off, default),
+  `0.9`, `0.7`, `0.5`, `0.3` or `0.1`.
+- **FPS Counter** — `showFPS`: `false` (default) or `true`.
+
+### Library
+
+- **Library Dirs** — `libraryDirs`: a list of paths to scan (default:
+  empty). Add one with `Shift+L` in the Browser; remove one in Settings.
+- **Scan on Start** — `libraryScanOnStart`: `false` (default) or `true`.
+
+MixShell also writes a few values to `config.json` as you use it, rather
+than offering them as Settings rows: `volume` (0–1) and `visualizerMode`
+(`vu`, `bars`, `waveform`, `circles`, `cube`, `albumart`, the default).
+Volume changes with `↑`/`↓` on Main; visualizer mode changes with `v`.
+The `onboarded` flag tracks first-run setup and is maintained by
+**Settings → Library → Run setup again**.
 
 ## Troubleshooting and advanced setup
 
