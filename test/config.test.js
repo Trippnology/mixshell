@@ -27,6 +27,17 @@ describe('Config settings views (issues/048)', () => {
 		assert.equal(label(), 'Media Keys: ON');
 	});
 
+	it('exposes the auto-play-first toggle in General, on by default', () => {
+		assert.equal(DEFAULT_CONFIG.play_when_first_track_queued, true);
+		const config = new Config({ platform: 'linux' });
+		assert.ok(generalPaths('linux').includes('auto_play_first'));
+		const label = () =>
+			generalView(config).rows.find(([path]) => path === 'auto_play_first')[1];
+		assert.equal(label(), 'Auto-play First Queued: ON');
+		config.set('play_when_first_track_queued', false);
+		assert.equal(label(), 'Auto-play First Queued: OFF');
+	});
+
 	it('steps settings backward and forward, wrapping both ways', () => {
 		const config = new Config({ platform: 'linux' });
 		config.save = () => {}; // never write the real config file in a test

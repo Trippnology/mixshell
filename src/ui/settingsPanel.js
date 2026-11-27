@@ -374,6 +374,15 @@ export function createSettingsPanel({
 				showMessage(`Playlist Save Format: ${v}`);
 				break;
 			}
+			case 'auto_play_first': {
+				// Player reads the flag on every firstTrackQueued event,
+				// so no restart is needed (issues/064).
+				const enabled = !config.get('play_when_first_track_queued');
+				config.set('play_when_first_track_queued', enabled);
+				config.save();
+				showMessage(`Auto-play First Queued: ${enabled ? 'ON' : 'OFF'}`);
+				break;
+			}
 			case 'media_keys': {
 				// The helper starts once at boot (issues/048), so the new value
 				// only takes effect on the next start.

@@ -107,6 +107,10 @@ export class Config {
 						'playlist_save_format',
 						`Playlist Save Format: ${this.get('playlistSaveFormat')}`,
 					],
+					[
+						'auto_play_first',
+						`Auto-play First Queued: ${this.get('play_when_first_track_queued') ? 'ON' : 'OFF'}`,
+					],
 					// Only where a helper is bundled (issues/048); Linux media
 					// keys ride MPRIS and need no setting.
 					...(this.platform === 'darwin'

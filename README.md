@@ -44,6 +44,12 @@ directory — including subdirectories. Press `g` to type a directory path
 (relative paths start from the directory you're viewing), `←` to go back or
 up, and `→` to open the highlighted folder.
 
+By default, queueing the first track into an empty queue starts it playing
+straight away. To queue tracks without playback starting, switch off
+**Settings → General → Auto-play First Queued** (or set
+`"play_when_first_track_queued": false` in `~/mixshell/config.json`). The
+change takes effect immediately.
+
 ## Sound
 
 MixShell ships two ways to play sound. The default works everywhere with
