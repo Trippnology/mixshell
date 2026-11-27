@@ -12,7 +12,6 @@ import {
 	listOutputDevices,
 	resetDeviceProbe,
 } from '../utils/audioDevices.js';
-import { createConfirm } from './confirmPrompt.js';
 import { ART_STYLES, THEMES, VIZ_BARS } from './constants.js';
 import { createGoToPrompt } from './goToPrompt.js';
 import { createSubtabs } from './subtabs.js';
@@ -31,6 +30,7 @@ export function createSettingsPanel({
 	setCursor,
 	showMessage,
 	hideMessage,
+	confirm,
 	refreshShortcuts,
 	onScanError,
 	renderList,
@@ -42,10 +42,10 @@ export function createSettingsPanel({
 }) {
 	// Library Dirs drill level (issues/031): one level below the Library
 	// settings rows, mirroring the library panel's stack/cursor-restore
-	// pattern. Y/N prompts live in the shared confirm so the Browser's
-	// scan question (issues/053) can be answered from any tab.
+	// pattern. Y/N prompts live in the controller's shared confirm, so the
+	// Browser's scan question (issues/053) and the playlist overwrite
+	// question (issues/057) can be answered from any tab.
 	const drill = { active: false, rootCursor: 0 };
-	const confirm = createConfirm({ showMessage, hideMessage });
 	// Media Directory row's inline prompt (issues/051), based on the
 	// current value; Enter saves the typed directory.
 	const goTo = createGoToPrompt();

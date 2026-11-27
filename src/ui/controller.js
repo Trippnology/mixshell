@@ -8,6 +8,7 @@ import { findFolderArt } from '../utils/folderArt.js';
 import { formatLongTime, formatTime } from '../utils/format.js';
 import { graphicsLabel } from '../utils/terminalGraphics.js';
 import { createArtPane } from './artPane.js';
+import { createConfirm } from './confirmPrompt.js';
 import {
 	globalShortcuts,
 	SEARCH_SHORTCUTS,
@@ -524,6 +525,11 @@ export function init(term, app, attachReady) {
 		pathSuffix: filterSuffix,
 	});
 
+	// One Y/N prompt for every host (issues/031, /053, /057): the newest
+	// question replaces the old one, and the controller routes its keys
+	// ahead of the per-tab prompts.
+	const confirm = createConfirm({ showMessage, hideMessage });
+
 	// --- Settings panel -----------------------------------------------------------
 	// Sub-screen grouping of config rows lives in settingsPanel.js
 	// (issues/024); rows + labels come from Config's settingsViews. The
@@ -539,6 +545,7 @@ export function init(term, app, attachReady) {
 		setCursor,
 		showMessage,
 		hideMessage,
+		confirm,
 		refreshShortcuts: () => renderShortcuts(),
 		onScanError: handleError,
 		renderList: listView.render,
@@ -562,6 +569,8 @@ export function init(term, app, attachReady) {
 		browser,
 		config,
 		showMessage,
+		hideMessage,
+		confirm,
 		switchTab,
 	});
 
@@ -798,8 +807,8 @@ export function init(term, app, attachReady) {
 	function renderPlaylistHeader() {
 		const prompt = playlistPanel.getPrompt();
 		if (prompt) {
-			const { text, pos } = prompt;
-			els.playlistInfo.textContent = `Save playlist (Enter: save · Esc: cancel): ${text.slice(0, pos)}▌${text.slice(pos)}`;
+			const { text, pos, base } = prompt;
+			els.playlistInfo.textContent = `Save playlist (from ${base}; Enter: save · Esc: cancel): ${text.slice(0, pos)}▌${text.slice(pos)}`;
 		} else {
 			els.playlistInfo.textContent =
 				`Playlist (${playlist.tracks.length} tracks${playlistTotalsSuffix()}) ` +

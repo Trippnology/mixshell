@@ -4,8 +4,10 @@ import os from 'node:os';
 import path from 'node:path';
 
 import {
+	expandHome,
 	fallbackDirectory,
 	resolveDirectoryInput,
+	resolveSavePath,
 } from '../src/utils/pathInput.js';
 
 describe('resolveDirectoryInput', () => {
@@ -76,6 +78,55 @@ describe('resolveDirectoryInput', () => {
 		} finally {
 			fs.chmodSync(locked, 0o755);
 		}
+	});
+});
+
+describe('resolveSavePath (issues/057)', () => {
+	it('uses the same ~ rule as go-to', () => {
+		assert.equal(expandHome('~/lists', { home: '/home/u' }), '/home/u/lists');
+		assert.equal(
+			resolveSavePath('~/lists/trip.txt', {
+				format: 'm3u',
+				home: '/home/u',
+				base: '/elsewhere',
+			}),
+			'/home/u/lists/trip.m3u',
+		);
+		assert.equal(
+			resolveSavePath('~', { format: 'pls', home: '/home/u' }),
+			'/home/u.pls',
+		);
+	});
+
+	it('resolves relative paths against the labelled base', () => {
+		assert.equal(
+			resolveSavePath('lists/trip.txt', {
+				format: 'm3u',
+				base: '/music',
+				home: '/home/u',
+			}),
+			'/music/lists/trip.m3u',
+		);
+	});
+
+	it('replaces a typed extension, appends when absent, keeps the configured one', () => {
+		const opts = { base: '/music', home: '/home/u' };
+		assert.equal(
+			resolveSavePath('trip.txt', { ...opts, format: 'm3u' }),
+			'/music/trip.m3u',
+		);
+		assert.equal(
+			resolveSavePath('trip.m3u8', { ...opts, format: 'pls' }),
+			'/music/trip.pls',
+		);
+		assert.equal(
+			resolveSavePath('trip', { ...opts, format: 'm3u' }),
+			'/music/trip.m3u',
+		);
+		assert.equal(
+			resolveSavePath('trip.m3u', { ...opts, format: 'm3u' }),
+			'/music/trip.m3u',
+		);
 	});
 });
 

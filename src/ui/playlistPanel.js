@@ -1,7 +1,8 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, writeFileSync } from 'node:fs';
 import path from 'node:path';
-import { extensionOf, PLAYLIST_FORMAT_OPTIONS, SCREENS } from '../constants.js';
+import { PLAYLIST_FORMAT_OPTIONS, SCREENS } from '../constants.js';
 import { DBG } from '../utils/debug.js';
+import { resolveSavePath } from '../utils/pathInput.js';
 import {
 	filterLoadable,
 	readPlaylistFile,
@@ -28,10 +29,12 @@ export function createPlaylistPanel({
 	browser,
 	config,
 	showMessage,
+	hideMessage,
+	confirm,
 	switchTab,
 }) {
-	// The save prompt: null or { text, pos } — while set, printable keys
-	// edit the target path instead of firing shortcuts.
+	// The save prompt: null or { text, pos, base } — while set, printable
+	// keys edit the target path instead of firing shortcuts.
 	let prompt = null;
 
 	// YYYYMMDD-HHMMSS — unique, sortable, no metadata dependency.
@@ -58,19 +61,11 @@ export function createPlaylistPanel({
 			browser.currentDirectory,
 			`playlist-${timestampSlug()}.${saveFormat()}`,
 		);
-		prompt = { text, pos: text.length };
+		prompt = { text, pos: text.length, base: browser.currentDirectory };
 	}
 
-	function commitSavePrompt() {
-		const target = prompt.text.trim();
+	function finishSave(filePath, format) {
 		prompt = null;
-		if (!target) {
-			showMessage('Save cancelled');
-			return;
-		}
-		const format = saveFormat();
-		const filePath =
-			extensionOf(target) === format ? target : `${target}.${format}`;
 		try {
 			const baseDir = path.dirname(filePath);
 			mkdirSync(baseDir, { recursive: true });
@@ -85,6 +80,27 @@ export function createPlaylistPanel({
 			DBG(`playlist save failed: ${error?.message ?? error}`);
 			showMessage(`Save failed: ${error.message}`);
 		}
+	}
+
+	function commitSavePrompt() {
+		const target = prompt.text.trim();
+		if (!target) {
+			prompt = null;
+			showMessage('Save cancelled');
+			return;
+		}
+		const format = saveFormat();
+		const filePath = resolveSavePath(target, { format, base: prompt.base });
+		if (existsSync(filePath)) {
+			// Keep the prompt — declining returns to the typed text (issues/057).
+			confirm.ask(
+				`Overwrite ${filePath}? Y/N`,
+				() => finishSave(filePath, format),
+				hideMessage,
+			);
+			return;
+		}
+		finishSave(filePath, format);
 	}
 
 	// Key capture for the save prompt. Returns true when consumed; run
