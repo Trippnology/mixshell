@@ -3,7 +3,10 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
-import { resolveDirectoryInput } from '../src/utils/pathInput.js';
+import {
+	fallbackDirectory,
+	resolveDirectoryInput,
+} from '../src/utils/pathInput.js';
 
 describe('resolveDirectoryInput', () => {
 	let home;
@@ -72,6 +75,49 @@ describe('resolveDirectoryInput', () => {
 			);
 		} finally {
 			fs.chmodSync(locked, 0o755);
+		}
+	});
+});
+
+describe('fallbackDirectory (issues/054)', () => {
+	it('walks ancestors and stops at the first usable one', () => {
+		const seen = [];
+		const resolve = (candidate) => {
+			seen.push(candidate);
+			return candidate === '/mnt'
+				? { path: candidate }
+				: { path: candidate, error: `${candidate} does not exist` };
+		};
+		assert.equal(
+			fallbackDirectory('/mnt/nas/music', { home: '/home/u', resolve }),
+			'/mnt',
+		);
+		assert.deepStrictEqual(seen, ['/mnt/nas/music', '/mnt/nas', '/mnt']);
+	});
+
+	it('ends at home when no ancestor is usable, or is itself the ancestor', () => {
+		const never = () => ({ error: 'does not exist' });
+		assert.equal(
+			fallbackDirectory('/mnt/nas/music', { home: '/home/u', resolve: never }),
+			'/home/u',
+		);
+		const exists = (candidate) =>
+			candidate === '/home/u' ? { path: candidate } : { error: 'gone' };
+		assert.equal(
+			fallbackDirectory('/home/u/gone', { home: '/home/u', resolve: exists }),
+			'/home/u',
+		);
+	});
+
+	it('finds the nearest existing ancestor on disk', () => {
+		const base = fs.mkdtempSync(path.join(os.tmpdir(), 'mixshell-fallback-'));
+		try {
+			assert.equal(
+				fallbackDirectory(path.join(base, 'gone', 'deeper'), { home: '/' }),
+				base,
+			);
+		} finally {
+			fs.rmSync(base, { recursive: true, force: true });
 		}
 	});
 });

@@ -487,7 +487,9 @@ export function init(term, app, attachReady) {
 		log,
 		startDirectory,
 		onFinished: ({ dir, scan }) => {
-			if (dir) browser.loadDirectory(dir);
+			if (dir && !browser.loadDirectory(dir)) {
+				showMessage(browser.lastError.error);
+			}
 			if (scan) {
 				showMessage('Scanning library…');
 				library.scan().catch(handleError);
@@ -1002,7 +1004,9 @@ export function init(term, app, attachReady) {
 		// browser.selectedIndex, which during filtering holds a filtered
 		// index. Drill-in and playback use the resolved entry directly.
 		if (selected.isDirectory) {
-			browser.loadDirectory(selected.path);
+			if (!browser.loadDirectory(selected.path)) {
+				showMessage(browser.lastError.error);
+			}
 			return;
 		}
 		if (selected.isAudio) {
@@ -1303,11 +1307,17 @@ export function init(term, app, attachReady) {
 				if (key === KEYS.NAVIGATE_LEFT) browser.goBack();
 				else if (key === KEYS.NAVIGATE_RIGHT) {
 					const selected = browser.getSelected();
-					if (selected?.isDirectory) browser.loadDirectory(selected.path);
+					if (selected?.isDirectory && !browser.loadDirectory(selected.path)) {
+						showMessage(browser.lastError.error);
+					}
 				} else if (key === 'g') {
 					goToBrowser.start({
 						base: browser.currentDirectory,
-						onConfirm: (dir) => browser.loadDirectory(dir),
+						onConfirm: (dir) => {
+							if (!browser.loadDirectory(dir)) {
+								return browser.lastError.error;
+							}
+						},
 					});
 				} else if (key === KEYS.SELECT && (e.altKey || e.shiftKey))
 					queueBrowserSelection(false);

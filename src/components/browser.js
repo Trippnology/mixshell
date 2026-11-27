@@ -6,6 +6,7 @@ import { setImmediate as nextTask } from 'node:timers/promises';
 
 import { isAudioFile, isPlaylistFile } from '../constants.js';
 import { DBG } from '../utils/debug.js';
+import { resolveDirectoryInput } from '../utils/pathInput.js';
 
 // Entries walked between event-loop yields. Mirrors the library scan
 // walker (issues/031) so a big collectAudioFiles() pass keeps the TUI
@@ -20,42 +21,30 @@ export class Browser extends EventEmitter {
 		this.selectedIndex = 0;
 		this.history = [];
 		this.previousDirectoryName = null;
+		// Reason for the last failed loadDirectory, as { path, error };
+		// null after a success (issues/054).
+		this.lastError = null;
 
 		// Load the initial directory
 		this.loadDirectory(this.currentDirectory);
 	}
 
 	loadDirectory(dirPath, skipHistory = false) {
+		this.lastError = null;
 		try {
-			// Check if the directory exists
-			if (!fs.existsSync(dirPath) || !fs.statSync(dirPath).isDirectory()) {
+			// Reuse the shared validation so failures carry the same reason
+			// as the Go to prompt (issues/054).
+			const { error } = resolveDirectoryInput(dirPath);
+			if (error) {
 				DBG(`browser: invalid directory: ${dirPath}`);
+				this.lastError = { path: dirPath, error };
 				return false;
 			}
 
-			// Save current directory before changing
-			const oldDirectory = this.currentDirectory;
-			const goingUp = this.isParentDirectory(oldDirectory, dirPath);
-
-			// Save the current directory to history before changing
-			// Skip history when going back (to prevent loops)
-			if (oldDirectory !== dirPath && !skipHistory) {
-				this.history.push(oldDirectory);
-			}
-
-			// Save the directory NAME we're leaving (for cursor restoration)
-			// Always save when going up (even when skipping history)
-			if (oldDirectory && (skipHistory || !goingUp)) {
-				this.previousDirectoryName = path.basename(oldDirectory);
-			}
-
-			this.currentDirectory = dirPath;
-
-			// Read directory contents
+			// Read and build the listing before mutating state: a failure
+			// keeps the current directory, entries and cursor intact.
 			const items = fs.readdirSync(dirPath, { withFileTypes: true });
-
-			// Process each item
-			this.entries = items.map((item) => {
+			const entries = items.map((item) => {
 				const fullPath = path.join(dirPath, item.name);
 				// Dirent.isDirectory() is false for symlinks; a guarded stat
 				// follows the link so linked folders list and open like real
@@ -83,7 +72,7 @@ export class Browser extends EventEmitter {
 			});
 
 			// Sort: directories first, then files
-			this.entries.sort((a, b) => {
+			entries.sort((a, b) => {
 				if (a.isDirectory && !b.isDirectory) return -1;
 				if (!a.isDirectory && b.isDirectory) return 1;
 				return a.name.localeCompare(b.name);
@@ -91,7 +80,7 @@ export class Browser extends EventEmitter {
 
 			// Add parent directory entry at the top (except for root paths)
 			if (path.resolve(dirPath) !== path.resolve('/')) {
-				this.entries.unshift({
+				entries.unshift({
 					name: '..',
 					path: path.join(dirPath, '..'),
 					isDirectory: true,
@@ -99,9 +88,18 @@ export class Browser extends EventEmitter {
 				});
 			}
 
-			// Restore cursor to previous directory if going back up to a parent
+			const oldDirectory = this.currentDirectory;
+			const goingUp = this.isParentDirectory(oldDirectory, dirPath);
+			if (oldDirectory !== dirPath && !skipHistory) {
+				this.history.push(oldDirectory);
+			}
+			if (oldDirectory && (skipHistory || !goingUp)) {
+				this.previousDirectoryName = path.basename(oldDirectory);
+			}
+			this.currentDirectory = dirPath;
+			this.entries = entries;
 			if (this.previousDirectoryName && goingUp) {
-				const previousIndex = this.entries.findIndex(
+				const previousIndex = entries.findIndex(
 					(entry) => entry.name === this.previousDirectoryName,
 				);
 				this.selectedIndex = Math.max(previousIndex, 0);
@@ -113,6 +111,7 @@ export class Browser extends EventEmitter {
 			return true;
 		} catch (error) {
 			DBG(`browser: load failed: ${error.message}`);
+			this.lastError = { path: dirPath, error: error.message };
 			return false;
 		}
 	}

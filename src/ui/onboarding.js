@@ -166,7 +166,11 @@ export function createOnboarding({
 	// --- Browser navigation ---------------------------------------------------
 
 	function loadDir(dirPath) {
-		state.browser.loadDirectory(dirPath);
+		// Picker owns its own notice slot — no toast behind the modal.
+		if (!state.browser.loadDirectory(dirPath)) {
+			state.notice = state.browser.lastError.error;
+			return; // cursor stays on the entry, listing stays intact
+		}
 		state.cursor = state.browser.selectedIndex + 1; // row 0 is "This folder"
 		state.notice = null;
 	}

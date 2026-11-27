@@ -149,3 +149,35 @@ describe('Browser navigation (issues/051)', () => {
 		assert.equal(browser.goBack(), false);
 	});
 });
+
+describe('Browser.loadDirectory failures (issues/054)', () => {
+	let root;
+
+	beforeEach(() => {
+		root = fs.mkdtempSync(path.join(os.tmpdir(), 'mixshell-fail-'));
+		makeTree(root);
+	});
+
+	afterEach(() => {
+		fs.rmSync(root, { recursive: true, force: true });
+	});
+
+	it('exposes the reason and keeps the listing, cursor and history intact', () => {
+		const browser = makeBrowser(path.join(root, 'a'));
+		const { entries, history } = browser;
+		const missing = path.join(root, 'gone');
+
+		assert.equal(browser.loadDirectory(missing), false);
+		assert.deepStrictEqual(browser.lastError, {
+			path: missing,
+			error: `${missing} does not exist`,
+		});
+		assert.equal(browser.currentDirectory, path.join(root, 'a'));
+		assert.equal(browser.entries, entries);
+		assert.equal(browser.selectedIndex, 0);
+		assert.equal(browser.history, history);
+
+		assert.equal(browser.loadDirectory(path.join(root, 'b')), true);
+		assert.equal(browser.lastError, null);
+	});
+});

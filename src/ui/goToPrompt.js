@@ -28,8 +28,14 @@ export function createGoToPrompt() {
 				return true;
 			}
 			const onConfirm = prompt.onConfirm;
+			// A host that cannot open the directory returns the reason; keep
+			// the prompt open so it can be corrected in place (issues/054).
+			const confirmError = onConfirm(path);
+			if (confirmError) {
+				prompt.error = confirmError;
+				return true;
+			}
 			prompt = null;
-			onConfirm(path);
 			return true;
 		}
 		if (keyName === 'Escape') {

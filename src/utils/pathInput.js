@@ -36,3 +36,21 @@ export function resolveDirectoryInput(
 	}
 	return { path: resolved };
 }
+
+// Startup fallback (issues/054): nearest readable ancestor of an unusable
+// directory, with home as the last candidate. Pure — `resolve`/`home` are
+// injectable so the walk is testable without touching disk.
+export function fallbackDirectory(
+	input,
+	{ home = homedir(), resolve = resolveDirectoryInput } = {},
+) {
+	let candidate = String(input ?? '');
+	for (;;) {
+		const result = resolve(candidate, { home });
+		if (!result.error) return result.path;
+		const parent = path.dirname(candidate);
+		if (parent === candidate) break;
+		candidate = parent;
+	}
+	return home;
+}

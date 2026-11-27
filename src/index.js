@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { mkdirSync } from 'node:fs';
+import { homedir } from 'node:os';
 import './alsa-setup.js';
 import { Command } from 'commander';
 import { Browser } from './components/browser.js';
@@ -16,7 +17,7 @@ import { startUI } from './ui/app.js';
 import { AudioAnalyzer } from './utils/audioAnalyzer.js';
 import { listOutputDevices } from './utils/audioDevices.js';
 import { DBG } from './utils/debug.js';
-import { resolveDirectoryInput } from './utils/pathInput.js';
+import { fallbackDirectory, resolveDirectoryInput } from './utils/pathInput.js';
 import { filterLoadable, readPlaylistFile } from './utils/playlistIO.js';
 
 // Initialize the program
@@ -59,6 +60,22 @@ const resolvedStart = requestedDirectory
 const mediaDirectory = resolvedStart?.path || requestedDirectory;
 const startDirectory = options.directory ? mediaDirectory : undefined;
 
+// An unusable start directory falls back to the nearest readable ancestor
+// for this session only (issues/054): never written back to the config, so
+// the mount returning restores the stored path. Onboarding shows its own
+// notice, so no startup toast is queued for the same problem.
+let browserDirectory = mediaDirectory;
+let startupNotice = null;
+if (resolvedStart?.error) {
+	browserDirectory = fallbackDirectory(resolvedStart.path, {
+		home: homedir(),
+	});
+	if (!config.needsOnboarding()) {
+		startupNotice = `Media directory unavailable: ${requestedDirectory} — showing ${browserDirectory}`;
+	}
+	DBG(`media directory fallback: ${resolvedStart.error} → ${browserDirectory}`);
+}
+
 // Initialize player and playlist
 const playlist = new Playlist();
 const analyzer = new AudioAnalyzer(config);
@@ -93,7 +110,7 @@ playlist.on('trackChanged', () => {
 });
 
 // Initialize browser with the media directory
-const browser = new Browser(mediaDirectory);
+const browser = new Browser(browserDirectory);
 
 // Initialize the media library (SQLite index — issues/023)
 const library = new Library({ config });
@@ -109,6 +126,10 @@ const ui = await startUI({
 	debug: options.debug,
 	startDirectory,
 });
+
+// Deferred startup notices reach the TUI only once the UI is up; the
+// terminal attach would wipe an earlier console line (issues/063).
+if (startupNotice) ui.showMessage(startupNotice);
 
 // Output device enumeration (issues/042): warm the session cache so the
 // settings row can label the stored device with its friendly name. The

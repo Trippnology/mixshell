@@ -154,7 +154,9 @@ export function createPlaylistPanel({
 	// Re-read the listing first: a playlist written since the last
 	// loadDirectory (e.g. by `w` moments ago) is not in stale entries.
 	function openBrowser() {
-		browser.loadDirectory(browser.currentDirectory, true);
+		if (!browser.loadDirectory(browser.currentDirectory, true)) {
+			showMessage(browser.lastError.error);
+		}
 		switchTab(SCREENS.BROWSER);
 	}
 
