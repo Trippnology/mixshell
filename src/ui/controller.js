@@ -480,6 +480,13 @@ export function init(term, app, attachReady) {
 	// back the chosen directory + scan answer: the app browser follows the
 	// new media directory and the scan runs through the same toast/error
 	// path as the settings rescan.
+	// Shared with Settings › Media Directory (issues/055): a failed reload
+	// keeps the current listing and toasts the reason (issues/054).
+	function reloadBrowserDirectory(dir) {
+		if (!browser.loadDirectory(dir)) {
+			showMessage(browser.lastError.error);
+		}
+	}
 	const onboarding = createOnboarding({
 		document,
 		el,
@@ -487,9 +494,7 @@ export function init(term, app, attachReady) {
 		log,
 		startDirectory,
 		onFinished: ({ dir, scan }) => {
-			if (dir && !browser.loadDirectory(dir)) {
-				showMessage(browser.lastError.error);
-			}
+			if (dir) reloadBrowserDirectory(dir);
 			if (scan) {
 				showMessage('Scanning library…');
 				library.scan().catch(handleError);
@@ -539,6 +544,7 @@ export function init(term, app, attachReady) {
 		renderList: listView.render,
 		applyTheme,
 		runOnboarding: () => onboarding.start(),
+		onMediaDirectoryChanged: reloadBrowserDirectory,
 		onArtStyleChanged: () => {
 			if (vizMode() === 'albumart' && state.currentSong?.images?.length) {
 				artPane.renderArt(state.currentSong);

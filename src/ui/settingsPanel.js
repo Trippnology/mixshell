@@ -38,6 +38,7 @@ export function createSettingsPanel({
 	onArtStyleChanged,
 	startVisualizer,
 	runOnboarding,
+	onMediaDirectoryChanged,
 }) {
 	// Library Dirs drill level (issues/031): one level below the Library
 	// settings rows, mirroring the library panel's stack/cursor-restore
@@ -257,6 +258,7 @@ export function createSettingsPanel({
 						config.set('mediaDirectory', dir);
 						config.save();
 						showMessage(`Media Directory: ${dir}`);
+						onMediaDirectoryChanged(dir);
 						render();
 					},
 				});
