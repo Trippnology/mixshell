@@ -1,10 +1,29 @@
 import assert from 'node:assert';
 
-import { packShortcuts } from '../src/ui/shortcuts.js';
+import { isPlain, packShortcuts } from '../src/ui/shortcuts.js';
 
 const width = (entry) => entry[0].length + 1 + entry[1].length;
 const lineWidth = (line) =>
 	line.reduce((sum, entry) => sum + width(entry), 0) + (line.length - 1) * 3;
+
+describe('isPlain', () => {
+	it('accepts an unmodified key and Shift', () => {
+		assert.equal(isPlain({ key: 'q' }), true);
+		assert.equal(isPlain({ key: 'Enter', shiftKey: true }), true);
+	});
+
+	it('rejects Ctrl, Alt and Meta on their own and combined', () => {
+		for (const e of [
+			{ key: 'q', ctrlKey: true },
+			{ key: 'a', altKey: true },
+			{ key: 'f', metaKey: true },
+			{ key: 'l', ctrlKey: true, shiftKey: true },
+			{ key: 'j', ctrlKey: true, altKey: true, metaKey: true },
+		]) {
+			assert.equal(isPlain(e), false);
+		}
+	});
+});
 
 describe('packShortcuts', () => {
 	it('returns no lines for no entries', () => {

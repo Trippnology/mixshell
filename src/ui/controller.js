@@ -26,7 +26,7 @@ import { createListView } from './listView.js';
 import { createOnboarding } from './onboarding.js';
 import { createPlaylistPanel } from './playlistPanel.js';
 import { createSettingsPanel } from './settingsPanel.js';
-import { packShortcuts } from './shortcuts.js';
+import { isPlain, packShortcuts } from './shortcuts.js';
 import { createSplash } from './splash.js';
 import { MODES, Visualizer } from './visualizer/index.js';
 
@@ -1159,6 +1159,7 @@ export function init(term, app, attachReady) {
 	// --- Keyboard ---------------------------------------------------------------
 	document.addEventListener('keydown', (e) => {
 		const key = e.key;
+		const plain = isPlain(e);
 
 		// TermDOM 0.2.0 scrolls the active panel (or the document) on Space and
 		// the up/down/page keys unless the keydown handler cancels them. We own
@@ -1168,9 +1169,7 @@ export function init(term, app, attachReady) {
 		// Ctrl/alt/meta combos are left alone so Ctrl-C/Ctrl-Z keep their
 		// engine defaults (exit 130 / suspend).
 		if (
-			!e.ctrlKey &&
-			!e.metaKey &&
-			!e.altKey &&
+			plain &&
 			(key === KEYS.PLAY_PAUSE ||
 				key === KEYS.VOLUME_UP ||
 				key === KEYS.VOLUME_DOWN ||
@@ -1260,6 +1259,9 @@ export function init(term, app, attachReady) {
 			render();
 			return;
 		}
+
+		// Issue 062: plain only; Ctrl+F and the Enter/J combos were handled above.
+		if (!plain && key !== KEYS.SELECT && key !== 'j') return;
 
 		if (key >= '1' && key <= String(tabs.length)) {
 			switchTab(tabs[Number(key) - 1]);
