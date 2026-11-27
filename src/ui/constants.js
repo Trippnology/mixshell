@@ -69,6 +69,7 @@ export const tabShortcuts = (seekStep) => ({
 		['f', 'Favourite'],
 		['S', 'Sort'],
 		['D', 'Sort Direction'],
+		['Ctrl+F', 'Filter'],
 	],
 	[SCREENS.SETTINGS]: [
 		['[ / ]', 'View'],
@@ -83,6 +84,20 @@ export const SETTINGS_DIR_SHORTCUTS = [
 	['Del', 'Remove'],
 	['Enter', 'Info'],
 	['←', 'Back'],
+];
+
+// Library › Search at root level eats plain typing, so its local row
+// replaces the generic Library row and the global row goes quiet (issues/052).
+export const SEARCH_SHORTCUTS = [
+	['[ / ]', 'View'],
+	['↑/↓', 'Select'],
+	['Enter', 'Play'],
+	['Alt+Enter', 'Queue'],
+	['Alt+J', 'Queue next'],
+	['a', 'Add all'],
+	['type', 'Filter'],
+	['Backspace', 'Delete'],
+	['Esc', 'Clear/exit'],
 ];
 
 // Theme: one class per palette (default is classless) — blocks in

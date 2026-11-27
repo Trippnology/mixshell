@@ -17,9 +17,12 @@ export function createLibraryPanel({
 	el,
 	getCursor,
 	setCursor,
+	selectedRow: getSelectedRow,
 	showMessage,
 	refreshShortcuts,
 	renderList,
+	pathSuffix = () => '',
+	filterRows = (rows) => rows,
 }) {
 	const lib = {
 		// Drilled levels: { baseLabel, query, rows, cursor } — the track list
@@ -220,7 +223,7 @@ export function createLibraryPanel({
 	}
 
 	function selectedRow() {
-		return libraryLevel().rows[getCursor()];
+		return getSelectedRow() ?? libraryLevel().rows[getCursor()];
 	}
 
 	// Selected queueable row, or null after toasting "Already queued"
@@ -291,7 +294,7 @@ export function createLibraryPanel({
 		const level = libraryLevel();
 		const viewKey = libView().key;
 		subtabs.render();
-		els.libraryPath.textContent = `Library › ${level.label}${sortSuffix()}`;
+		els.libraryPath.textContent = `Library › ${level.label}${sortSuffix()}${pathSuffix()}`;
 		els.libraryEmpty.textContent =
 			viewKey === 'search'
 				? 'Type to search the library.'
@@ -303,7 +306,7 @@ export function createLibraryPanel({
 							? 'Scanning library…'
 							: 'Library is empty.';
 		els.libraryEmpty.classList.toggle('hidden', level.rows.length > 0);
-		renderList(els.libraryList, level.rows);
+		renderList(els.libraryList, filterRows(level.rows));
 	}
 
 	// Library sub-tab row (shared factory, issues/024): click or the [ / ]
@@ -324,7 +327,8 @@ export function createLibraryPanel({
 	});
 
 	// Search input mode: printable keys build the query instead of firing
-	// shortcuts ([ and ] still switch views; Backspace edits, Esc clears).
+	// shortcuts ([ and ] still switch views; Backspace edits, Esc clears or
+	// exits when the query is empty).
 	// Returns whether the key was consumed; everything else — Enter, arrows,
 	// page keys — falls through to the controller's normal handling.
 	function searchKey(e) {
@@ -334,7 +338,13 @@ export function createLibraryPanel({
 			return true;
 		}
 		if (key === 'Escape') {
-			libQuery = '';
+			if (libQuery) {
+				libQuery = '';
+			} else {
+				// ponytail: wraps to the first view; remember the previous one
+				// only if exiting Search ever needs to land back there.
+				subtabs.cycle(1);
+			}
 			return true;
 		}
 		if (

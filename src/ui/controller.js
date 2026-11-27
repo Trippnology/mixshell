@@ -10,6 +10,7 @@ import { graphicsLabel } from '../utils/terminalGraphics.js';
 import { createArtPane } from './artPane.js';
 import {
 	globalShortcuts,
+	SEARCH_SHORTCUTS,
 	SETTINGS_DIR_SHORTCUTS,
 	THEMES,
 	tabShortcuts,
@@ -94,10 +95,17 @@ export function init(term, app, attachReady) {
 	let footerRows = 4;
 	let headerRows = 1;
 
+	// Library › Search at root level captures plain typing, so its footer
+	// uses a dedicated row and drops the global row (issues/052).
+	function isSearchRoot() {
+		return state.activeTab === SCREENS.LIBRARY && libraryPanel.isSearchRoot();
+	}
+
 	// Local shortcuts depend on the tab and its current view/drill state.
 	function localShortcutEntries() {
-		let local =
-			state.activeTab === SCREENS.SETTINGS && settingsPanel.isDrilled()
+		let local = isSearchRoot()
+			? SEARCH_SHORTCUTS
+			: state.activeTab === SCREENS.SETTINGS && settingsPanel.isDrilled()
 				? SETTINGS_DIR_SHORTCUTS
 				: tabShortcuts(config.get('seekStep'))[state.activeTab];
 		// `t` only applies on the Most Played view (issues/032).
@@ -268,7 +276,9 @@ export function init(term, app, attachReady) {
 				);
 			}
 			case SCREENS.LIBRARY:
-				return libraryPanel.rows();
+				// Keep filter.map/length in step while typing (the panel's
+				// render applies the same filter to the visible rows).
+				return applyFilter(libraryPanel.rows(), (item) => item.text);
 			case SCREENS.SETTINGS:
 				return settingsPanel.rows();
 			case SCREENS.DEBUG:
@@ -291,9 +301,9 @@ export function init(term, app, attachReady) {
 		setCursor((cursor() + delta + length) % length);
 	}
 
-	// --- Filter mode (issues/040) ---------------------------------------------
-	// Only ever opened on the browser/playlist tabs (Ctrl+F entry gate) and
-	// cleared by switchTab, so filter.open alone means "filtering".
+	// --- Filter mode (issues/040, Library in issues/052) -----------------------
+	// Opened by Ctrl+F on Browser/Playlist/Library and cleared by switchTab,
+	// so filter.open alone means "filtering".
 
 	function openFilter() {
 		filter.open = true;
@@ -339,10 +349,18 @@ export function init(term, app, attachReady) {
 		return filtered;
 	}
 
-	// Typing shrinks the filtered list — keep the cursor inside it.
+	// Typing shrinks the filtered list — keep the selection on the same real
+	// row. If that row was filtered away, jump to the top result (issues/052).
 	function clampFilteredCursor() {
-		const length = listLength();
-		setCursor(length === 0 ? 0 : Math.min(cursor(), length - 1));
+		// filter.map still reflects the previous query (render runs after
+		// key handling) — resolve the selected row to its real index first.
+		const current = filter.map[cursor()];
+		const length = listLength(); // re-applies filter, rebuilding map
+		if (length === 0 || current === undefined) {
+			setCursor(0);
+		} else {
+			setCursor(Math.max(0, filter.map.indexOf(current)));
+		}
 	}
 
 	// Title-line feedback: query + text cursor, save-prompt style.
@@ -493,9 +511,16 @@ export function init(term, app, attachReady) {
 		el,
 		getCursor: () => cursor(),
 		setCursor,
+		// While filtering the cursor is an index into the filtered view;
+		// resolve it through the map so Library actions hit the real row.
+		selectedRow: () => libraryPanel.rows()[realIndex()],
+		// Ctrl+F filter, wired here because the filter state lives in the
+		// controller (issues/040). Library renders its list itself.
+		filterRows: (rows) => applyFilter(rows, (item) => item.text),
 		showMessage,
 		refreshShortcuts: () => renderShortcuts(),
 		renderList: listView.render,
+		pathSuffix: filterSuffix,
 	});
 
 	// --- Settings panel -----------------------------------------------------------
@@ -632,7 +657,9 @@ export function init(term, app, attachReady) {
 	// tab switch, view change, drill and resize.
 	function renderShortcuts() {
 		const cols = Math.max(0, win.innerWidth - 2);
-		const globalLines = packShortcuts(globalShortcuts(tabs.length), cols);
+		const globalLines = isSearchRoot()
+			? []
+			: packShortcuts(globalShortcuts(tabs.length), cols);
 		const localLines = packShortcuts(localShortcutEntries(), cols);
 		footerRows = localLines.length + globalLines.length + 2;
 		headerRows = Math.max(
@@ -1148,8 +1175,8 @@ export function init(term, app, attachReady) {
 
 		// Library search input mode: printable keys build the query instead of
 		// firing shortcuts ([ and ] still switch views; Backspace edits, Esc
-		// clears). Everything else — Enter, arrows, page keys — falls through
-		// to the normal handling below.
+		// clears/exits). Everything else — Enter, arrows, page keys — falls
+		// through to the normal handling below.
 		if (state.activeTab === SCREENS.LIBRARY && libraryPanel.isSearchRoot()) {
 			if (libraryPanel.searchKey(e)) {
 				render();
@@ -1168,6 +1195,7 @@ export function init(term, app, attachReady) {
 			key === 'f' &&
 			!goToBrowser.isOpen() &&
 			(state.activeTab === SCREENS.BROWSER ||
+				state.activeTab === SCREENS.LIBRARY ||
 				(state.activeTab === SCREENS.PLAYLIST && !playlistPanel.getPrompt()))
 		) {
 			if (!filter.open) openFilter();

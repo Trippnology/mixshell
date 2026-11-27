@@ -10,7 +10,11 @@ import { readFileSync } from 'node:fs';
 import { TermDOM, transportFromProcess } from '@b9g/termdom';
 import { Config } from '../src/components/config.js';
 import { SCREENS } from '../src/constants.js';
-import { globalShortcuts, tabShortcuts } from '../src/ui/constants.js';
+import {
+	globalShortcuts,
+	SEARCH_SHORTCUTS,
+	tabShortcuts,
+} from '../src/ui/constants.js';
 import { init } from '../src/ui/controller.js';
 
 const html = readFileSync(
@@ -169,6 +173,7 @@ function makeUI(cols, rows) {
 	return {
 		term,
 		document,
+		library,
 		player,
 		rowsOf,
 		footerRows,
@@ -223,6 +228,89 @@ describe('headless layout (issues/066)', () => {
 
 		ui.switchTab(SCREENS.MAIN);
 		assert.equal(ui.footerRows(), main);
+	});
+
+	it('swaps to an honest footer on Library › Search at root', () => {
+		const ui = makeUI(80, 39);
+		ui.switchTab(SCREENS.LIBRARY);
+		const sub = (label) =>
+			[...ui.document.querySelectorAll('#librarySubtabs button')].find(
+				(b) => b.textContent === label,
+			);
+		const entries = (host) =>
+			[...ui.document.querySelectorAll(`#${host} .shortcut-line`)]
+				.flatMap((line) => line.textContent.split(' · '))
+				.map((entry) => entry.trim())
+				.filter(Boolean);
+		sub('Search').click();
+		const local = entries('shortcutsLocal');
+		const global = entries('shortcutsGlobal');
+		// Local row is exactly the Search set; global row is empty (issues/052).
+		assert.deepEqual(
+			local,
+			SEARCH_SHORTCUTS.map(([key, label]) => `${key} ${label}`),
+			'local row is the Search set',
+		);
+		assert.deepEqual(global, [], 'global row is empty while Search is root');
+
+		// Esc clears a non-empty query, exits Search on an empty one.
+		const key = (name, mods = {}) => {
+			const ev = new ui.term.window.Event('keydown');
+			for (const [prop, value] of Object.entries({
+				key: name,
+				ctrlKey: false,
+				metaKey: false,
+				altKey: false,
+				...mods,
+			})) {
+				Object.defineProperty(ev, prop, { value });
+			}
+			ui.document.dispatchEvent(ev);
+		};
+		const active = () =>
+			ui.document.querySelector('#librarySubtabs .active')?.textContent;
+		key('q');
+		key('Escape');
+		assert.equal(active(), 'Search', 'first Esc keeps the view');
+		key('Escape');
+		assert.equal(active(), 'Artists', 'second Esc exits Search');
+
+		// Ctrl+F still filters Library views that aren't Search.
+		sub('Search').click();
+		sub('Artists').click();
+		const rows = () =>
+			[...ui.document.querySelectorAll('#libraryList .list-item')].map((row) =>
+				row.textContent.trim().replace(/\s+/g, ' '),
+			);
+		ui.library.groupBy = () => [
+			{ value: 'Artist1', count: 2 },
+			{ value: 'AlbumX', count: 3 },
+			{ value: 'AlbumY', count: 4 },
+			{ value: 'Zebra', count: 5 },
+		];
+		const selected = () =>
+			[...ui.document.querySelectorAll('#libraryList .list-item')].findIndex(
+				(row) => row.classList.contains('selected'),
+			);
+		key('ArrowDown'); // select AlbumX before filtering
+		key('f', { ctrlKey: true });
+		for (const ch of 'AlbumY') key(ch); // filters AlbumX away
+		assert.deepEqual(rows(), ['▸AlbumY (4)'], 'Ctrl+F filters in place');
+		assert.equal(
+			selected(),
+			0,
+			'cursor jumps to top result when selection is filtered away',
+		);
+		key('Escape');
+		assert.equal(rows().length, 4, 'Esc clears the Library filter');
+		assert.equal(selected(), 2, 'cursor stays on the chosen result after Esc');
+
+		for (const [key, label] of globalShortcuts(TABS.length)) {
+			assert.ok(
+				entries('shortcutsGlobal').includes(`${key} ${label}`),
+				`restored ${key} ${label}`,
+			);
+		}
 	});
 
 	it('shows every shortcut exactly once on every tab, idle and playing', () => {
