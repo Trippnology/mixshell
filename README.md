@@ -25,15 +25,18 @@ ffmpeg, is downloaded automatically during install.
 ## Usage
 
 ```sh
-mixshell                          # start in your home directory
+mixshell                          # start in your saved media directory, or home on first run
 mixshell -d /path/to/music        # start in a media directory
 mixshell -p ./playlist.json       # load a saved playlist
 ```
 
 Everything on screen can be reached with the arrow keys and `Enter`, and
-the keys you can press are always listed in the footer: `Space`
-play/pause, `n`/`p` next/previous, `s` stop, `m` mute, `↑`/`↓` volume,
-`←`/`→` seek, `w` save playlist, `1`–`6` switch tabs, `q` quit.
+the keys you can press are always listed in the footer. The global keys:
+`Space` play/pause, `n`/`p` next/previous, `s` stop, `m` mute, `1`–`5`
+switch tabs (`6` with `--debug`), `q` quit. The arrow keys depend on the
+tab: `↑`/`↓` volume and `←`/`→` seek on Main; `↑`/`↓` select on Browser,
+Playlist, Library and Settings; `←`/`→` Back/Open on Browser, step ±1 on
+Settings. `w` save playlist is on Playlist only.
 
 `Enter` plays what's under the cursor; `Alt+Enter` adds it to the queue
 instead. In the browser, `a` adds every audio file under the browsed
