@@ -34,7 +34,13 @@ npm install -g @trippnology/mixshell
 ```
 
 That's it — everything else MixShell needs, including its own copy of
-ffmpeg, is downloaded automatically during install.
+ffmpeg, is downloaded automatically during install. One exception: the
+default engine's `speaker` module compiles from source at install time.
+On Windows that needs a C++ compiler: install the "Desktop development
+with C++" workload of [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
+(or tick "Tools for Native Modules" in the Node.js installer). Without
+it the install still succeeds and MixShell plays through WebAudio
+instead, with a message at first play. See Troubleshooting below.
 
 ## Usage
 
@@ -72,12 +78,12 @@ no extra setup, so you can skip this section unless something won't play
 or you like tinkering. Switch in **Settings → General → Audio Engine** —
 the choice is saved and takes effect the next time you press play.
 
-|              | `ffmpeg` (default)                 | `webaudio`                                    |
-| ------------ | ---------------------------------- | --------------------------------------------- |
-| Extra setup  | none                               | Linux: needs `pipewire-jack` (see below)      |
-| File types   | anything ffmpeg can decode         | MP3, FLAC, WAV, OGG, m4a                      |
-| Memory use   | streams the file, stays constant   | loads the whole file into memory (~21 MB/min) |
-| Sound device | pick any output device in Settings | system default only                           |
+|              | `ffmpeg` (default)                              | `webaudio`                                    |
+| ------------ | ----------------------------------------------- | --------------------------------------------- |
+| Extra setup  | Windows: C++ build tools (or WebAudio fallback) | Linux: needs `pipewire-jack` (see below)      |
+| File types   | anything ffmpeg can decode                      | MP3, FLAC, WAV, OGG, m4a                      |
+| Memory use   | streams the file, stays constant                | loads the whole file into memory (~21 MB/min) |
+| Sound device | pick any output device in Settings              | system default only                           |
 
 Which to pick? The default is the safe choice: no system dependencies,
 small memory footprint, and any output device. The `webaudio` option can
@@ -217,6 +223,26 @@ The `onboarded` flag tracks first-run setup and is maintained by
 **Node version.** Below Node 22.12.0, npm only _warns_ during install —
 it finishes anyway, and MixShell then fails at startup with a module
 error. If you see that, update Node rather than debugging the error.
+
+**`speaker` failed to build on Windows.** At first play, a message says
+the default audio engine did not install and WebAudio output is being
+used. That means the native `speaker` module could not compile. To get
+the default engine back:
+
+1. Install the [Visual Studio Build Tools](https://visualstudio.microsoft.com/visual-cpp-build-tools/)
+   with the "Desktop development with C++" workload, or tick "Tools for
+   Native Modules" in the Node.js installer.
+2. Reinstall: `npm install -g @trippnology/mixshell`.
+
+Use the **2022** Build Tools, not only Visual Studio 2026: releases
+before this fix ship a build helper (`node-gyp`) that predates VS 2026
+and reports `could not find a version of Visual Studio 2017 or newer`
+even when 2026 is installed. Newer releases bundle a helper that
+recognises it. If npm also reports `EPERM` while removing a folder such
+as `node_modules\speaker\deps`, add an exclusion for `AppData\Roaming\npm`
+in your antivirus, remove
+`C:\Users\<you>\AppData\Roaming\npm\node_modules\@trippnology`, then
+reinstall.
 
 **Optional dependencies.** Two npm packages MixShell uses are marked
 optional — npm tolerates their install failing and MixShell runs without

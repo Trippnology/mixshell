@@ -7,8 +7,9 @@ import ffmpeg from '@ffmpeg-installer/ffmpeg';
 
 // No top-level `speaker` import: loading the native binding can open ALSA
 // and abort the process on device-less systems. It is resolved lazily on
-// first real playback; tests inject a fake sink instead.
-const loadSpeaker = () => createRequire(import.meta.url)('speaker');
+// first real playback; tests inject a fake sink instead. Exported so the
+// Player can canary it before the first load (issues/067).
+export const loadSpeaker = () => createRequire(import.meta.url)('speaker');
 
 const STDERR_BUF_CHARS = 2000;
 
@@ -516,6 +517,14 @@ export class FFmpegEngine extends EventEmitter {
 			// Player can fall back to the system default instead of
 			// skipping the queue track by track.
 			err.device = this.device;
+			// An absent native binding (issues/067) reaches here when the
+			// Player preflight canary was bypassed — never leave a bare
+			// MODULE_NOT_FOUND stack as the user's only clue.
+			if (err.code === 'MODULE_NOT_FOUND' && /speaker/.test(err.message)) {
+				err.message =
+					'Speaker audio module unavailable — WebAudio output will be used. See README → Troubleshooting. ' +
+					err.message;
+			}
 			this.emit('error', err);
 			return false;
 		}

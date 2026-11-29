@@ -10,8 +10,12 @@ Requirements:
 - Node.js **22.12.0 or newer** (declared in `engines`; set by `commander` —
   npm warns on older Nodes rather than failing, so an older Node usually
   installs fine and then breaks at runtime with a module error)
-- Linux/macOS/Windows. The default audio path needs no system deps: the
-  static ffmpeg binary and `speaker` ship as npm prebuilds.
+- Linux/macOS/Windows. The static ffmpeg binary ships as an npm prebuild;
+  the default engine's `speaker` module is the only dependency that
+  compiles from source at install time. On Windows it needs Visual Studio
+  Build Tools (the "Desktop development with C++" workload) and Python.
+  Without them, `speaker` is skipped (it is an optional dependency) and
+  the player falls back to the `webaudio` engine at first play.
 
 ```sh
 npm install
@@ -33,15 +37,19 @@ without them):
 ### Install caveats
 
 `package.json` uses npm 12's `allowScripts` allowlist to run only the native
-builds we need: `speaker` and `better-sqlite3` (which ships prebuilds but
-still triggers npm's default gyp build). npm ignores an `.npmrc`
+builds we need: `speaker` (optional; skipped if no toolchain exists) and
+`better-sqlite3` (13.2.0 ships prebuilds and declares no install script, so
+no gyp build runs). npm ignores an `.npmrc`
 `allow-scripts` setting while that field exists. `usocket` is deliberately
 _not_ allowed: it is an optional native Unix-socket transport for
 `dbus-next`, its `node-gyp@7` dependency fails on Node 26 with `gyp ERR!
 Completion callback never invoked!`, and its runtime calls the removed
-`util.isError`. The `overrides.node-gyp = 12.4.0` pin keeps the hoisted
-`.bin/node-gyp` new enough for Node 26 while still supporting the declared
-Node 22.12.0 floor. dbus-next falls back to `net.Socket`, so MPRIS works
+`util.isError`. `node-gyp@13.1.0` is a direct dependency (and the
+`overrides` pin) so local installs get a helper new enough for Node 26
+and Visual Studio 2026. The pin shapes local installs only: `overrides`
+are read from the install root, so `npm install -g` used to get npm's own
+older bundled helper — end users now get the direct dependency instead.
+dbus-next falls back to `net.Socket`, so MPRIS works
 with the `usocket@0.3.0 scripts blocked` warning from `npm ci` — do not
 approve that script.
 

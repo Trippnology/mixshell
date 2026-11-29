@@ -434,6 +434,7 @@ describe('Player device fallback (issues/047)', () => {
 				probes.push(id);
 				return Promise.resolve(id !== 'default');
 			},
+			speakerLoader: () => ({}),
 		});
 		const fallbacks = [];
 		player.on('engineFallback', (from) => fallbacks.push(from));
@@ -458,6 +459,7 @@ describe('Player device fallback (issues/047)', () => {
 		config.get = (key) => (key === 'volume' ? config.volume : config.data[key]);
 		const player = new Player(playlist, config, null, {
 			probeDevice: async () => true,
+			speakerLoader: () => ({}),
 		});
 		await player._ensureSpeakerLoadable();
 		assert.strictEqual(player._forcedEngine, null);
@@ -481,6 +483,61 @@ describe('Player device fallback (issues/047)', () => {
 		await player._ensureSpeakerLoadable();
 		assert.strictEqual(player._forcedEngine, null);
 		assert.strictEqual(probed, 0);
+		player.cleanup();
+	});
+
+	it('falls back to webaudio when the speaker module cannot load (issues/067)', async () => {
+		const playlist = new Playlist();
+		const config = makeConfig();
+		config.data.audioEngine = 'ffmpeg';
+		config.get = (key) => (key === 'volume' ? config.volume : config.data[key]);
+		let loads = 0;
+		const player = new Player(playlist, config, null, {
+			probeDevice: async () => true,
+			speakerLoader: () => {
+				loads++;
+				const err = new Error("Cannot find module 'speaker'");
+				err.code = 'MODULE_NOT_FOUND';
+				throw err;
+			},
+		});
+		const fallbacks = [];
+		const debug = [];
+		player.on('engineFallback', (...args) => fallbacks.push(args));
+		player.on('debug', (msg) => debug.push(msg));
+		await player._ensureSpeakerLoadable();
+		assert.strictEqual(player._forcedEngine, 'webaudio');
+		assert.deepStrictEqual(fallbacks, [['ffmpeg', 'speaker-unavailable']]);
+		assert.strictEqual(debug.length, 1, 'exactly one debug line');
+		player.ensureEngine();
+		assert.strictEqual(player.engineName, 'webaudio');
+		// Once per session: no re-load or re-toast on later plays.
+		await player._ensureSpeakerLoadable();
+		assert.strictEqual(loads, 1);
+		assert.deepStrictEqual(fallbacks, [['ffmpeg', 'speaker-unavailable']]);
+		player.cleanup();
+	});
+
+	it('keeps ffmpeg when the speaker module loads (issues/067)', async () => {
+		const playlist = new Playlist();
+		const config = makeConfig();
+		config.data.audioEngine = 'ffmpeg';
+		config.get = (key) => (key === 'volume' ? config.volume : config.data[key]);
+		let loads = 0;
+		const player = new Player(playlist, config, null, {
+			probeDevice: async () => true,
+			speakerLoader: () => {
+				loads++;
+				return {};
+			},
+		});
+		const fallbacks = [];
+		player.on('engineFallback', (...args) => fallbacks.push(args));
+		await player._ensureSpeakerLoadable();
+		await player._ensureSpeakerLoadable();
+		assert.strictEqual(loads, 1, 'load attempted once');
+		assert.strictEqual(player._forcedEngine, null);
+		assert.deepStrictEqual(fallbacks, []);
 		player.cleanup();
 	});
 });

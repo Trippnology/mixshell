@@ -1,5 +1,6 @@
 import { EventEmitter } from 'node:events';
 
+import { loadSpeaker } from '../engines/ffmpeg.js';
 import { createAudioEngine } from '../engines/index.js';
 import { markDeviceBroken, probeDevice } from '../utils/audioDevices.js';
 import { readMetadata } from '../utils/id3.js';
@@ -11,7 +12,12 @@ function resolveDevice(config) {
 }
 
 export class Player extends EventEmitter {
-	constructor(playlist, config, analyzer = null, { probeDevice: probe } = {}) {
+	constructor(
+		playlist,
+		config,
+		analyzer = null,
+		{ probeDevice: probe, speakerLoader = loadSpeaker } = {},
+	) {
 		super();
 		this.playlist = playlist;
 		this.config = config;
@@ -20,6 +26,9 @@ export class Player extends EventEmitter {
 		// Device gate (issues/047): play-time probe of the resolved device,
 		// injectable for tests.
 		this._probe = probe ?? probeDevice;
+		// Optional native sink (issues/067): injectable for tests; the real
+		// loader throws MODULE_NOT_FOUND when speaker failed to build.
+		this._speakerLoader = speakerLoader;
 		// speaker load canary: the native binding probes the literal ALSA
 		// "default" at require time and SIGABRTs the process when that open
 		// fails — regardless of the device we would then hand it. Canary
@@ -122,13 +131,28 @@ export class Player extends EventEmitter {
 		if (name !== 'ffmpeg' || this._defaultChecked) return;
 		this._defaultChecked = true;
 		const ok = await this._probe('default');
-		if (ok) return;
-		this._forcedEngine = 'webaudio';
-		this.emit(
-			'debug',
-			'audio: system default unusable — speaker load would abort; using webaudio for this session',
-		);
-		this.emit('engineFallback', 'ffmpeg');
+		if (!ok) {
+			this._forcedEngine = 'webaudio';
+			this.emit(
+				'debug',
+				'audio: system default unusable — speaker load would abort; using webaudio for this session',
+			);
+			this.emit('engineFallback', 'ffmpeg');
+			return;
+		}
+		// The ALSA probe passed, so loading the binding cannot SIGABRT.
+		// A failed optional build (issues/067) is the other reason ffmpeg
+		// cannot run — fall back the same way, with a reason for the toast.
+		try {
+			this._speakerLoader();
+		} catch {
+			this._forcedEngine = 'webaudio';
+			this.emit(
+				'debug',
+				'audio: speaker module unavailable — using webaudio for this session',
+			);
+			this.emit('engineFallback', 'ffmpeg', 'speaker-unavailable');
+		}
 	}
 
 	async _resolveDeviceForPlay() {

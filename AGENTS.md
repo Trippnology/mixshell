@@ -77,7 +77,7 @@ DEVELOPMENT.md.
 
 ## Dependencies
 
-`@b9g/termdom` (TUI), `@ffmpeg-installer/ffmpeg` + `speaker` (default audio), `better-sqlite3` (library), `commander` (CLI), `fft.js` (FFT), `music-metadata` + `id3js` (tags), optional: `dbus-next` (MPRIS), `node-web-audio-api` (webaudio engine). macOS media keys need no package (in-box `osascript`).
+`@b9g/termdom` (TUI), `@ffmpeg-installer/ffmpeg` (default audio), `better-sqlite3` (library), `commander` (CLI), `fft.js` (FFT), `music-metadata` + `id3js` (tags), optional: `speaker` (default audio sink; compiles on install), `node-gyp` (build helper), `dbus-next` (MPRIS), `node-web-audio-api` (webaudio engine). macOS media keys need no package (in-box `osascript`).
 
 ## Conventions
 

@@ -382,6 +382,26 @@ describe('ffmpeg engine', () => {
 			assert.strictEqual(engine.playing, false, 'no pipeline half-built');
 		});
 
+		it('adds install guidance to a missing speaker error (issues/067)', () => {
+			const engine = new FFmpegEngine({
+				spawnFn: () => fakeChild(),
+				Speaker: class {
+					constructor() {
+						const err = new Error("Cannot find module 'speaker'");
+						err.code = 'MODULE_NOT_FOUND';
+						throw err;
+					}
+				},
+			});
+			const errors = [];
+			engine.on('error', (err) => errors.push(err));
+			engine.play({ path: 'a.mp3' });
+			assert.strictEqual(errors.length, 1);
+			assert.match(errors[0].message, /README → Troubleshooting/);
+			assert.match(errors[0].message, /Speaker audio module unavailable/);
+			assert.strictEqual(errors[0].device, undefined, 'default device tag');
+		});
+
 		it('parses the Duration line into durationInfo', async () => {
 			const { engine, spawns } = makeEngine();
 			const durations = [];

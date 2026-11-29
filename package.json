@@ -48,7 +48,7 @@
 		"commander": "15.1.0",
 		"fft.js": "4.0.4",
 		"music-metadata": "12.7.0",
-		"speaker": "0.5.5"
+		"node-gyp": "13.1.0"
 	},
 	"devDependencies": {
 		"@biomejs/biome": "2.6.8",
@@ -57,10 +57,11 @@
 	},
 	"optionalDependencies": {
 		"dbus-next": "0.10.2",
-		"node-web-audio-api": "2.2.0"
+		"node-web-audio-api": "2.2.0",
+		"speaker": "0.5.5"
 	},
 	"overrides": {
-		"node-gyp": "12.4.0"
+		"node-gyp": "13.1.0"
 	},
 	"allowScripts": {
 		"@ffmpeg-installer/linux-x64@4.1.0": true,
