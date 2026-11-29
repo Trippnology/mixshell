@@ -1510,7 +1510,20 @@ export function init(term, app, attachReady) {
 	// speaker load canary (player): the ffmpeg engine cannot run on systems
 	// whose system default the binding cannot open — play continues on
 	// webaudio for the session.
-	player.on('engineFallback', (from) => {
+	player.on('engineFallback', (from, reason) => {
+		if (reason === 'speaker-unavailable') {
+			const tools =
+				process.platform === 'win32'
+					? ' (Visual Studio Build Tools + Python)'
+					: '';
+			log(
+				`Audio engine ${from} could not load speaker${tools} — using WebAudio`,
+			);
+			showMessage(
+				`Default audio engine did not install${tools} — using WebAudio; see README → Troubleshooting`,
+			);
+			return;
+		}
 		log(`Audio engine ${from} unusable (system default) — using WebAudio`);
 		showMessage('System audio default unusable — using WebAudio output');
 	});
