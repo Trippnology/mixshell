@@ -141,7 +141,12 @@ export class WebAudioEngine extends EventEmitter {
 	}
 
 	_ensureContext() {
-		if (this.context) return;
+		if (this.context) {
+			// stop() parked it. Unconditional: `state` still reads 'running'
+			// until that suspend lands, and the two apply in order.
+			this.context.resume();
+			return;
+		}
 		this.audio = this.loadModule();
 		if (this.device && !this.deviceNoteShown) {
 			this.deviceNoteShown = true;

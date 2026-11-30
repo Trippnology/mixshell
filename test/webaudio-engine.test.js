@@ -334,6 +334,33 @@ describe('webaudio engine', () => {
 			assert.deepStrictEqual(events, []);
 		});
 
+		it('play after stop resumes the parked context', async () => {
+			engine = makeEngine();
+			const { ctx } = await playStarted(engine);
+			engine.stop();
+			assert.strictEqual(ctx.state, 'suspended');
+			engine.play({ path: 'b.mp3' });
+			await settle();
+			assert.strictEqual(ctx.state, 'running');
+			ctx.advance(2);
+			assert.strictEqual(engine.position, 2);
+		});
+
+		it('play after stop resumes even while the suspend is pending', async () => {
+			engine = makeEngine();
+			const { ctx } = await playStarted(engine);
+			// The real context reports 'running' until the suspend resolves.
+			ctx.suspend = function () {
+				this.suspends++;
+				return Promise.resolve();
+			};
+			const before = ctx.resumes;
+			engine.stop();
+			engine.play({ path: 'b.mp3' });
+			await settle();
+			assert.strictEqual(ctx.resumes, before + 1);
+		});
+
 		it('stale decode after stop/seek never starts a source', async () => {
 			engine = makeEngine();
 			engine.play({ path: 'a.mp3' });
