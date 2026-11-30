@@ -19,7 +19,7 @@ Requirements:
 
 ```sh
 npm install
-npm start          # node src/index.js
+npm start          # node src/launch.js
 npm start -- -d /path/to/music
 ```
 
@@ -926,6 +926,24 @@ graceful fallback.
   the measured cell size — never assume 2:1), `sampleCells()`,
   `sniffImageMime()`.
 - `src/utils/id3.js` — ID3 metadata reading via `id3js`.
+- `src/utils/relaunch.js` + `src/launch.js` (the `bin` and `npm start`
+  entry) keep native warnings off the TUI. The `speaker` binding's mpg123
+  output writes to stderr from C (about 60 "buffer underflow" lines a
+  second while paused on CoreAudio; ALSA's per-track complaints on
+  Linux), which no JavaScript can intercept and the engine cannot know to
+  repaint. When stderr is a terminal (not on Windows, not under `2>file`)
+  the launcher runs `src/index.js` as a child with stderr piped, stdin and
+  stdout inherited. It keeps the last 16 KB the child wrote, runs of
+  identical lines folded, and prints that only when the child fails — any
+  exit but 0 and 130 (the engine's Ctrl-C), or a signal — so a crash
+  report still reaches the terminal. It exits with the child's code, or
+  dies of the child's signal, and forwards SIGINT/SIGTERM/SIGHUP for a
+  `kill` aimed at it alone. Ctrl-Z needs no code: the engine stops the
+  whole process group, launcher included. Run on macOS 27.0 under a
+  pseudo-terminal: play/pause/resume put 209 warning lines on the
+  terminal before and none after; Ctrl-C, Ctrl-Z + `fg`, a thrown error
+  and `kill -TERM` of the launcher all end or resume both processes.
+  `node src/index.js` still runs the player directly.
 - `src/utils/format.js` — `formatTime()` (mm:ss playback clock),
   `formatLongTime()` (m:ss → h:mm:ss aggregate display, issues/046).
 - `src/utils/debug.js` — `DBG()` (appends to the `--debug-log-path` file

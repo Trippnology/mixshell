@@ -5,13 +5,13 @@
 	"main": "src/index.js",
 	"type": "module",
 	"bin": {
-		"mixshell": "src/index.js"
+		"mixshell": "src/launch.js"
 	},
 	"engines": {
 		"node": ">=22.12.0"
 	},
 	"scripts": {
-		"start": "node src/index.js",
+		"start": "node src/launch.js",
 		"test": "node node_modules/mocha/bin/mocha.js",
 		"lint": "node node_modules/@biomejs/biome/bin/biome check .",
 		"lint:fix": "node node_modules/@biomejs/biome/bin/biome check --write ."
