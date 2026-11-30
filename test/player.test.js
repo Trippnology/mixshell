@@ -151,6 +151,61 @@ describe('Player', () => {
 		assert.strictEqual(playlist.currentIndex, 1, 'same track restarts');
 	});
 
+	// What the UI sees at each 'stop': idle means the splash, the "no
+	// track" status and a hidden seek row.
+	function activeAtStops() {
+		const seen = [];
+		player.on('stop', () => seen.push(player.isActive));
+		return seen;
+	}
+
+	it('stays active between two tracks when one ends', () => {
+		setup(3);
+		player.isPlaying = true;
+		const seen = activeAtStops();
+
+		player.engine.emit('ended');
+
+		assert.deepEqual(seen, [true]);
+	});
+
+	it('stays active between two tracks on next and previous', () => {
+		setup(3);
+		player.isPlaying = true;
+		const seen = activeAtStops();
+
+		player.next();
+		player.previous();
+
+		assert.ok(seen.length >= 2);
+		assert.ok(seen.every(Boolean));
+	});
+
+	it('goes idle when the last track ends', () => {
+		const { playlist } = setup();
+		playlist.select(1);
+		player.isPlaying = true;
+		const seen = activeAtStops();
+
+		player.engine.emit('ended');
+
+		assert.strictEqual(seen.at(-1), false);
+		assert.strictEqual(player.isActive, false);
+	});
+
+	it('goes idle on a plain stop and when every track fails', () => {
+		setup(1);
+		player.isPlaying = true;
+		const seen = activeAtStops();
+
+		player.stop();
+		player.isPlaying = true;
+		player.engine.emit('error', new Error('boom'));
+
+		assert.strictEqual(seen[0], false);
+		assert.strictEqual(player.isActive, false);
+	});
+
 	it('skipFailed advances under repeat one instead of retrying (issues/037)', () => {
 		const { playlist, playCount } = setup(3);
 		playlist.select(1);

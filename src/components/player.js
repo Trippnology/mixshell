@@ -41,6 +41,11 @@ export class Player extends EventEmitter {
 		this.engine = createAudioEngine(this.engineName, { device: this.device });
 		this.isPlaying = false;
 		this.isPaused = false;
+		// Between one track's stop and the next one's start: the metadata
+		// read and device probe in play() are async, and nothing is playing
+		// meanwhile. `isActive` covers the gap, so the UI keeps the track's
+		// art, status and seek row up instead of flashing the idle splash.
+		this.isChanging = false;
 		this.volume = config.get('volume');
 		this.metadata = null;
 		this.duration = 0;
@@ -74,7 +79,7 @@ export class Player extends EventEmitter {
 		// Listen for playlist track changes
 		this.playlist.on('trackChanged', () => {
 			if (this.isPlaying) {
-				this.stop();
+				this.stop({ changing: true });
 				this.play();
 			}
 		});
@@ -97,7 +102,7 @@ export class Player extends EventEmitter {
 	ensureEngine(device = resolveDevice(this.config)) {
 		const name = this._forcedEngine ?? this.config.get('audioEngine');
 		if (this.engineName === name && this.device === device) return;
-		this.stop();
+		this.stop({ changing: this.isChanging });
 		this.engine.removeAllListeners();
 		this.engineName = name;
 		this.device = device;
@@ -213,12 +218,14 @@ export class Player extends EventEmitter {
 			}
 		});
 		this.engine.on('ended', () => {
-			this.stop();
+			this.stop({ changing: true });
 			// auto=true: repeat 'one' replays the same track here instead
 			// of advancing (issues/037).
 			const nextTrack = this.playlist.next(true);
 			if (nextTrack) {
 				this.play();
+			} else {
+				this.stop();
 			}
 		});
 		this.engine.on('durationInfo', (seconds) => {
@@ -251,6 +258,11 @@ export class Player extends EventEmitter {
 		return this.engine.position;
 	}
 
+	// A track is playing, paused, or about to start.
+	get isActive() {
+		return this.isPlaying || this.isChanging;
+	}
+
 	async play() {
 		if (this.isPaused) {
 			return this.resume();
@@ -263,9 +275,8 @@ export class Player extends EventEmitter {
 		this.ensureEngine(device);
 
 		// Stop any current playback
-		this.stop();
-
 		const track = this.playlist.current;
+		this.stop({ changing: this.isActive && Boolean(track) });
 		if (!track) return;
 
 		try {
@@ -287,6 +298,7 @@ export class Player extends EventEmitter {
 			const resumed = resume?.path === track.path;
 			if (resumed) this.seek(resume.position);
 
+			this.isChanging = false;
 			this.emit('play', track, { resume: resumed });
 		} catch (error) {
 			// Metadata/decode failure is a bad track, not a dead app
@@ -309,10 +321,12 @@ export class Player extends EventEmitter {
 		this.emit('resume');
 	}
 
-	stop() {
+	// `changing`: another track starts right after (see isChanging).
+	stop({ changing = false } = {}) {
 		this.engine.stop();
 		this.isPlaying = false;
 		this.isPaused = false;
+		this.isChanging = changing;
 		this.emit('stop');
 	}
 
@@ -332,7 +346,7 @@ export class Player extends EventEmitter {
 		this.failCount = 0;
 		const nextTrack = this.playlist.next();
 		if (nextTrack && this.isPlaying) {
-			this.stop();
+			this.stop({ changing: true });
 			this.play();
 		}
 	}
@@ -341,7 +355,7 @@ export class Player extends EventEmitter {
 		this.failCount = 0;
 		const previousTrack = this.playlist.previous();
 		if (previousTrack && this.isPlaying) {
-			this.stop();
+			this.stop({ changing: true });
 			this.play();
 		}
 	}
@@ -353,17 +367,20 @@ export class Player extends EventEmitter {
 	skipFailed(err) {
 		const track = this.playlist.current;
 		const wasPlaying = this.isPlaying;
-		this.stop();
+		this.stop({ changing: wasPlaying });
 		this.failCount++;
 		this.emit('trackError', track, err);
 		const cap = this.playlist.length;
 		if (this.failCount >= cap) {
+			if (this.isChanging) this.stop();
 			this.emit('playbackStalled', this.failCount);
 			return;
 		}
 		const nextTrack = this.playlist.next();
 		if (nextTrack && wasPlaying) {
 			this.play();
+		} else if (this.isChanging) {
+			this.stop();
 		}
 	}
 
