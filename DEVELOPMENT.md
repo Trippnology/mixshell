@@ -301,6 +301,13 @@ JXA notes — the bridge is the tricky part, so keep these invariants:
   onto an `ObjC.registerSubclass` class; stdin is read with
   `NSFileHandle.readInBackgroundAndNotify` plus an `NSNotificationCenter`
   observer selector.
+- Command actions return `MPRemoteCommandHandlerStatus`: declared
+  `'long long'` in `types`, returning `0` (success). `addTargetAction`
+  raises "Unsupported action method signature" on a `void` action, which
+  kills the helper before `ready`.
+- The stdin buffer is an `NSMutableData` (`appendData`). `NSData` is
+  immutable and has no append, so the remainder after each line is
+  wrapped back with `NSMutableData.dataWithData`.
 - `NSApplication.sharedApplication` must exist and get activation policy
   `2` (Prohibited — no Dock icon), or macOS routes media keys to another
   app.
@@ -329,8 +336,10 @@ against a fake ObjC bridge. That catches typos and protocol bugs, **not**
 bridge semantics — a fake must give every object an `isNil()` and return
 objects (not functions) for zero-arg methods, or the script's own
 `try/catch` swallows the resulting `TypeError` and the test fails in a
-confusing place. Real bridge behaviour still needs a Mac; the helper has
-not been run on one.
+confusing place. Real bridge behaviour still needs a Mac: the helper was
+last run on macOS 27.0 (keys, Now Playing card, pause, stop and EOF). The
+fake refuses a `void` action and has no append on `NSData`, the two
+bridge mistakes that run found.
 
 ### UI (`src/ui/`)
 
