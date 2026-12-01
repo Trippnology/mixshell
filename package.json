@@ -1,6 +1,6 @@
 {
 	"name": "@trippnology/mixshell",
-	"version": "0.7.1",
+	"version": "0.7.2",
 	"description": "Terminal-based music player",
 	"main": "src/index.js",
 	"type": "module",
