@@ -704,7 +704,7 @@ export function init(term, app, attachReady) {
 
 	function renderStatus() {
 		let line;
-		if (player.isPlaying) {
+		if (player.isActive) {
 			const icon = player.isPaused ? '‖' : '▶';
 			if (state.currentSong) {
 				line = `${icon} ${state.currentSong.artist} - ${state.currentSong.title}`;
@@ -724,7 +724,7 @@ export function init(term, app, attachReady) {
 	// elapsed-only clock. The footer pins rows to the bottom, so hiding the
 	// row leaves the old three-row footer geometry.
 	function renderSeekBar() {
-		const playing = player.isPlaying;
+		const playing = player.isActive;
 		els.seekRow.classList.toggle('hidden', !playing);
 		if (!playing) return;
 		const known = state.duration > 0;
@@ -765,8 +765,8 @@ export function init(term, app, attachReady) {
 
 		// Idle splash (issues/049): the letter field stands in for the art
 		// box when nothing is loaded or playback stopped; a paused track
-		// keeps its art and meta.
-		const idle = !player.isPlaying && !player.isPaused;
+		// keeps its art and meta, and so does one the next is replacing.
+		const idle = !player.isActive && !player.isPaused;
 		els.noTrack.classList.toggle('hidden', !idle);
 		els.trackMeta.classList.toggle('hidden', idle || !state.currentSong);
 

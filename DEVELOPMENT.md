@@ -19,7 +19,7 @@ Requirements:
 
 ```sh
 npm install
-npm start          # node src/index.js
+npm start          # node src/launch.js
 npm start -- -d /path/to/music
 ```
 
@@ -183,6 +183,16 @@ the first `speaker` load and forces the webaudio engine for the session on
 failure (`engineFallback` event → controller toast), converting the
 module-load SIGABRT (see §ALSA) into a graceful fallback.
 
+Track changes pass through a stopped state: every path (`ended`, the
+`trackChanged` listener, `next`/`previous`, `skipFailed`, `play()` itself)
+stops the engine, and `play()` then awaits the device probe and the
+metadata read before `isPlaying` is true again. `stop({ changing: true })`
+marks that gap in `isChanging`, cleared when `play` emits or the change
+falls through to a plain `stop()`. The UI's idle checks (splash, status
+line, seek row) read `isActive` (`isPlaying || isChanging`), so the
+outgoing track's art and footer stay up until the next one's arrive.
+MPRIS and the macOS helper still report the stop.
+
 ### WebAudio engine (`src/engines/webaudio.js`, issues/021)
 
 `decodeAudioData` (whole file → RAM, ~21MB/min stereo float32; documented,
@@ -301,6 +311,13 @@ JXA notes — the bridge is the tricky part, so keep these invariants:
   onto an `ObjC.registerSubclass` class; stdin is read with
   `NSFileHandle.readInBackgroundAndNotify` plus an `NSNotificationCenter`
   observer selector.
+- Command actions return `MPRemoteCommandHandlerStatus`: declared
+  `'long long'` in `types`, returning `0` (success). `addTargetAction`
+  raises "Unsupported action method signature" on a `void` action, which
+  kills the helper before `ready`.
+- The stdin buffer is an `NSMutableData` (`appendData`). `NSData` is
+  immutable and has no append, so the remainder after each line is
+  wrapped back with `NSMutableData.dataWithData`.
 - `NSApplication.sharedApplication` must exist and get activation policy
   `2` (Prohibited — no Dock icon), or macOS routes media keys to another
   app.
@@ -329,8 +346,10 @@ against a fake ObjC bridge. That catches typos and protocol bugs, **not**
 bridge semantics — a fake must give every object an `isNil()` and return
 objects (not functions) for zero-arg methods, or the script's own
 `try/catch` swallows the resulting `TypeError` and the test fails in a
-confusing place. Real bridge behaviour still needs a Mac; the helper has
-not been run on one.
+confusing place. Real bridge behaviour still needs a Mac: the helper was
+last run on macOS 27.0 (keys, Now Playing card, pause, stop and EOF). The
+fake refuses a `void` action and has no append on `NSData`, the two
+bridge mistakes that run found.
 
 ### UI (`src/ui/`)
 
@@ -516,6 +535,26 @@ Running on `@b9g/termdom` 0.2.7.
   issues/015 — it had to `preventDefault` exactly the unconsumable ticks
   (both edges of the active panel's `.panel-scroll` scroller, plus anywhere
   not over a panel) and never swallow a tick a scroller could consume.
+- Alternate screen (issues/069): `src/ui/app.js` calls
+  `document.documentElement.requestFullscreen()` synchronously right after
+  kicking off `term.attach()`. TermDOM switches to the alternate screen
+  (`?1049h`) only while the document has a fullscreen element, and the
+  first render otherwise paints on the main screen — the prompt scrolls
+  away and stays gone after `?1049l`. On 0.2.7 `attach()` marks the
+  document visible before that first render, so the early call is
+  accepted; never move it after the awaited attach. Exit paths hand the
+  terminal back through `dispose()`, which skips the whole-document
+  reprint when closing fullscreen: `handleError` awaits it, `quit()`
+  reaches it through `win.close()`, and `SIGTERM` shares the `SIGINT`
+  shutdown. A hard kill (`kill -9`) leaves the terminal on the alternate
+  screen. The layout break that rejected fullscreen on 0.1.3 (nodes
+  created or display-flipped after fullscreen enter stay height 0,
+  `issues/completed/001`) does not reproduce on 0.2.7: verified under a
+  pty — a new node and a display flip both measure 1 row. Known on kitty
+  (0.2.7): after exit the shell prompt returns on the bottom row. The
+  engine's `disengage` writes the panic `?1047l` (no cursor restore) before
+  the queued `?1049l`, and kitty ignores a bare `?1049l` once the main
+  screen is back; reported upstream (bikeshaving/termdom).
 - `devicePixelRatio`: since 0.2.5 the default `"auto"` guesses 2 when the
   reported cell is taller than 24 px, making CSS pixels half a cell on such
   terminals (pages render ~2x there). MixShell's cell math is
@@ -926,6 +965,24 @@ graceful fallback.
   the measured cell size — never assume 2:1), `sampleCells()`,
   `sniffImageMime()`.
 - `src/utils/id3.js` — ID3 metadata reading via `id3js`.
+- `src/utils/relaunch.js` + `src/launch.js` (the `bin` and `npm start`
+  entry) keep native warnings off the TUI. The `speaker` binding's mpg123
+  output writes to stderr from C (about 60 "buffer underflow" lines a
+  second while paused on CoreAudio; ALSA's per-track complaints on
+  Linux), which no JavaScript can intercept and the engine cannot know to
+  repaint. When stderr is a terminal (not on Windows, not under `2>file`)
+  the launcher runs `src/index.js` as a child with stderr piped, stdin and
+  stdout inherited. It keeps the last 16 KB the child wrote, runs of
+  identical lines folded, and prints that only when the child fails — any
+  exit but 0 and 130 (the engine's Ctrl-C), or a signal — so a crash
+  report still reaches the terminal. It exits with the child's code, or
+  dies of the child's signal, and forwards SIGINT/SIGTERM/SIGHUP for a
+  `kill` aimed at it alone. Ctrl-Z needs no code: the engine stops the
+  whole process group, launcher included. Run on macOS 27.0 under a
+  pseudo-terminal: play/pause/resume put 209 warning lines on the
+  terminal before and none after; Ctrl-C, Ctrl-Z + `fg`, a thrown error
+  and `kill -TERM` of the launcher all end or resume both processes.
+  `node src/index.js` still runs the player directly.
 - `src/utils/format.js` — `formatTime()` (mm:ss playback clock),
   `formatLongTime()` (m:ss → h:mm:ss aggregate display, issues/046).
 - `src/utils/debug.js` — `DBG()` (appends to the `--debug-log-path` file

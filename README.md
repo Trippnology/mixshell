@@ -151,8 +151,9 @@ There's nothing to install — no npm package and no compiler. MixShell
 runs a small built-in helper through macOS's own `osascript`. If the
 helper can't start, MixShell logs one debug line and runs as usual.
 
-This was written without access to a Mac and is untested on real
-hardware. Reports from macOS users — working or not — are very welcome.
+The helper was written without access to a Mac but was last verified on
+macOS 27.0 (keys, Now Playing, pause, stop and EOF). Reports from other
+versions — working or not — are very welcome.
 
 ### Windows
 

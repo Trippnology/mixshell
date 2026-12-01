@@ -29,10 +29,12 @@
 
 // NSApplicationActivationPolicyProhibited
 const PROHIBITED = 2;
-// MPNowPlayingPlaybackState
-const STOPPED = 0;
+// MPNowPlayingPlaybackState (0 is Unknown)
 const PLAYING = 1;
 const PAUSED = 2;
+const STOPPED = 3;
+// MPRemoteCommandHandlerStatusSuccess
+const SUCCESS = 0;
 
 function main() {
 	ObjC.import('Cocoa');
@@ -53,7 +55,7 @@ function main() {
 	};
 	let running = true;
 	// Raw bytes of the stdin line(s) not yet terminated.
-	let buffer = $.NSData.data;
+	let buffer = $.NSMutableData.data;
 
 	function emit(message) {
 		const line = $(`${JSON.stringify(message)}\n`);
@@ -113,7 +115,9 @@ function main() {
 			const end = Number(range.location);
 			if (end === Number($.NSNotFound)) return;
 			const line = buffer.subdataWithRange($.NSMakeRange(0, end));
-			buffer = buffer.subdataWithRange($.NSMakeRange(end + 1, total - end - 1));
+			buffer = $.NSMutableData.dataWithData(
+				buffer.subdataWithRange($.NSMakeRange(end + 1, total - end - 1)),
+			);
 			const text = $.NSString.alloc.initWithDataEncoding(
 				line,
 				$.NSUTF8StringEncoding,
@@ -141,7 +145,7 @@ function main() {
 						running = false;
 						return;
 					}
-					buffer = buffer.dataByAppendingData(data);
+					buffer.appendData(data);
 					drain();
 					input.readInBackgroundAndNotify;
 				},
@@ -160,16 +164,20 @@ function main() {
 		['previous:', 'previous'],
 	]) {
 		handlers[selector] = {
-			types: ['void', ['id']],
-			implementation: () => emit({ type: 'command', name }),
+			types: ['long long', ['id']],
+			implementation: () => {
+				emit({ type: 'command', name });
+				return SUCCESS;
+			},
 		};
 	}
 	handlers['position:'] = {
-		types: ['void', ['id']],
+		types: ['long long', ['id']],
 		// The scrubber in Control Center / Now Playing: an absolute seek.
 		implementation: (event) => {
 			const position = Number(event.positionTime);
 			if (Number.isFinite(position)) emit({ type: 'seek', position });
+			return SUCCESS;
 		},
 	};
 	ObjC.registerSubclass({ name: 'MixShellCommandTarget', methods: handlers });

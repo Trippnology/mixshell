@@ -17,7 +17,7 @@ MPRIS. Deliberately simple UX: arrows + Enter + single-letter shortcuts.
 ## Commands
 
 ```bash
-npm start                # run (node src/index.js)
+npm start                # run (node src/launch.js)
 npm test                 # mocha, test/*.test.js
 npm run lint             # biome check .
 npm run lint:fix         # biome check --write .
@@ -32,6 +32,10 @@ npm run lint:fix         # biome check --write .
 - Tests use the injectable-constructor pattern (`dbPath`/`parse`/`run`/`platform`/`now`) — keep it (DEVELOPMENT.md §Testing)
 
 ## Architecture
+
+`src/launch.js` is the entry point: with stderr on a terminal it runs
+`src/index.js` as a child so native warnings can't draw over the TUI
+(DEVELOPMENT.md §Utilities, `relaunch.js`); otherwise it imports it.
 
 Init order in `src/index.js` (strict):
 

@@ -21,7 +21,7 @@
 
 /* Layout: fixed header + fixed footer, body padding reserves their space.
  * body's min-height keeps the document at least one viewport tall so the
- * engine takes over the screen from row 0 (prompt pushed to scrollback) and
+ * engine takes over the screen from row 0 (alternate screen, issues/069) and
  * the fixed bars stay pinned; shorter content would leave the frame anchored
  * below the prompt and the fixed footer would paint past the screen bottom.
  * Padding and both bars derive from the row counts JS sets (issues/066). */

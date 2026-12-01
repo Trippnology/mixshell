@@ -53,10 +53,6 @@ class FakeData {
 		return String(this.bytes.length);
 	}
 
-	dataByAppendingData(other) {
-		return new FakeData(Buffer.concat([this.bytes, other.bytes]));
-	}
-
 	subdataWithRange(range) {
 		const start = Number(range.location);
 		return new FakeData(
@@ -73,11 +69,20 @@ class FakeData {
 	}
 }
 
+// NSData is immutable and has no append; only NSMutableData does.
+class FakeMutableData extends FakeData {
+	appendData(other) {
+		this.bytes = Buffer.concat([this.bytes, other.bytes]);
+	}
+}
+
 function run({ events = [], idle = false } = {}) {
 	const classes = new Map();
+	const types = new Map();
 	const state = {
 		imports: [],
 		activationPolicies: [],
+		statuses: [],
 		targets: new Map(),
 		disabled: new Set(),
 		enabled: new Set(),
@@ -105,6 +110,10 @@ function run({ events = [], idle = false } = {}) {
 				return {
 					isNil: () => false,
 					addTargetAction(target, selector) {
+						// MediaPlayer raises on an action that returns no
+						// MPRemoteCommandHandlerStatus, killing the helper.
+						if (target.types[selector][0] === 'void')
+							throw new Error('Unsupported action method signature.');
 						state.targets.set(selector, target.methods[selector]);
 					},
 					setEnabled(enabled) {
@@ -118,6 +127,9 @@ function run({ events = [], idle = false } = {}) {
 	const instance = (name) => ({
 		get methods() {
 			return classes.get(name);
+		},
+		get types() {
+			return types.get(name);
 		},
 	});
 	const api = {
@@ -147,7 +159,12 @@ function run({ events = [], idle = false } = {}) {
 			location: String(location),
 			length: String(length),
 		}),
-		NSData: { data: new FakeData(Buffer.alloc(0)) },
+		NSMutableData: {
+			get data() {
+				return new FakeMutableData(Buffer.alloc(0));
+			},
+			dataWithData: (data) => new FakeMutableData(data.bytes),
+		},
 		NSString: {
 			alloc: {
 				initWithDataEncoding: (data) => {
@@ -223,7 +240,8 @@ function run({ events = [], idle = false } = {}) {
 	});
 	api.feed = (chunk) =>
 		api.reader.methods['readCompleted:'](api.notification(chunk));
-	api.press = (selector, event = {}) => state.targets.get(selector)(event);
+	api.press = (selector, event = {}) =>
+		state.statuses.push(state.targets.get(selector)(event));
 
 	const context = vm.createContext({
 		$,
@@ -237,6 +255,15 @@ function run({ events = [], idle = false } = {}) {
 						Object.entries(methods).map(([selector, spec]) => [
 							selector,
 							spec.implementation,
+						]),
+					),
+				);
+				types.set(
+					name,
+					Object.fromEntries(
+						Object.entries(methods).map(([selector, spec]) => [
+							selector,
+							spec.types,
 						]),
 					),
 				);
@@ -315,7 +342,7 @@ describe('macOS media-key helper (issues/048)', () => {
 			null,
 			null, // EOF
 		]);
-		assert.deepEqual(result.playbackStates, [1, 2, 0, 0]);
+		assert.deepEqual(result.playbackStates, [1, 2, 3, 3]);
 	});
 
 	it('forwards media keys and scrubber seeks to MixShell', () => {
@@ -337,6 +364,8 @@ describe('macOS media-key helper (issues/048)', () => {
 			{ type: 'command', name: 'previous' },
 			{ type: 'seek', position: 42.5 },
 		]);
+		// MPRemoteCommandHandlerStatusSuccess from every handler.
+		assert.deepEqual(result.statuses, [0, 0, 0, 0, 0, 0]);
 	});
 
 	it('frames lines by bytes: split UTF-8, several lines and garbage per read', () => {
@@ -360,7 +389,7 @@ describe('macOS media-key helper (issues/048)', () => {
 			result.nowPlaying.map((info) => info?.[KEYS.title]),
 			['Café', 'Über', null],
 		);
-		assert.deepEqual(result.playbackStates, [1, 2, 0]);
+		assert.deepEqual(result.playbackStates, [1, 2, 3]);
 		// start + one re-arm per chunk
 		assert.equal(result.armedReads, 4);
 	});
@@ -380,7 +409,7 @@ describe('macOS media-key helper (issues/048)', () => {
 			},
 			null,
 		]);
-		assert.deepEqual(result.playbackStates, [1, 0]);
+		assert.deepEqual(result.playbackStates, [1, 3]);
 	});
 
 	it('sleeps instead of spinning when the run loop is idle', () => {
@@ -389,6 +418,6 @@ describe('macOS media-key helper (issues/048)', () => {
 			events: [feed('{"type":"state","status":"playing","title":"Song"}\n')],
 		});
 		assert.ok(result.sleeps >= 2);
-		assert.deepEqual(result.playbackStates, [1, 0]);
+		assert.deepEqual(result.playbackStates, [1, 3]);
 	});
 });

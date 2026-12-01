@@ -184,5 +184,7 @@ function shutdown() {
 	process.exit(0);
 }
 
-// Handle process exit
+// Handle process exit. SIGTERM too: without a dispose the terminal stays
+// on the alternate screen (issues/069).
 process.on('SIGINT', shutdown);
+process.on('SIGTERM', shutdown);
