@@ -91,6 +91,12 @@ function makeUI(
 		duration: 0,
 		position: 0,
 	});
+	// Object.assign would copy a getter's value, not the getter.
+	Object.defineProperty(player, 'isActive', {
+		get() {
+			return this.isPlaying;
+		},
+	});
 	const playlist = Object.assign(emitter(), {
 		tracks: [],
 		currentIndex: -1,

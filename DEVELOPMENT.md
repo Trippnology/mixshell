@@ -183,6 +183,16 @@ the first `speaker` load and forces the webaudio engine for the session on
 failure (`engineFallback` event → controller toast), converting the
 module-load SIGABRT (see §ALSA) into a graceful fallback.
 
+Track changes pass through a stopped state: every path (`ended`, the
+`trackChanged` listener, `next`/`previous`, `skipFailed`, `play()` itself)
+stops the engine, and `play()` then awaits the device probe and the
+metadata read before `isPlaying` is true again. `stop({ changing: true })`
+marks that gap in `isChanging`, cleared when `play` emits or the change
+falls through to a plain `stop()`. The UI's idle checks (splash, status
+line, seek row) read `isActive` (`isPlaying || isChanging`), so the
+outgoing track's art and footer stay up until the next one's arrive.
+MPRIS and the macOS helper still report the stop.
+
 ### WebAudio engine (`src/engines/webaudio.js`, issues/021)
 
 `decodeAudioData` (whole file → RAM, ~21MB/min stereo float32; documented,
