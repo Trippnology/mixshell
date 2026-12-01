@@ -42,6 +42,13 @@ export async function startUI(app) {
 	// measureCell can run once the attach is settled (before that: null).
 	const attachReady = term.attach().catch(() => {});
 
+	// Fullscreen moves the UI to the alternate screen (issues/069): the
+	// shell's own contents come back on exit and no frame lands in
+	// scrollback. Must be called synchronously — attach() marks the document
+	// visible before its first render, and once that render has run on the
+	// main screen the prompt has been scrolled away and stays gone.
+	document.documentElement.requestFullscreen().catch(() => {});
+
 	return init(term, app, attachReady);
 }
 

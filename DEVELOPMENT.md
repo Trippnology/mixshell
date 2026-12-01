@@ -535,6 +535,26 @@ Running on `@b9g/termdom` 0.2.7.
   issues/015 — it had to `preventDefault` exactly the unconsumable ticks
   (both edges of the active panel's `.panel-scroll` scroller, plus anywhere
   not over a panel) and never swallow a tick a scroller could consume.
+- Alternate screen (issues/069): `src/ui/app.js` calls
+  `document.documentElement.requestFullscreen()` synchronously right after
+  kicking off `term.attach()`. TermDOM switches to the alternate screen
+  (`?1049h`) only while the document has a fullscreen element, and the
+  first render otherwise paints on the main screen — the prompt scrolls
+  away and stays gone after `?1049l`. On 0.2.7 `attach()` marks the
+  document visible before that first render, so the early call is
+  accepted; never move it after the awaited attach. Exit paths hand the
+  terminal back through `dispose()`, which skips the whole-document
+  reprint when closing fullscreen: `handleError` awaits it, `quit()`
+  reaches it through `win.close()`, and `SIGTERM` shares the `SIGINT`
+  shutdown. A hard kill (`kill -9`) leaves the terminal on the alternate
+  screen. The layout break that rejected fullscreen on 0.1.3 (nodes
+  created or display-flipped after fullscreen enter stay height 0,
+  `issues/completed/001`) does not reproduce on 0.2.7: verified under a
+  pty — a new node and a display flip both measure 1 row. Known on kitty
+  (0.2.7): after exit the shell prompt returns on the bottom row. The
+  engine's `disengage` writes the panic `?1047l` (no cursor restore) before
+  the queued `?1049l`, and kitty ignores a bare `?1049l` once the main
+  screen is back; reported upstream (bikeshaving/termdom).
 - `devicePixelRatio`: since 0.2.5 the default `"auto"` guesses 2 when the
   reported cell is taller than 24 px, making CSS pixels half a cell on such
   terminals (pages render ~2x there). MixShell's cell math is
